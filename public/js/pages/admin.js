@@ -1,5 +1,5 @@
 import { state, api, can, loadMeta } from '../store.js';
-import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy } from '../ui.js';
+import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText } from '../ui.js';
 import { activityRow } from './dashboard.js';
 import { loadChannels, channelPicker } from '../components.js';
 import { navigate, rerenderShell } from '../app.js';
@@ -9,9 +9,10 @@ export async function adminPage(view, section = 'settings') {
     render(view, html`<div class="card empty">${icon('lock')}<h3>Admins only</h3><p>Ask your guild master for access.</p></div>`);
     return;
   }
-  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
+  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
     html`<a href="/admin${k === 'settings' ? '' : `/${k}`}" data-link class="${section === k ? 'on' : ''}">${l}</a>`)}</div>`;
   const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div></div>${tabs}`;
+  if (section === 'discord') return discordSection(view, head);
   if (section === 'specs') return specsSection(view, head);
   if (section === 'instances') return instancesSection(view, head, await loadChannels(true));
   if (section === 'activity') {
@@ -46,7 +47,7 @@ function settingsSection(view, head, channels) {
             <div class="row">${icon('link', 'role-ic')}<b>Forever armory lookups</b><span class="right badge ${state.meta.armory_enabled ? 'green' : 'amber'}"><span class="dot"></span>${state.meta.armory_enabled ? 'Connected' : 'Not configured'}</span></div>
             <div class="small dim">${state.meta.armory_enabled ? 'Characters are looked up on the Battle.net Profile API (profile-forever namespace).' : 'Set BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET in .env (free at develop.battle.net) to pull class, spec, level and guild automatically. Armory links work either way.'}</div>
             <div class="row" style="margin-top:6px"><span class="discord">${icon('discord', 'role-ic')}</span><b>Discord bot</b><span class="right badge ${state.meta.bot_enabled ? 'green' : 'amber'}"><span class="dot"></span>${state.meta.bot_enabled ? 'Enabled' : 'Not configured'}</span></div>
-            <div class="small dim">${state.meta.bot_enabled ? 'Raid leaders can post raids to Discord; members sign up with buttons and slash commands.' : 'Set DISCORD_TOKEN, DISCORD_CLIENT_ID and BOT_API_TOKEN in .env and start the bot service. See the README.'}</div>
+            <div class="small dim">${state.meta.bot_enabled ? 'Raid leaders can post raids to Discord; members sign up with buttons and slash commands.' : 'Paste one bot token to turn it on.'} <a href="/admin/discord" data-link>Discord settings →</a></div>
           </div></div>
         <div class="card"><div class="card-h"><h3 class="grow">Permission levels</h3></div>
           <div class="card-b stack small">
@@ -138,3 +139,104 @@ function instancesSection(view, head, channels) {
   };
 }
 export { navigate };
+
+// ---------------- Discord ----------------
+const STATE_BADGE = {
+  online: ['green', 'Online'], starting: ['amber', 'Connecting…'], reconnecting: ['amber', 'Reconnecting…'], error: ['red', 'Not connected'], off: ['', 'Not set up'],
+};
+
+async function discordSection(view, head) {
+  let d = await api('/admin/discord');
+  let poll;
+  const draw = () => {
+    const st = d.status || { state: 'off' };
+    const [badge, label] = STATE_BADGE[st.state] || STATE_BADGE.off;
+    const servers = st.guilds || [];
+    const groups = new Map();
+    for (const c of d.channels) { const k = c.category || 'No category'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+    const step = (n, done, title, body) => html`<div class="setup-step ${done ? 'done' : ''}"><div class="num">${done ? icon('check') : n}</div><div style="flex:1;min-width:0"><b>${title}</b><div class="small muted" style="margin-top:4px">${body}</div></div></div>`;
+    render(view, html`${head}
+      <div class="grid g-2">
+        <div class="stack" style="gap:18px">
+          <div class="card">
+            <div class="card-h"><span class="discord">${icon('discord', 'role-ic')}</span><h3 class="grow">Discord bot</h3><span class="badge ${badge}"><span class="dot"></span>${label}</span></div>
+            <div class="card-b stack" style="gap:12px">
+              ${st.state === 'online' ? html`<div class="row"><b>${st.tag}</b><span class="small dim">is connected</span></div>
+                <div class="small muted">${servers.length ? html`In ${servers.length === 1 ? 'server' : 'servers'}: <b>${servers.map((g) => g.name).join(', ')}</b>` : 'Not in any server yet. Use the invite button.'}</div>` : ''}
+              ${st.error ? html`<div class="small" style="color:var(--red)">${icon('alert', 'role-ic')} ${st.error}</div>` : ''}
+              ${step(1, d.token_set, 'Create a Discord application', html`Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a>, click <b>New Application</b> and name it (e.g. "${state.meta.settings.guild_name}"). Discord only allows this step by hand.`)}
+              ${step(2, d.token_set, 'Paste the bot token', html`In your app, open <b>Bot</b> → <b>Reset Token</b> → copy it.
+                ${d.token_source === 'env' ? html`<div class="hint" style="margin-top:6px">Set by the server's DISCORD_TOKEN variable (${d.token_hint}).</div>`
+                  : html`<div class="row" style="margin-top:8px"><input type="password" id="tok" placeholder="${d.token_set ? `Saved (${d.token_hint}). Paste a new one to replace it` : 'Bot token'}" autocomplete="off" style="flex:1" />
+                    <button class="btn primary" id="savetok">Save</button>${d.token_set ? html`<button class="btn ghost" id="rmtok" title="Remove token">${icon('trash')}</button>` : ''}</div>`}`)}
+              ${step(3, servers.length > 0, 'Add the bot to your server', html`${d.invite_url ? html`<a class="btn discord-btn" style="height:36px;margin-top:8px;display:inline-flex" href="${d.invite_url}" target="_blank" rel="noopener">${icon('discord')}Add bot to server</a>
+                <div class="hint" style="margin-top:6px">Pick your server and Authorise. It gets only View Channels, Send Messages, Embed Links and Read Message History.</div>` : 'Available once the token is saved.'}`)}
+              ${st.state === 'error' || st.state === 'reconnecting' ? html`<button class="btn sm" id="restart">${icon('refresh')}Retry connection</button>` : ''}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-h"><h3 class="grow">Sign in with Discord</h3><span class="badge ${d.login_enabled ? 'green' : ''}">${d.login_enabled ? 'On' : 'Off'}</span></div>
+            <div class="card-b stack" style="gap:10px">
+              <div class="small muted">Optional. Lets members log in with Discord instead of a password. In your app open <b>OAuth2</b>:</div>
+              <div class="small"><b>1.</b> Under <b>Redirects</b>, add this URL and save:</div>
+              <div class="row"><code class="copy-code">${d.redirect_url}</code><button class="btn sm" id="cpredir">${icon('copy')}Copy</button></div>
+              <div class="small"><b>2.</b> Copy the <b>Client Secret</b> (Reset Secret) and paste it here:</div>
+              ${d.secret_source === 'env' ? html`<div class="hint">Set by the server's DISCORD_CLIENT_SECRET variable.</div>`
+                : html`<div class="row"><input type="password" id="sec" placeholder="${d.secret_set ? 'Saved. Paste a new one to replace it' : 'Client secret'}" autocomplete="off" style="flex:1" />
+                  <button class="btn" id="savesec">Save</button>${d.secret_set ? html`<button class="btn ghost" id="rmsec" title="Remove">${icon('trash')}</button>` : ''}</div>`}
+              ${!d.token_set ? html`<div class="hint">Save the bot token first. The client ID is read from it.</div>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h3 class="grow">Channels</h3><span class="small dim">${d.channels.length} text channels</span></div>
+          <div class="card-b stack" style="gap:12px">
+            ${!d.channels.length ? html`<div class="small muted">${st.state === 'online' ? 'Add the bot to your server and its channels show up here.' : 'Channels appear once the bot is connected.'}</div>` : html`
+              <div class="small muted">Ticked channels appear in the raid, instance and default channel dropdowns. Untick chat or officer channels to keep them out.</div>
+              ${[...groups.entries()].map(([g, list]) => html`<div><div class="pool-section" style="padding:0 0 6px">${g}</div>
+                ${list.map((c) => html`<label class="chan-row"><input type="checkbox" data-chan="${c.id}" ${c.hidden ? '' : 'checked'} />
+                  <span class="grow"># ${c.name}</span>
+                  ${c.can_post ? html`<span class="badge green">Bot can post</span>` : html`<span class="badge red" title="In Discord: channel settings → Permissions → add the bot's role with View Channel, Send Messages, Embed Links and Read Message History">No access</span>`}
+                </label>`)}</div>`)}
+              ${d.channels.some((c) => !c.can_post && !c.hidden) ? html`<div class="hint">For “No access” channels: in Discord, open the channel's settings → Permissions → add the bot's role and allow View Channel, Send Messages, Embed Links and Read Message History. The list refreshes within a few seconds.</div>` : ''}
+              <label class="field">Default raid channel
+                <select id="defchan"><option value="">None</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${d.default_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
+                <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>`}
+          </div>
+        </div>
+      </div>`);
+
+    const q = (sel) => view.querySelector(sel);
+    const save = async (body, btn, msg) => {
+      busy(btn);
+      try { d = { ...d, ...(await api('/admin/discord', { method: 'PUT', body })) }; toast(msg); await loadMeta(); await reload(); }
+      catch (e) { toast(e.message, 'err'); busy(btn, false); }
+    };
+    q('#savetok')?.addEventListener('click', (e) => { const v = q('#tok').value.trim(); if (!v) return toast('Paste the bot token first', 'err'); save({ token: v }, e.currentTarget, 'Token saved, connecting…'); });
+    q('#rmtok')?.addEventListener('click', async (e) => { if (await confirmDialog('Remove the bot token?', 'The bot disconnects and raid posts stop updating.', { ok: 'Remove' })) save({ remove_token: true }, e.currentTarget, 'Bot disconnected'); });
+    q('#savesec')?.addEventListener('click', (e) => { const v = q('#sec').value.trim(); if (!v) return toast('Paste the client secret first', 'err'); save({ client_secret: v }, e.currentTarget, 'Sign in with Discord is on'); });
+    q('#rmsec')?.addEventListener('click', (e) => save({ remove_secret: true }, e.currentTarget, 'Sign in with Discord turned off'));
+    q('#cpredir')?.addEventListener('click', () => copyText(d.redirect_url));
+    q('#restart')?.addEventListener('click', async (e) => { busy(e.currentTarget); d = { ...d, ...(await api('/admin/discord/restart', { method: 'POST', body: {} })) }; setTimeout(reload, 2500); });
+    view.querySelectorAll('[data-chan]').forEach((cb) => cb.onchange = async () => {
+      const hidden = [...view.querySelectorAll('[data-chan]')].filter((x) => !x.checked).map((x) => x.dataset.chan);
+      await api('/admin/discord/channels', { method: 'PUT', body: { hidden } }).catch((err) => toast(err.message, 'err'));
+      await loadChannels(true); reload();
+    });
+    q('#defchan')?.addEventListener('change', async (e) => {
+      await api('/settings', { method: 'PUT', body: { discord_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));
+      await loadMeta(); toast('Default channel saved');
+    });
+  };
+  const reload = async () => { if (!view.isConnected) return; d = await api('/admin/discord'); draw(); };
+  draw();
+  // Refresh while connecting so status and channels appear without reloading
+  poll = setInterval(() => {
+    if (!view.isConnected) return clearInterval(poll);
+    if (document.activeElement && ['tok', 'sec'].includes(document.activeElement.id)) return;
+    if (['starting', 'reconnecting'].includes(d.status?.state) || (d.status?.state === 'online' && !d.channels.length)) reload();
+  }, 3000);
+  return () => clearInterval(poll);
+}

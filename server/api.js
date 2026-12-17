@@ -99,10 +99,10 @@ router.post('/auth/logout', (req, res) => {
 });
 
 // ================= Discord OAuth login =================
-const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
-const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET;
-const discordLoginEnabled = () => !!(DISCORD_CLIENT_ID && DISCORD_CLIENT_SECRET);
-const discordRedirect = () => process.env.DISCORD_REDIRECT_URI || `${(process.env.SITE_URL || 'http://localhost:3000').replace(/\/$/, '')}/api/auth/discord/callback`;
+const discord = require('./discord');
+const discordLoginEnabled = () => discord.loginEnabled();
+const reqOrigin = (req) => `${req.protocol}://${req.get('host')}`;
+const discordRedirect = (req) => process.env.DISCORD_REDIRECT_URI || `${discord.siteUrl() || reqOrigin(req)}/api/auth/discord/callback`;
 const OAUTH_COOKIE = 'rf_oauth';
 
 router.get('/auth/discord', (req, res) => {
@@ -112,7 +112,7 @@ router.get('/auth/discord', (req, res) => {
   const inv = /^[A-Za-z0-9]{6,40}$/.test(String(req.query.invite || '')) ? req.query.invite : '';
   const secure = auth.secureFlag(req);
   res.setHeader('Set-Cookie', `${OAUTH_COOKIE}=${st}.${mode}.${inv}; Path=/api/auth/discord; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
-  const q = new URLSearchParams({ client_id: DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify', redirect_uri: discordRedirect(), state: st, prompt: 'none' });
+  const q = new URLSearchParams({ client_id: discord.clientId(), response_type: 'code', scope: 'identify', redirect_uri: discordRedirect(req), state: st, prompt: 'none' });
   res.redirect(`https://discord.com/oauth2/authorize?${q}`);
 });
 
@@ -128,7 +128,7 @@ router.get('/auth/discord/callback', async (req, res) => {
     const tok = await fetch('https://discord.com/api/oauth2/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: DISCORD_CLIENT_ID, client_secret: DISCORD_CLIENT_SECRET, grant_type: 'authorization_code', code: String(req.query.code), redirect_uri: discordRedirect() }),
+      body: new URLSearchParams({ client_id: discord.clientId(), client_secret: discord.secret(), grant_type: 'authorization_code', code: String(req.query.code), redirect_uri: discordRedirect(req) }),
     });
     if (!tok.ok) return fail('Discord did not accept the sign-in. Check the redirect URL in the Discord developer portal.');
     const { access_token } = await tok.json();
@@ -197,7 +197,7 @@ router.get('/meta', (req, res) => {
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
     settings: { guild_name: s.guild_name, region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
     armory_enabled: armory.enabled(),
-    bot_enabled: !!process.env.BOT_API_TOKEN,
+    bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
     needs_setup: !get("SELECT 1 FROM users WHERE role = 'owner'"),
     pending_count: hasRole(req.user, 'admin') ? get("SELECT COUNT(*) c FROM users WHERE role = 'pending'").c : 0,
@@ -256,7 +256,35 @@ router.get('/activity', (req, res) => {
 
 // ================= Discord channels (reported by the bot) =================
 router.get('/discord/channels', requireRole('member'), (req, res) => {
-  res.json(all('SELECT * FROM discord_channels ORDER BY category IS NOT NULL, category, position, name').map((c) => ({ ...c, can_post: !!c.can_post })));
+  const hidden = discord.hiddenChannels();
+  res.json(all('SELECT * FROM discord_channels ORDER BY category IS NOT NULL, category, position, name')
+    .filter((c) => !hidden.has(c.id)).map((c) => ({ ...c, can_post: !!c.can_post })));
+});
+
+// Admin → Discord
+router.get('/admin/discord', requireRole('admin'), (req, res) => {
+  const hidden = discord.hiddenChannels();
+  res.json({
+    ...discord.adminInfo(reqOrigin(req)),
+    default_channel_id: getSettings().discord_channel_id || null,
+    channels: all('SELECT * FROM discord_channels ORDER BY category IS NOT NULL, category, position, name').map((c) => ({ ...c, can_post: !!c.can_post, hidden: hidden.has(c.id) })),
+  });
+});
+router.put('/admin/discord', requireRole('admin'), (req, res) => {
+  discord.saveSettings({
+    token: req.body.token, clientSecret: req.body.client_secret, removeToken: !!req.body.remove_token, removeSecret: !!req.body.remove_secret,
+    origin: reqOrigin(req),
+  });
+  audit(req.user.id, 'settings.update', 'Discord');
+  res.json(discord.adminInfo(reqOrigin(req)));
+});
+router.put('/admin/discord/channels', requireRole('admin'), (req, res) => {
+  discord.setHiddenChannels(Array.isArray(req.body.hidden) ? req.body.hidden : []);
+  res.json({ ok: true });
+});
+router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => {
+  await discord.restart();
+  res.json(discord.adminInfo(reqOrigin(req)));
 });
 
 // ================= Armory =================
@@ -614,7 +642,7 @@ router.post('/raids/:id/roster/clear', (req, res) => {
 router.post('/raids/:id/discord', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);
-  if (!process.env.BOT_API_TOKEN) throw new HttpError(400, 'The Discord bot is not configured on this server.');
+  if (!discord.configured()) throw new HttpError(400, 'The Discord bot is not set up yet. An admin can add it in Admin → Discord.');
   const channel = raidChannel(raid);
   if (!channel) throw new HttpError(400, 'Pick a Discord channel for this raid (Edit raid), for its instance, or a default in Admin → Settings.');
   run('UPDATE raids SET discord_post = 1 WHERE id = ?', raid.id);
@@ -633,7 +661,8 @@ router.put('/settings', requireRole('admin'), (req, res) => {
     setSetting(k, v);
   }
   audit(req.user.id, 'settings.update', null);
-  res.json(getSettings());
+  const { discord_bot_token, discord_client_secret, ...safe } = getSettings(); // never send secrets to the browser
+  res.json(safe);
 });
 
 router.post('/classes', requireRole('admin'), (req, res) => {

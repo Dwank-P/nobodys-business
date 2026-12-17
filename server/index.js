@@ -50,4 +50,7 @@ app.use((err, req, res, next) => {
 setInterval(auth.cleanupExpired, 3600e3).unref();
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`[nobodys-business] listening on :${port}`));
+app.listen(port, () => {
+  console.log(`[nobodys-business] listening on :${port}`);
+  require('./discord').start(port);
+});

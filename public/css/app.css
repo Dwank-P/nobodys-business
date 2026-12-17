@@ -478,3 +478,10 @@ input[type=color] { padding: 2px; height: 38px; }
 .auth-live { margin-top: 28px; position: relative; z-index: 1; max-width: 560px; }
 @media (max-width: 1150px) { .board-wrap { grid-template-columns: 52px minmax(0, 1fr); } .readonly .board-wrap { grid-template-columns: 1fr; } .board-side { grid-column: 1 / -1; } .palette { grid-template-columns: repeat(8, 1fr); } }
 @media (max-width: 700px) { .board-wrap { grid-template-columns: 1fr; } .board-tools { position: static; flex-direction: row; flex-wrap: wrap; } .tool-sep { width: 1px; height: 24px; margin: 6px 2px; } .palette { grid-template-columns: repeat(4, 1fr); } }
+.setup-step { display: flex; gap: 12px; padding: 12px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line-soft); }
+.setup-step .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; font-size: 13px; background: var(--panel-3); color: var(--muted); }
+.setup-step .num svg { width: 15px; height: 15px; }
+.setup-step.done .num { background: rgba(95, 207, 138, .18); color: var(--green); }
+.chan-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; font-size: 13.5px; }
+.chan-row:hover { background: var(--bg-2); }
+.copy-code { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 9px; background: var(--bg-2); border: 1px solid var(--line); font-size: 12px; overflow-x: auto; white-space: nowrap; }

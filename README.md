@@ -33,7 +33,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 Every push to `main` builds `ghcr.io/dwank-p/nobodys-business:latest` (amd64 and arm64) with GitHub Actions.
 
 1. Portainer → **Stacks → Add stack**, name it `nobodys-business`, choose **Web editor** and paste `portainer/docker-compose.yml`.
-2. Under **Environment variables**, click **Load variables from .env file** and pick a filled-in copy of `portainer/stack.env` (or add them one by one).
+2. Under **Environment variables**, click **Load variables from .env file** and pick a filled-in copy of `portainer/stack.env` (or add them one by one). Discord isn't configured here; you do that in the site afterwards.
 3. **Deploy the stack**. The site listens on port 3000 (change `HOST_PORT` if that's taken).
 4. Point `raid.example.com` at it through your reverse proxy with HTTPS (see below).
 5. To update later: open the stack → **Pull and redeploy** (tick *Re-pull image*).
@@ -73,27 +73,20 @@ Lookups use the Forever profile namespace (`profile-forever-us` / `profile-forev
 
 ## Discord setup (optional)
 
-One Discord application handles both login and the bot.
+Everything is done from the site under **Admin → Discord**. No extra containers or IDs are needed.
 
-1. Create an application at https://discord.com/developers/applications.
-2. **OAuth2** page: copy the Client ID and Client Secret into `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. Add a redirect: `<SITE_URL>/api/auth/discord/callback` (e.g. `https://raids.example.com/api/auth/discord/callback`).
-3. **Bot** page: reset and copy the token into `DISCORD_TOKEN`.
-4. Invite the bot: OAuth2 → URL Generator → scopes `bot` and `applications.commands`, permissions **View Channels, Send Messages, Embed Links, Read Message History**. Open the URL and pick your server.
-5. Set `BOT_API_TOKEN` to a random secret (`openssl rand -hex 32`), `DISCORD_GUILD_ID` to your server ID, and a default raid channel in `DISCORD_DEFAULT_CHANNEL_ID` (or later in Admin → Settings).
-6. `docker compose up -d`
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application** and name it. (Discord only allows this step by hand.)
+2. In your app, open **Bot → Reset Token**, copy the token and paste it into Admin → Discord. The bot connects within a few seconds.
+3. Click **Add bot to server**, pick your server and authorise. It only asks for View Channels, Send Messages, Embed Links and Read Message History.
+4. Tick which channels raid leaders may use, and pick a default. Set per-raid-type channels under Admin → Raid instances, or pick one per raid when editing it.
 
-**Channels:** the bot lists every text channel it can post in, and the site offers them as dropdowns. Each raid posts to, in order: the channel picked on the raid (Edit raid), else its instance's channel (Admin → Raid instances, e.g. Onyxia → #ony-signups), else the default channel (Admin → Settings). Changing a raid's channel moves its post: the old message is deleted and it's reposted in the new channel.
+**Sign in with Discord** (optional): in the app's **OAuth2** page, add the redirect URL shown in Admin → Discord, then paste the **Client Secret** into the same page.
 
-Then on any raid page, raid managers click **Post to Discord**. Members either sign in with Discord, or add characters straight from Discord with `/character add`, and sign up with the buttons. Members with a password account can link Discord from their profile page.
+The client ID and server are worked out automatically. Members can also add characters with `/character add` and link their site account with `/link`. Private channels need the bot's role added in Discord before it can post there; the Channels list shows which ones.
 
-To copy IDs in Discord: User Settings → Advanced → Developer Mode, then right-click a server or channel → Copy ID.
+**Channel order:** a raid posts to the channel picked on the raid, else its instance's channel, else the default. Changing a raid's channel moves its post.
 
-## Strategy boards: good to know
-
-- Live boards run in memory. Restarting the container ends open boards, so **save** anything you want to keep. A board also ends 20 minutes after its owner leaves.
-- Board keyboard shortcuts: `V` move, `P` pen, `A` arrow, `E` eraser, `1`–`7` colours, `Ctrl+Z` undo, `Delete` removes the hovered token. Double-click (or double-tap) a token to label or resize it.
-- Uploaded map images are stored in the data volume under `/data/uploads`.
-- Live updates use Server-Sent Events. If you use Nginx as a reverse proxy, turn off buffering for `/api/live/` (`proxy_buffering off;`).
+Prefer environment variables? `DISCORD_TOKEN` and `DISCORD_CLIENT_SECRET` override what's saved in the site.
 
 ## Running behind HTTPS
 

@@ -44,7 +44,7 @@ function shell() {
           ${link('/strategies', 'map', 'Strategy boards')}
           ${link('/characters', 'sword', 'Characters')}
           ${state.meta.pending_count ? html`<a href="/members" data-link>${icon('users')}<span>Members</span><span class="badge amber" style="margin-left:auto">${state.meta.pending_count} waiting</span></a>` : link('/members', 'users', 'Members')}
-          ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
+          ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
         </nav>
         <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
           <div class="avatar">${initials(me.display_name)}</div>

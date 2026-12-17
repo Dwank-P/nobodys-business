@@ -6,13 +6,13 @@ const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags, ChannelType, PermissionFlagsBits,
 } = require('discord.js');
 
-const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.DISCORD_CLIENT_ID;
-const GUILD_ID = process.env.DISCORD_GUILD_ID;
-const API = (process.env.API_URL || 'http://web:3000').replace(/\/$/, '');
-const BOT_API_TOKEN = process.env.BOT_API_TOKEN;
-const SITE_URL = (process.env.SITE_URL || '').replace(/\/$/, '');
-const POLL_MS = Number(process.env.BOT_POLL_SECONDS || 15) * 1000;
+// Config is set by createBot() (the website starts the bot in-process), or from env when run standalone.
+let TOKEN = null;
+let GUILD_ID = null; // optional: limit to one server; otherwise every server the bot is in
+let API = 'http://127.0.0.1:3000';
+let BOT_API_TOKEN = null;
+let SITE_URL = '';
+let POLL_MS = 15000;
 
 
 async function api(method, path, body) {
@@ -53,12 +53,17 @@ const commands = [
     .addStringOption((o) => o.setName('character').setDescription('First name and surname').setRequired(true)),
 ].map((c) => c.toJSON());
 
-async function registerCommands() {
+// Commands are registered per server so they appear instantly
+async function registerCommands(client, guildIds) {
   const rest = new REST({ version: '10' }).setToken(TOKEN);
-  const route = GUILD_ID ? Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID) : Routes.applicationCommands(CLIENT_ID);
-  await rest.put(route, { body: commands });
-  console.log(`[bot] Registered ${commands.length} slash commands ${GUILD_ID ? `in guild ${GUILD_ID}` : 'globally (can take up to an hour to appear)'}`);
+  for (const gid of guildIds) {
+    try {
+      await rest.put(Routes.applicationGuildCommands(client.application.id, gid), { body: commands });
+      console.log(`[bot] Registered ${commands.length} slash commands in server ${gid}`);
+    } catch (e) { console.error(`[bot] Command registration failed in ${gid}:`, e.message); }
+  }
 }
+const guildIds = (client) => (GUILD_ID ? [GUILD_ID] : [...client.guilds.cache.keys()]);
 
 // ---------- Raid embed ----------
 const ts = (iso, style) => `<t:${Math.floor(new Date(iso).getTime() / 1000)}:${style}>`;
@@ -161,6 +166,7 @@ let channelTimer = null;
 async function reportChannels(client) {
   try {
     const guilds = GUILD_ID ? [await client.guilds.fetch(GUILD_ID).catch(() => null)].filter(Boolean) : [...client.guilds.cache.values()];
+    if (!guilds.length) { await api('POST', '/channels', { channels: [] }); return; }
     const out = [];
     for (const g of guilds) {
       const guild = await g.fetch?.() || g;
@@ -275,49 +281,95 @@ async function onAutocomplete(i) {
   } catch { return i.respond([]); }
 }
 
-function start() {
-if (!TOKEN || !CLIENT_ID || !BOT_API_TOKEN) {
-  console.error('[bot] DISCORD_TOKEN, DISCORD_CLIENT_ID and BOT_API_TOKEN are required. Bot not started.');
-  // Stay alive quietly so `docker compose up` does not restart-loop when the bot is unconfigured.
-  setInterval(() => {}, 1 << 30);
-  return;
-}
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+// Starts the bot. Returns { stop }. onStatus receives { state, tag, app_id, guilds, error }.
+function createBot(cfg = {}) {
+  TOKEN = cfg.token; GUILD_ID = cfg.guildId || null; BOT_API_TOKEN = cfg.apiToken;
+  API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, '');
+  POLL_MS = (cfg.pollSeconds || 15) * 1000;
+  const onStatus = cfg.onStatus || (() => {});
+  const timers = [];
+  let stopped = false;
+  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const statusNow = (state, extra = {}) => onStatus({
+    state, tag: client.user?.tag || null, app_id: client.application?.id || null,
+    guilds: [...client.guilds.cache.values()].map((g) => ({ id: g.id, name: g.name, icon: g.iconURL?.({ size: 64 }) || null })), ...extra,
+  });
 
-client.once(Events.ClientReady, async (c) => {
-  console.log(`[bot] Logged in as ${c.user.tag}`);
-  try { await registerCommands(); } catch (e) { console.error('[bot] Command registration failed:', e.message); }
-  await reportChannels(client);
-  setInterval(() => reportChannels(client), 5 * 60e3);
-  sync(client);
-  setInterval(() => sync(client), POLL_MS);
-});
-for (const ev of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate]) {
-  client.on(ev, () => reportSoon(client));
-}
-
-client.on(Events.InteractionCreate, async (i) => {
-  try {
-    if (i.isAutocomplete()) return onAutocomplete(i);
-    if (i.isChatInputCommand()) return onCommand(i);
-    if (i.isButton() && i.customId.startsWith('su:')) {
-      const [, raidId, status] = i.customId.split(':');
-      if (status === 'absent') return doSignup(i, raidId, 'absent');
-      return characterPicker(i, raidId, status);
-    }
-    if (i.isStringSelectMenu() && i.customId.startsWith('pick:')) {
-      const [, raidId, status] = i.customId.split(':');
-      const [charId, specId] = i.values[0].split(':');
-      return doSignup(i, raidId, status, charId, specId);
-    }
-  } catch (e) {
-    console.error('[bot] interaction error', e);
-    if (!i.replied && !i.deferred && i.isRepliable()) i.reply(eph(`⚠️ ${e.message}`)).catch(() => {});
+  client.once(Events.ClientReady, async (c) => {
+    console.log(`[bot] Logged in as ${c.user.tag}`);
+    await client.application.fetch().catch(() => {});
+    statusNow('online');
+    await registerCommands(client, guildIds(client));
+    await reportChannels(client);
+    timers.push(setInterval(() => reportChannels(client), 5 * 60e3));
+    sync(client);
+    timers.push(setInterval(() => sync(client), POLL_MS));
+  });
+  client.on(Events.GuildCreate, async (g) => {
+    console.log(`[bot] Added to server ${g.name}`);
+    if (!GUILD_ID || GUILD_ID === g.id) await registerCommands(client, [g.id]);
+    statusNow('online'); reportSoon(client);
+  });
+  client.on(Events.GuildDelete, () => { statusNow('online'); reportSoon(client); });
+  for (const ev of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate]) {
+    client.on(ev, () => reportSoon(client));
   }
-});
+  client.on(Events.ShardDisconnect, () => { if (!stopped) statusNow('reconnecting'); });
+  client.on(Events.ShardResume, () => statusNow('online'));
 
-client.login(TOKEN);
+  client.on(Events.InteractionCreate, async (i) => {
+    try {
+      if (i.isAutocomplete()) return onAutocomplete(i);
+      if (i.isChatInputCommand()) return onCommand(i);
+      if (i.isButton() && i.customId.startsWith('su:')) {
+        const [, raidId, status] = i.customId.split(':');
+        if (status === 'absent') return doSignup(i, raidId, 'absent');
+        return characterPicker(i, raidId, status);
+      }
+      if (i.isStringSelectMenu() && i.customId.startsWith('pick:')) {
+        const [, raidId, status] = i.customId.split(':');
+        const [charId, specId] = i.values[0].split(':');
+        return doSignup(i, raidId, status, charId, specId);
+      }
+    } catch (e) {
+      console.error('[bot] interaction error', e);
+      if (!i.replied && !i.deferred && i.isRepliable()) i.reply(eph(`⚠️ ${e.message}`)).catch(() => {});
+    }
+  });
+
+  onStatus({ state: 'starting' });
+  client.login(TOKEN).catch((e) => {
+    const msg = /TOKEN_INVALID|invalid token/i.test(e.message) || e.code === 'TokenInvalid' ? 'Discord rejected the bot token. Copy a fresh one from the Bot page (Reset Token).'
+      : /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|fetch failed/i.test(e.message) ? "Can't reach Discord from this server. Check the server's internet connection and DNS, then retry."
+      : /disallowed intents/i.test(e.message) ? 'Discord refused the connection settings. Make sure the app is a bot application.'
+      : e.message;
+    console.error('[bot] Login failed:', msg);
+    onStatus({ state: 'error', error: msg });
+  });
+
+  return {
+    async stop() {
+      stopped = true;
+      timers.forEach(clearInterval);
+      clearTimeout(channelTimer);
+      await client.destroy();
+      onStatus({ state: 'off' });
+    },
+  };
 }
 
-if (require.main === module) start();
-module.exports = { raidMessage, commands, sync };
+// Standalone mode: node bot/index.js (needs DISCORD_TOKEN, BOT_API_TOKEN, API_URL)
+function startFromEnv() {
+  if (!process.env.DISCORD_TOKEN || !process.env.BOT_API_TOKEN) {
+    console.error('[bot] Standalone mode needs DISCORD_TOKEN and BOT_API_TOKEN. The website runs the bot itself, so you normally do not need this container.');
+    setInterval(() => {}, 1 << 30);
+    return;
+  }
+  createBot({
+    token: process.env.DISCORD_TOKEN, apiToken: process.env.BOT_API_TOKEN, apiUrl: process.env.API_URL || 'http://web:3000',
+    siteUrl: process.env.SITE_URL, guildId: process.env.DISCORD_GUILD_ID, pollSeconds: Number(process.env.BOT_POLL_SECONDS) || 15,
+  });
+}
+
+if (require.main === module) startFromEnv();
+module.exports = { raidMessage, commands, sync, createBot };
