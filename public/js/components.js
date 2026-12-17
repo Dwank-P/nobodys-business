@@ -154,11 +154,36 @@ export function characterModal({ char = null, onSaved, forUserId, users } = {}) 
 }
 
 // ---------- Discord channel picker ----------
-let channelCache = null;
+let channelCache = null; let channelAt = 0;
 export async function loadChannels(force = false) {
   if (!state.meta.bot_enabled) return [];
-  if (!channelCache || force) channelCache = await api('/discord/channels').catch(() => []);
+  if (!channelCache || force || Date.now() - channelAt > 30e3) { channelCache = await api('/discord/channels').catch(() => []); channelAt = Date.now(); }
   return channelCache;
+}
+// Wires the small refresh buttons next to channel dropdowns: asks the bot to re-read Discord, then redraws the dropdown
+export function bindChannelRefresh(root) {
+  root.querySelectorAll('[data-chanrefresh]').forEach((btn) => btn.onclick = async (e) => {
+    e.preventDefault();
+    const field = btn.parentElement.querySelector('select, input');
+    if (!field) return;
+    btn.disabled = true; btn.classList.add('spin');
+    try {
+      channelCache = await api('/discord/channels/refresh', { method: 'POST', body: {} }); channelAt = Date.now();
+      const tmp = document.createElement('div');
+      tmp.innerHTML = channelPicker(field.name, field.value, channelCache, btn.dataset.chanrefresh).s;
+      const next = tmp.querySelector('select, input');
+      for (const a of ['class', 'style', 'id']) if (field.getAttribute(a)) next.setAttribute(a, field.getAttribute(a));
+      for (const k of Object.keys(field.dataset)) next.dataset[k] = field.dataset[k];
+      if (field.onchange) next.onchange = field.onchange;
+      field.replaceWith(next);
+      toast('Channel list refreshed from Discord');
+    } catch (err) { toast(err.message, 'err'); }
+    btn.disabled = false; btn.classList.remove('spin');
+  });
+}
+// A dropdown plus a refresh button (for leaders); use bindChannelRefresh() after rendering
+export function channelField(name, selected, channels, emptyLabel) {
+  return html`<span class="chan-field">${channelPicker(name, selected, channels, emptyLabel)}${can('raid_leader') ? html`<button type="button" class="btn sm icon ghost" data-chanrefresh="${emptyLabel}" title="Refresh channels from Discord">${icon('refresh')}</button>` : ''}</span>`;
 }
 // Returns a <select> (or a plain ID box if the bot hasn't reported channels yet)
 export function channelPicker(name, selected, channels, emptyLabel) {
@@ -206,10 +231,25 @@ export async function raidModal({ raid = null, onSaved } = {}) {
         </div></div>
       <label class="field full">Description / notes<textarea name="description" placeholder="Consumables, strategy, loot rules, meeting point…">${r.description || ''}</textarea></label>
       ${state.meta.bot_enabled ? html`
-        <label class="field">Discord channel${channelPicker('discord_channel_id', r.discord_channel_id, channels, 'Default for this raid instance')}</label>
+        <label class="field">Discord channel${channelField('discord_channel_id', r.discord_channel_id, channels, 'Default for this raid instance')}</label>
         ${editing ? html`<div></div>` : html`<label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="post_to_discord" checked /> Post signup message to Discord</label>`}` : ''}
       ${editing ? html`<label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>`
-        : html`<label class="field">Repeat weekly<select name="repeat_weeks">${[1, 2, 3, 4, 6, 8].map((n) => html`<option value="${n}">${n === 1 ? 'Just once' : `${n} weeks`}</option>`)}</select></label>`}
+        : html`<div class="field full repeat-box">
+            <label class="check"><input type="checkbox" name="repeat" id="rep" /> Repeat this raid</label>
+            <div class="repeat-opts" id="repopts" hidden>
+              <label class="inline">Every <input type="number" name="repeat_every_days" id="repdays" min="1" max="90" value="7" style="width:76px" /> days</label>
+              <span class="chips">${[[7, 'Weekly'], [3, '3 days'], [5, '5 days'], [14, 'Fortnightly']].map(([n, l]) => html`<button type="button" class="btn sm ${n === 7 ? 'on' : ''}" data-days="${n}">${l}</button>`)}</span>
+              <label class="inline"><select name="repeat_end" id="repend">
+                <option value="ongoing">Keep going until I stop it</option>
+                <option value="count">Stop after</option></select>
+                <span id="repcountwrap" hidden><input type="number" name="repeat_count" min="2" max="52" value="4" style="width:76px" /> raids</span></label>
+              <div class="hint" id="rephint">The next 4 raids are always on the calendar; a new one is added as each one passes. Stop it any time from a raid's edit window.</div>
+            </div></div>`}
+      ${editing && r.series ? html`<div class="field full repeat-box">
+          <div class="small">${r.series.active ? `Repeats every ${r.series.every_days} day${r.series.every_days === 1 ? '' : 's'}.` : 'Was part of a repeating raid (no longer repeating).'}</div>
+          ${r.series.active ? html`<label class="check"><input type="checkbox" name="apply_to_series" checked /> Use these changes for raids added later</label>
+            <div><button type="button" class="btn sm danger" id="stopseries">Stop repeating</button> <span class="hint">Raids already scheduled stay.</span></div>` : ''}
+        </div>` : ''}
     </form>`;
   const { el, close } = modal({
     title: editing ? 'Edit raid' : 'Schedule a raid',
@@ -217,6 +257,7 @@ export async function raidModal({ raid = null, onSaved } = {}) {
     body,
     footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="save">${editing ? 'Save raid' : 'Create raid'}</button>`,
   });
+  bindChannelRefresh(el);
   const f = el.querySelector('#rf');
   const sync = () => { f.target_dps.value = Math.max(0, Number(f.size.value) - Number(f.target_tanks.value) - Number(f.target_healers.value)); };
   el.querySelector('#inst').addEventListener('change', (e) => {
@@ -231,6 +272,26 @@ export async function raidModal({ raid = null, onSaved } = {}) {
     }
   });
   ['size', 'target_tanks', 'target_healers'].forEach((n) => f[n].addEventListener('input', sync));
+  const rep = el.querySelector('#rep');
+  if (rep) {
+    const days = el.querySelector('#repdays'); const end = el.querySelector('#repend');
+    const hint = () => {
+      const n = Number(days.value) || 7;
+      el.querySelectorAll('[data-days]').forEach((b) => b.classList.toggle('on', Number(b.dataset.days) === n));
+      el.querySelector('#repcountwrap').hidden = end.value !== 'count';
+      el.querySelector('#rephint').textContent = end.value === 'count'
+        ? `Schedules all of them now, ${n} day${n === 1 ? '' : 's'} apart.`
+        : `Every ${n} day${n === 1 ? '' : 's'}. The next 4 raids are always on the calendar and a new one is added as each passes. Stop it any time from a raid's edit window.`;
+    };
+    rep.onchange = () => { el.querySelector('#repopts').hidden = !rep.checked; };
+    el.querySelectorAll('[data-days]').forEach((b) => b.onclick = () => { days.value = b.dataset.days; hint(); });
+    days.oninput = hint; end.onchange = hint; hint();
+  }
+  el.querySelector('#stopseries')?.addEventListener('click', async (e) => {
+    busy(e.currentTarget);
+    try { await api(`/raid-series/${raid.series.id}`, { method: 'DELETE' }); toast('Stopped repeating; scheduled raids stay'); raid.series.active = false; e.currentTarget.closest('.repeat-box').innerHTML = '<div class="small">No longer repeating.</div>'; }
+    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  });
   el.querySelector('#save').addEventListener('click', async (e) => {
     if (!f.reportValidity()) return;
     const d = formData(f);

@@ -1,7 +1,7 @@
 import { state, api, can, loadMeta } from '../store.js';
 import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText, relTime } from '../ui.js';
 import { activityRow } from './dashboard.js';
-import { loadChannels, channelPicker } from '../components.js';
+import { loadChannels, channelPicker, channelField, bindChannelRefresh } from '../components.js';
 import { navigate, rerenderShell } from '../app.js';
 
 export async function adminPage(view, section = 'settings') {
@@ -37,7 +37,7 @@ function settingsSection(view, head, channels) {
             <option value="open" ${s.registration === 'open' ? 'selected' : ''}>Open: anyone can join as member</option>
             <option value="approval" ${s.registration === 'approval' ? 'selected' : ''}>Approval: admins approve each one</option>
             <option value="closed" ${s.registration === 'closed' ? 'selected' : ''}>Invite only: invite links work, open sign-up is off</option></select></label>
-          <label class="field full">Default Discord channel${channelPicker('discord_channel_id', s.discord_channel_id, channels, 'None')}
+          <label class="field full">Default Discord channel${channelField('discord_channel_id', s.discord_channel_id, channels, 'None')}
             <span class="hint">Used when neither the raid nor its instance picks a channel. Set per-raid-type channels under Raid instances.</span></label>
           <div class="full"><button class="btn primary">${icon('check')}Save settings</button></div>
         </div>
@@ -93,6 +93,7 @@ function settingsSection(view, head, channels) {
     try { simDraw(await api('/admin/sims/update', { method: 'POST', body: {} })); toast('Checked for updates'); } catch (err) { toast(err.message, 'err'); }
     busy(e.currentTarget, false);
   };
+  bindChannelRefresh(view);
   const f = view.querySelector('#sf');
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -152,7 +153,7 @@ function instancesSection(view, head, channels) {
     <tbody>${state.meta.instances.map((i) => html`<tr data-iid="${i.id}">
       <td><input value="${i.name}" data-f="name" /></td><td><input value="${i.short || ''}" data-f="short" style="width:110px" /></td>
       <td><input type="number" min="5" max="40" value="${i.size}" data-f="size" style="width:90px" /></td>
-      ${state.meta.bot_enabled ? html`<td class="chan-cell">${channelPicker('discord_channel_id', i.discord_channel_id, channels, 'Site default')}</td>` : ''}
+      ${state.meta.bot_enabled ? html`<td class="chan-cell">${channelField('discord_channel_id', i.discord_channel_id, channels, 'Site default')}</td>` : ''}
       <td><button class="btn sm icon ghost" data-del="${i.id}">${icon('trash')}</button></td></tr>`)}
       <tr><td><input id="n-name" placeholder="New instance name" /></td><td><input id="n-short" placeholder="Short" style="width:110px" /></td>
         <td><input id="n-size" type="number" min="5" max="40" value="40" style="width:90px" /></td>${state.meta.bot_enabled ? html`<td></td>` : ''}<td><button class="btn sm primary" id="n-add">${icon('plus')}Add</button></td></tr>
@@ -162,6 +163,7 @@ function instancesSection(view, head, channels) {
     try { await api(`/instances/${inp.closest('tr').dataset.iid}`, { method: 'PATCH', body: { [inp.dataset.f]: inp.value } }); toast('Saved'); await loadMeta(); }
     catch (e) { toast(e.message, 'err'); }
   });
+  bindChannelRefresh(view);
   view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
     if (!(await confirmDialog('Delete instance?', 'Existing raids keep their title but lose the instance link.', { ok: 'Delete' }))) return;
     await api(`/instances/${b.dataset.del}`, { method: 'DELETE' }); reload();
@@ -224,7 +226,7 @@ async function discordSection(view, head) {
         </div>
 
         <div class="card">
-          <div class="card-h"><h3 class="grow">Channels</h3><span class="small dim">${d.channels.length} text channels</span></div>
+          <div class="card-h"><h3 class="grow">Channels</h3><span class="small dim">${d.channels.length} text channels</span>${st.state === 'online' ? html`<button class="btn sm" id="chanrefresh" title="Re-read channels and roles from Discord now">${icon('refresh')}Refresh from Discord</button>` : ''}</div>
           <div class="card-b stack" style="gap:12px">
             ${!d.channels.length ? html`<div class="small muted">${st.state === 'online' ? 'Add the bot to your server and its channels show up here.' : 'Channels appear once the bot is connected.'}</div>` : html`
               <div class="small muted">Ticked channels appear in the raid, instance and default channel dropdowns. Untick chat or officer channels to keep them out.</div>
@@ -233,7 +235,7 @@ async function discordSection(view, head) {
                   <span class="grow"># ${c.name}</span>
                   ${c.can_post ? html`<span class="badge green">Bot can post</span>` : html`<span class="badge red" title="In Discord: channel settings → Permissions → add the bot's role with View Channel, Send Messages, Embed Links and Read Message History">No access</span>`}
                 </label>`)}</div>`)}
-              ${d.channels.some((c) => !c.can_post && !c.hidden) ? html`<div class="hint">For “No access” channels: in Discord, open the channel's settings → Permissions → add the bot's role and allow View Channel, Send Messages, Embed Links and Read Message History. The list refreshes within a few seconds.</div>` : ''}
+              ${d.channels.some((c) => !c.can_post && !c.hidden) ? html`<div class="hint">For “No access” channels: in Discord, open the channel's settings → Permissions → add the bot's role and allow View Channel, Send Messages, Embed Links and Read Message History. The list updates by itself within a few seconds (and every 2 minutes), or press Refresh from Discord.</div>` : ''}
               <label class="field">Default raid channel
                 <select id="defchan"><option value="">None</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${d.default_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
                 <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>`}
@@ -259,6 +261,12 @@ async function discordSection(view, head) {
       const hidden = [...view.querySelectorAll('[data-chan]')].filter((x) => !x.checked).map((x) => x.dataset.chan);
       await api('/admin/discord/channels', { method: 'PUT', body: { hidden } }).catch((err) => toast(err.message, 'err'));
       await loadChannels(true); reload();
+    });
+    q('#chanrefresh')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { await api('/discord/channels/refresh', { method: 'POST', body: {} }); await loadChannels(true); toast('Channels and roles refreshed'); }
+      catch (err) { toast(err.message, 'err'); }
+      reload();
     });
     q('#defchan')?.addEventListener('change', async (e) => {
       await api('/settings', { method: 'PUT', body: { discord_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));

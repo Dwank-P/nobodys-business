@@ -287,6 +287,15 @@ router.get('/discord/channels', requireRole('member'), (req, res) => {
     .filter((c) => !hidden.has(c.id)).map((c) => ({ ...c, can_post: !!c.can_post })));
 });
 
+// Ask the bot to re-read channels now (raid leaders use this from the channel dropdowns)
+let lastChanRefresh = 0;
+router.post('/discord/channels/refresh', requireRole('raid_leader'), wrap(async (req, res) => {
+  if (Date.now() - lastChanRefresh > 5e3) { lastChanRefresh = Date.now(); await discord.refreshChannels().catch(() => false); }
+  const hidden = discord.hiddenChannels();
+  res.json(all('SELECT * FROM discord_channels ORDER BY category IS NOT NULL, category, position, name')
+    .filter((c) => !hidden.has(c.id)).map((c) => ({ ...c, can_post: !!c.can_post })));
+}));
+
 // Admin → Discord
 router.get('/admin/discord', requireRole('admin'), (req, res) => {
   const hidden = discord.hiddenChannels();
@@ -568,8 +577,15 @@ function raidFields(b, raid = {}) {
 
 router.post('/raids', requireRole('raid_leader'), (req, res) => {
   const f = raidFields(req.body);
-  const repeat = Math.min(Math.max(int(req.body.repeat_weeks) || 1, 1), 12);
   const post = req.body.post_to_discord ? 1 : 0;
+  if (req.body.repeat) {
+    const series = require('./series');
+    const count = req.body.repeat_end === 'count' ? int(req.body.repeat_count) || 1 : null;
+    const out = series.create({ ...f, discord_post: post }, new Date(f.starts_at).toISOString(), int(req.body.repeat_every_days) || 7, count, req.user.id);
+    audit(req.user.id, 'raid.create', `${f.title} (repeats every ${int(req.body.repeat_every_days) || 7} days${count ? `, ${count} raids` : ''})`, out.ids[0]);
+    return res.status(201).json({ ids: out.ids, series_id: out.series_id, raid: svc.getRaid(out.ids[0]) });
+  }
+  const repeat = 1;
   const ids = tx(() => {
     const out = [];
     for (let w = 0; w < repeat; w++) {
@@ -589,6 +605,7 @@ router.get('/raids/:id', (req, res) => {
   const raid = svc.getRaid(int(req.params.id));
   if (!raid) throw new HttpError(404, 'Raid not found.');
   raid.can_manage = isRaidManager(req.user, raid);
+  raid.series = require('./series').info(raid.series_id);
   raid.signups_open = svc.signupsOpen(raid);
   raid.target_channel_id = raidChannel(raid);
   raid.target_channel_name = channelName(raid.target_channel_id);
@@ -604,8 +621,15 @@ router.patch('/raids/:id', (req, res) => {
   run(`UPDATE raids SET title=?, instance_id=?, starts_at=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, description=?, signups_close_min=?, discord_channel_id=?, status=? WHERE id = ?`,
     f.title, f.instance_id, f.starts_at, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps, f.description, f.signups_close_min, f.discord_channel_id, status, raid.id);
   bumpRaid(raid.id);
+  if (raid.series_id && req.body.apply_to_series) require('./series').updateTemplate(raid.series_id, f);
   audit(req.user.id, status !== raid.status ? `raid.${status}` : 'raid.update', f.title, raid.id);
   res.json(svc.getRaid(raid.id));
+});
+
+// Stop a repeating raid: raids already on the calendar stay, no new ones are added
+router.delete('/raid-series/:id', requireRole('raid_leader'), (req, res) => {
+  if (!require('./series').stop(int(req.params.id), req.user.id)) throw new HttpError(404, 'That repeating raid no longer exists.');
+  res.json({ ok: true });
 });
 
 router.delete('/raids/:id', (req, res) => {

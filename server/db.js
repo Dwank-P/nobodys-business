@@ -277,6 +277,18 @@ addColumn('instances', 'zone_id', 'INTEGER'); // WoWSims/Blizzard zone id
 addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer
 addColumn('users', 'role_locked', 'INTEGER NOT NULL DEFAULT 0'); // 1 = role set by hand, not synced from Discord
 addColumn('raids', 'discord_posted_channel_id', 'TEXT'); // where the current post actually lives
+// Repeating raids: a series keeps the next few raids scheduled, every N days, until stopped or its count runs out
+db.exec(`CREATE TABLE IF NOT EXISTS raid_series (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  template TEXT NOT NULL,
+  every_days INTEGER NOT NULL,
+  next_start TEXT NOT NULL,
+  remaining INTEGER,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+)`);
+addColumn('raids', 'series_id', 'INTEGER REFERENCES raid_series(id) ON DELETE SET NULL');
 db.exec('UPDATE raids SET discord_posted_channel_id = discord_channel_id WHERE discord_message_id IS NOT NULL AND discord_posted_channel_id IS NULL');
 
 // ---------- Seed data ----------

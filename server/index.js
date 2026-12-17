@@ -58,4 +58,5 @@ app.listen(port, () => {
   require('./discord').start(port);
   sims.start();
   require('./datasync').start();
+  require('./series').start();
 });

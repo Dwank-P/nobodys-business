@@ -307,7 +307,7 @@ function createBot(cfg = {}) {
     statusNow('online');
     await registerCommands(client, guildIds(client));
     await reportChannels(client);
-    timers.push(setInterval(() => reportChannels(client), 5 * 60e3));
+    timers.push(setInterval(() => reportChannels(client), 2 * 60e3)); // also refreshed on channel/role events and on demand
     sync(client);
     timers.push(setInterval(() => sync(client), POLL_MS));
   });
@@ -317,7 +317,7 @@ function createBot(cfg = {}) {
     statusNow('online'); reportSoon(client);
   });
   client.on(Events.GuildDelete, () => { statusNow('online'); reportSoon(client); });
-  for (const ev of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate]) {
+  for (const ev of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleCreate, Events.GuildRoleUpdate, Events.GuildRoleDelete, Events.GuildUpdate]) {
     client.on(ev, () => reportSoon(client));
   }
   client.on(Events.ShardDisconnect, () => { if (!stopped) statusNow('reconnecting'); });
@@ -367,6 +367,12 @@ function createBot(cfg = {}) {
         if (e.code === 10007 || e.code === 10013) return { inGuild: false, roles: [] }; // Unknown Member / Unknown User
         return null;
       }
+    },
+    // Re-reads the server's channels and roles right now (the site's "Refresh from Discord" buttons)
+    async refreshChannels() {
+      if (!client.isReady()) return false;
+      await reportChannels(client);
+      return true;
     },
     async stop() {
       stopped = true;

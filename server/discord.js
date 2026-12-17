@@ -112,6 +112,11 @@ async function memberFromBot(userId) {
   return bot.getMember(gid, userId);
 }
 
+async function refreshChannels() {
+  if (!bot || !bot.refreshChannels) return false;
+  return bot.refreshChannels();
+}
+
 let syncing = false;
 async function syncAllMembers() {
   const a = accessSettings();
@@ -187,5 +192,5 @@ function setHiddenChannels(ids) {
 
 module.exports = {
   start, restart, configured, loginEnabled, clientId, secret, siteUrl, inviteUrl, adminInfo, saveSettings, hiddenChannels, setHiddenChannels,
-  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, syncAllMembers, status: () => status,
+  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, syncAllMembers, refreshChannels, status: () => status,
 };
