@@ -263,6 +263,8 @@ router.get('/dashboard', (req, res) => {
   const mine = all(`SELECT s.raid_id, s.status, s.roster_state, s.group_no, c.name, c.surname FROM signups s JOIN characters c ON c.id = s.character_id WHERE s.user_id = ?`, req.user.id);
   const myMap = Object.fromEntries(mine.map((m) => [m.raid_id, m]));
   for (const r of upcoming) r.my_signup = myMap[r.id] || null;
+  const seriesInfo = {};
+  for (const r of upcoming) if (r.series_id) r.series = seriesInfo[r.series_id] ??= require('./series').info(r.series_id);
   const stats = {
     members: get("SELECT COUNT(*) c FROM users WHERE role != 'pending'").c,
     characters: get('SELECT COUNT(*) c FROM characters').c,
@@ -549,6 +551,9 @@ router.get('/raids', (req, res) => {
   const raids = svc.listRaids({ when, limit: 200 });
   const mine = Object.fromEntries(all('SELECT raid_id, status, roster_state FROM signups WHERE user_id = ?', req.user.id).map((m) => [m.raid_id, m]));
   raids.forEach((r) => { r.my_signup = mine[r.id] || null; });
+  const series = require('./series');
+  const seen = {};
+  for (const r of raids) if (r.series_id) r.series = seen[r.series_id] ??= series.info(r.series_id);
   res.json(raids);
 });
 
@@ -617,9 +622,12 @@ router.patch('/raids/:id', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);
   const f = raidFields(req.body, raid);
+  // a date in a series whose time or notes are changed by hand keeps them when the series is edited
+  const custom = raid.series_id && (f.starts_at !== raid.starts_at || (f.description || null) !== (raid.description || null)) ? 1 : raid.series_custom || 0;
   const status = req.body.status && ['open', 'locked', 'completed', 'cancelled'].includes(req.body.status) ? req.body.status : raid.status;
   run(`UPDATE raids SET title=?, instance_id=?, starts_at=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, description=?, signups_close_min=?, discord_channel_id=?, status=? WHERE id = ?`,
     f.title, f.instance_id, f.starts_at, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps, f.description, f.signups_close_min, f.discord_channel_id, status, raid.id);
+  if (raid.series_id) run('UPDATE raids SET series_custom = ? WHERE id = ?', custom, raid.id);
   bumpRaid(raid.id);
   if (raid.series_id && req.body.apply_to_series) require('./series').updateTemplate(raid.series_id, f);
   audit(req.user.id, status !== raid.status ? `raid.${status}` : 'raid.update', f.title, raid.id);
@@ -627,17 +635,55 @@ router.patch('/raids/:id', (req, res) => {
 });
 
 // Stop a repeating raid: raids already on the calendar stay, no new ones are added
-router.delete('/raid-series/:id', requireRole('raid_leader'), (req, res) => {
+// Stop a repeating raid: raids already on the calendar stay, no new ones are added
+router.post('/raid-series/:id/stop', requireRole('raid_leader'), (req, res) => {
   if (!require('./series').stop(int(req.params.id), req.user.id)) throw new HttpError(404, 'That repeating raid no longer exists.');
   res.json({ ok: true });
+});
+router.get('/raid-series/:id', (req, res) => {
+  const d = require('./series').detail(int(req.params.id));
+  if (!d) throw new HttpError(404, 'That repeating raid no longer exists.');
+  res.json(d);
+});
+// Edit the parent: settings apply to every upcoming date (hand-edited dates keep their own time and notes)
+router.patch('/raid-series/:id', requireRole('raid_leader'), (req, res) => {
+  const series = require('./series');
+  const cur = series.detail(int(req.params.id));
+  if (!cur) throw new HttpError(404, 'That repeating raid no longer exists.');
+  const f = raidFields({ ...req.body, starts_at: req.body.starts_at || new Date().toISOString() }, cur.template);
+  // time-of-day change: compare the new start with the first upcoming plain date
+  let shiftMs = 0;
+  const firstPlain = cur.raids.find((r) => !r.series_custom && r.starts_at > new Date().toISOString());
+  if (req.body.starts_at && firstPlain) shiftMs = new Date(req.body.starts_at).getTime() - new Date(firstPlain.starts_at).getTime();
+  delete f.starts_at;
+  res.json(series.update(cur.id, f, { shiftMs, everyDays: int(req.body.every_days) || null }, req.user.id));
+});
+
+function deleteRaidRow(raid) {
+  run('DELETE FROM raids WHERE id = ?', raid.id);
+  const channel = raid.discord_posted_channel_id || raidChannel(raid);
+  if (raid.discord_message_id && channel) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', channel, raid.discord_message_id);
+}
+// Delete a series: every upcoming date goes and it stops repeating; past raids stay as history
+router.delete('/raid-series/:id', requireRole('raid_leader'), (req, res) => {
+  const series = require('./series');
+  const d = series.detail(int(req.params.id));
+  if (!d) throw new HttpError(404, 'That repeating raid no longer exists.');
+  const now = new Date().toISOString();
+  const gone = all('SELECT * FROM raids WHERE series_id = ? AND starts_at > ?', d.id, now);
+  tx(() => {
+    for (const r of gone) deleteRaidRow(r);
+    run('UPDATE raid_series SET active = 0 WHERE id = ?', d.id);
+    if (!get('SELECT 1 FROM raids WHERE series_id = ?', d.id)) run('DELETE FROM raid_series WHERE id = ?', d.id);
+  });
+  audit(req.user.id, 'raid.series_delete', `${d.template.title} (${gone.length} upcoming raids)`);
+  res.json({ ok: true, deleted: gone.length });
 });
 
 router.delete('/raids/:id', (req, res) => {
   const raid = loadRaid(req);
   if (!(hasRole(req.user, 'raid_leader') || raid.created_by === req.user.id)) throw new HttpError(403, 'Only raid leaders can delete raids.');
-  run('DELETE FROM raids WHERE id = ?', raid.id);
-  const channel = raid.discord_posted_channel_id || raidChannel(raid);
-  if (raid.discord_message_id && channel) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', channel, raid.discord_message_id);
+  deleteRaidRow(raid);
   audit(req.user.id, 'raid.delete', raid.title);
   res.json({ ok: true, discord_message_id: raid.discord_message_id });
 });

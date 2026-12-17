@@ -1,8 +1,9 @@
 import { state, api, can, classById } from './store.js';
-import { html, raw, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, modal, formData, busy, toast, toLocalInput, initials } from './ui.js';
+import { html, raw, icon, esc, confirmDialog, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, modal, formData, busy, toast, toLocalInput, initials } from './ui.js';
 
 // ---------- Raid card ----------
-export function raidCard(r) {
+// later: other upcoming dates of the same repeating raid, shown under the card instead of as separate cards
+export function raidCard(r, later = null) {
   const s = r.summary;
   const signed = s.counts.signed + s.counts.late;
   const date = new Date(r.starts_at);
@@ -28,6 +29,12 @@ export function raidCard(r) {
         </div>
         ${compBar(s.roles, r)}
       </div>
+      ${r.series ? html`<div class="series-foot" data-noclick>
+        <span class="small">${icon('refresh')} Every ${r.series.every_days === 7 ? 'week' : r.series.every_days === 14 ? '2 weeks' : `${r.series.every_days} days`}</span>
+        ${(later || []).slice(0, 4).map((x) => html`<span class="chip" data-go="/raids/${x.id}" title="${x.title}">${new Date(x.starts_at).toLocaleString(undefined, { day: 'numeric', month: 'short' })}</span>`)}
+        ${later && later.length > 4 ? html`<span class="small dim">+${later.length - 4}</span>` : ''}
+        ${can('raid_leader') ? html`<span class="chip ghost" data-series="${r.series.id}">Manage series</span>` : ''}
+      </div>` : ''}
     </a>`;
 }
 
@@ -201,11 +208,16 @@ export function channelPicker(name, selected, channels, emptyLabel) {
 }
 
 // ---------- Raid create / edit modal ----------
-export async function raidModal({ raid = null, onSaved } = {}) {
+// series: a repeating raid's parent (from GET /raid-series/:id). Editing it changes every upcoming date.
+export async function raidModal({ raid = null, onSaved, series = null, start = null } = {}) {
   const channels = await loadChannels();
+  const nowIso = new Date().toISOString();
+  const firstUp = series ? (series.raids.find((x) => !x.series_custom && x.starts_at > nowIso) || series.raids.find((x) => x.starts_at > nowIso)) : null;
+  if (series) raid = { ...series.template, starts_at: firstUp?.starts_at || series.next_start };
   const editing = !!raid;
   const inst = state.meta.instances;
-  const def = new Date(); def.setDate(def.getDate() + ((3 - def.getDay() + 7) % 7 || 7)); def.setHours(20, 0, 0, 0);
+  let def = new Date(); def.setDate(def.getDate() + ((3 - def.getDay() + 7) % 7 || 7)); def.setHours(20, 0, 0, 0);
+  if (start) def = start;
   const sz = inst[0]?.size || 40;
   const tt = sz >= 40 ? 4 : sz >= 20 ? 3 : 2;
   const th = sz >= 40 ? 10 : sz >= 20 ? 5 : 3;
@@ -217,7 +229,7 @@ export async function raidModal({ raid = null, onSaved } = {}) {
         ${inst.map((i) => html`<option value="${i.id}" data-size="${i.size}" ${r.instance_id === i.id ? 'selected' : ''}>${i.name} (${i.size})</option>`)}
       </select></label>
       <label class="field">Title<input name="title" id="title" value="${r.title || inst[0]?.name || ''}" required maxlength="100" /></label>
-      <label class="field">Start (your local time)<input type="datetime-local" name="starts_at" value="${toLocalInput(r.starts_at)}" required /></label>
+      <label class="field">${series ? 'Next date (sets the time for all)' : 'Start (your local time)'}<input type="datetime-local" name="starts_at" value="${toLocalInput(r.starts_at)}" required /></label>
       <label class="field">Duration (minutes)<input type="number" name="duration_min" min="30" max="720" step="15" value="${r.duration_min}" /></label>
       <label class="field">Raid size<input type="number" name="size" id="size" min="5" max="40" value="${r.size}" /></label>
       <label class="field">Close signups before start<select name="signups_close_min">
@@ -233,7 +245,8 @@ export async function raidModal({ raid = null, onSaved } = {}) {
       ${state.meta.bot_enabled ? html`
         <label class="field">Discord channel${channelField('discord_channel_id', r.discord_channel_id, channels, 'Default for this raid instance')}</label>
         ${editing ? html`<div></div>` : html`<label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="post_to_discord" checked /> Post signup message to Discord</label>`}` : ''}
-      ${editing ? html`<label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>`
+      ${series ? html`<label class="field">Repeats every<span class="row" style="gap:8px"><input type="number" name="every_days" min="1" max="90" value="${series.every_days}" style="width:90px" /> days</span></label>`
+        : editing ? html`<label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>`
         : html`<div class="field full repeat-box">
             <label class="check"><input type="checkbox" name="repeat" id="rep" /> Repeat this raid</label>
             <div class="repeat-opts" id="repopts" hidden>
@@ -245,17 +258,26 @@ export async function raidModal({ raid = null, onSaved } = {}) {
                 <span id="repcountwrap" hidden><input type="number" name="repeat_count" min="2" max="52" value="4" style="width:76px" /> raids</span></label>
               <div class="hint" id="rephint">The next 4 raids are always on the calendar; a new one is added as each one passes. Stop it any time from a raid's edit window.</div>
             </div></div>`}
-      ${editing && r.series ? html`<div class="field full repeat-box">
-          <div class="small">${r.series.active ? `Repeats every ${r.series.every_days} day${r.series.every_days === 1 ? '' : 's'}.` : 'Was part of a repeating raid (no longer repeating).'}</div>
-          ${r.series.active ? html`<label class="check"><input type="checkbox" name="apply_to_series" checked /> Use these changes for raids added later</label>
-            <div><button type="button" class="btn sm danger" id="stopseries">Stop repeating</button> <span class="hint">Raids already scheduled stay.</span></div>` : ''}
+      ${series ? html`<div class="field full repeat-box">
+          <div class="small muted">Changes here apply to every upcoming date. Dates whose time or notes you changed by hand keep their own time and notes. ${series.active ? 'New dates keep being added as each one passes.' : 'This raid no longer repeats; no new dates will be added.'}</div>
+          <div class="series-dates">${series.raids.filter((x) => x.starts_at > nowIso).map((x) => html`<span class="series-date ${x.series_custom ? 'custom' : ''}" title="${x.series_custom ? 'Time or notes changed for this date' : ''}">
+              <a href="/raids/${x.id}" data-link>${new Date(x.starts_at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</a>
+              <span class="dim">${x.signup_count}/${x.size}</span>
+              <button type="button" class="x" data-deldate="${x.id}" title="Delete just this date">${icon('x')}</button></span>`)}</div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            ${series.active ? html`<button type="button" class="btn sm" id="stopseries">Stop repeating</button>` : ''}
+            <button type="button" class="btn sm danger" id="delseries">${icon('trash')}Delete the series</button></div>
+        </div>`
+      : editing && r.series ? html`<div class="field full repeat-box row" style="flex-direction:row;align-items:center;gap:10px">
+          <div class="small grow">${r.series.active ? `${icon('refresh')} Part of a raid that repeats every ${r.series.every_days} day${r.series.every_days === 1 ? '' : 's'}. Changes here only affect this date.` : 'Part of a raid that no longer repeats.'}</div>
+          <button type="button" class="btn sm" id="editseries">Edit the whole series</button>
         </div>` : ''}
     </form>`;
   const { el, close } = modal({
-    title: editing ? 'Edit raid' : 'Schedule a raid',
+    title: series ? 'Edit repeating raid' : editing ? 'Edit raid' : 'Schedule a raid',
     wide: true,
     body,
-    footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="save">${editing ? 'Save raid' : 'Create raid'}</button>`,
+    footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="save">${series ? 'Save all upcoming dates' : editing ? 'Save raid' : 'Create raid'}</button>`,
   });
   bindChannelRefresh(el);
   const f = el.querySelector('#rf');
@@ -287,11 +309,24 @@ export async function raidModal({ raid = null, onSaved } = {}) {
     el.querySelectorAll('[data-days]').forEach((b) => b.onclick = () => { days.value = b.dataset.days; hint(); });
     days.oninput = hint; end.onchange = hint; hint();
   }
-  el.querySelector('#stopseries')?.addEventListener('click', async (e) => {
-    busy(e.currentTarget);
-    try { await api(`/raid-series/${raid.series.id}`, { method: 'DELETE' }); toast('Stopped repeating; scheduled raids stay'); raid.series.active = false; e.currentTarget.closest('.repeat-box').innerHTML = '<div class="small">No longer repeating.</div>'; }
-    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
-  });
+  el.querySelector('#editseries')?.addEventListener('click', async () => { close(); await seriesModal(r.series.id, { onSaved }); });
+  if (series) {
+    el.querySelector('#stopseries')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { await api(`/raid-series/${series.id}/stop`, { method: 'POST', body: {} }); toast('Stopped repeating; scheduled dates stay'); close(); onSaved?.(); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    });
+    el.querySelector('#delseries').addEventListener('click', async () => {
+      const up = series.raids.filter((x) => x.starts_at > nowIso).length;
+      if (!(await confirmDialog('Delete the whole series?', `All ${up} upcoming dates of “${series.template.title}” and their signups will be removed, and it stops repeating. Past raids stay in the history.`, { ok: 'Delete series' }))) return;
+      try { await api(`/raid-series/${series.id}`, { method: 'DELETE' }); toast('Series deleted'); close(); onSaved?.(); }
+      catch (err) { toast(err.message, 'err'); }
+    });
+    el.querySelectorAll('[data-deldate]').forEach((b) => b.onclick = async () => {
+      try { await api(`/raids/${b.dataset.deldate}`, { method: 'DELETE' }); b.closest('.series-date').remove(); toast('That date was removed'); }
+      catch (err) { toast(err.message, 'err'); }
+    });
+  }
   el.querySelector('#save').addEventListener('click', async (e) => {
     if (!f.reportValidity()) return;
     const d = formData(f);
@@ -299,12 +334,75 @@ export async function raidModal({ raid = null, onSaved } = {}) {
     d.instance_id = d.instance_id || null;
     busy(e.currentTarget);
     try {
-      const res = await api(editing ? `/raids/${raid.id}` : '/raids', { method: editing ? 'PATCH' : 'POST', body: d });
-      toast(editing ? 'Raid saved' : res.ids.length > 1 ? `${res.ids.length} raids scheduled` : 'Raid scheduled');
+      const res = await api(series ? `/raid-series/${series.id}` : editing ? `/raids/${raid.id}` : '/raids', { method: editing ? 'PATCH' : 'POST', body: d });
+      toast(series ? 'All upcoming dates updated' : editing ? 'Raid saved' : res.ids.length > 1 ? `${res.ids.length} raids scheduled` : 'Raid scheduled');
       close();
       onSaved?.(editing ? res : res.raid);
     } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
   });
+}
+
+export async function seriesModal(id, opts = {}) {
+  const series = await api(`/raid-series/${id}`);
+  return raidModal({ ...opts, series });
+}
+
+// Asks a question with several answers; resolves to the chosen value (or null if closed)
+export function choiceDialog(title, message, choices) {
+  return new Promise((resolve) => {
+    let done = false;
+    const { el, close } = modal({
+      title,
+      body: html`<p class="muted" style="margin:0">${message}</p>`,
+      footer: html`<button class="btn ghost" data-close>Cancel</button>${choices.map((c, i) => html`<button class="btn ${c.danger ? 'danger' : c.primary ? 'primary' : ''}" data-choice="${i}">${c.label}</button>`)}`,
+    });
+    el.querySelectorAll('[data-choice]').forEach((b) => b.onclick = () => { done = true; close(); resolve(choices[Number(b.dataset.choice)].value); });
+    const obs = new MutationObserver(() => { if (!el.isConnected) { obs.disconnect(); if (!done) resolve(null); } });
+    obs.observe(document.getElementById('modal-root'), { childList: true });
+  });
+}
+
+// Delete a raid; for a date in a series, ask whether it's just this date or the whole series
+export async function deleteRaidFlow(r) {
+  if (r.series_id) {
+    const pick = await choiceDialog('Delete raid?', `“${r.title}” on ${new Date(r.starts_at).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} is part of a repeating raid.`, [
+      { label: 'Just this date', value: 'one', primary: true },
+      { label: 'The whole series', value: 'series', danger: true },
+    ]);
+    if (!pick) return false;
+    if (pick === 'series') { await api(`/raid-series/${r.series_id}`, { method: 'DELETE' }); toast('Series deleted'); return 'series'; }
+  } else if (!(await confirmDialog('Delete raid?', `“${r.title}” and its signups will be removed. This cannot be undone.`, { ok: 'Delete raid' }))) return false;
+  await api(`/raids/${r.id}`, { method: 'DELETE' }); toast('Raid deleted');
+  return 'one';
+}
+
+// Small editor for the calendar: move a date or change its notes without the full form
+export function quickEditModal(r, { onSaved } = {}) {
+  const { el, close } = modal({
+    title: r.title,
+    body: html`<form id="qf" class="form-grid">
+      <label class="field">Start (your local time)<input type="datetime-local" name="starts_at" value="${toLocalInput(r.starts_at)}" required /></label>
+      <label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>
+      <label class="field full">Notes for this date<textarea name="description" rows="4">${r.description || ''}</textarea></label>
+      ${r.series_id ? html`<div class="full small muted">${icon('refresh')} Part of a repeating raid. Changes here only affect this date.</div>` : ''}
+    </form>`,
+    footer: html`<button class="btn danger" id="qdel">${icon('trash')}Delete</button>
+      ${r.series_id && can('raid_leader') ? html`<button class="btn" id="qseries">Edit series</button>` : ''}
+      <a class="btn" href="/raids/${r.id}" data-link>Open raid</a><span style="flex:1"></span>
+      <button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="qsave">Save</button>`,
+  });
+  const f = el.querySelector('#qf');
+  el.querySelector('#qsave').onclick = async (e) => {
+    if (!f.reportValidity()) return;
+    const d = formData(f); d.starts_at = new Date(d.starts_at).toISOString();
+    busy(e.currentTarget);
+    try { await api(`/raids/${r.id}`, { method: 'PATCH', body: d }); toast('Saved'); close(); onSaved?.(); }
+    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  };
+  el.querySelector('#qdel').onclick = async () => {
+    try { if (await deleteRaidFlow(r)) { close(); onSaved?.(); } } catch (err) { toast(err.message, 'err'); }
+  };
+  el.querySelector('#qseries')?.addEventListener('click', async () => { close(); await seriesModal(r.series_id, { onSaved }); });
 }
 
 export { can };

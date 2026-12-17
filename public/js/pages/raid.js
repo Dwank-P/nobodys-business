@@ -1,6 +1,6 @@
 import { state, api, can, classById } from '../store.js';
 import { html, render, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, toast, modal, confirmDialog, busy, copyText, relTime } from '../ui.js';
-import { raidModal, characterModal, classColor, compBar } from '../components.js';
+import { raidModal, characterModal, classColor, compBar, deleteRaidFlow, seriesModal } from '../components.js';
 import { navigate } from '../app.js';
 import { activityRow } from './dashboard.js';
 import { newBoardModal } from './strategies.js';
@@ -56,6 +56,8 @@ export async function raidPage(view, id) {
         </div>
       </div>
 
+      ${r.series?.active ? html`<div class="card card-b row small" style="margin-bottom:18px;gap:10px">${icon('refresh')}<span class="grow">Repeats every ${r.series.every_days === 7 ? 'week' : `${r.series.every_days} days`}.</span>
+        ${can('raid_leader') ? html`<button class="btn sm" id="editseries">Manage series</button>` : ''}</div>` : ''}
       ${r.description ? html`<div class="card card-b" style="margin-bottom:18px;white-space:pre-wrap">${r.description}</div>` : ''}
 
       <div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);margin-bottom:18px" id="top-grid">
@@ -91,6 +93,7 @@ export async function raidPage(view, id) {
     const q = (s) => view.querySelector(s);
     q('#plan')?.addEventListener('click', () => newBoardModal({ instance_id: raid.instance_id }));
     q('#edit')?.addEventListener('click', () => raidModal({ raid, onSaved: async () => { await refresh(); } }));
+    q('#editseries')?.addEventListener('click', () => seriesModal(raid.series.id, { onSaved: async () => { try { await refresh(); } catch { navigate('/raids'); } } }));
     view.querySelectorAll('[data-status]').forEach((b) => b.onclick = async () => {
       try { raid = { ...(await api(`/raids/${id}`, { method: 'PATCH', body: { status: b.dataset.status } })), can_manage: true }; await refresh(); toast(b.dataset.status === 'locked' ? 'Signups locked' : 'Signups reopened'); }
       catch (e) { toast(e.message, 'err'); }
@@ -105,8 +108,7 @@ export async function raidPage(view, id) {
       catch (e) { toast(e.message, 'err'); }
     });
     q('#del')?.addEventListener('click', async () => {
-      if (!(await confirmDialog('Delete raid?', `“${raid.title}” and all ${raid.signups.length} signups will be removed. This cannot be undone.`, { ok: 'Delete raid' }))) return;
-      try { await api(`/raids/${id}`, { method: 'DELETE' }); toast('Raid deleted'); navigate('/raids'); }
+      try { if (await deleteRaidFlow(raid)) navigate('/raids'); }
       catch (e) { toast(e.message, 'err'); }
     });
   }

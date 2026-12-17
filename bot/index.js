@@ -90,7 +90,7 @@ function raidMessage(r) {
       r.description ? `\n${r.description.slice(0, 600)}` : '',
       r.status === 'locked' ? '\n🔒 **Signups are locked.**' : !r.signups_open && r.status === 'open' ? '\n🔒 **Signups are closed.**' : '',
     ].filter(Boolean).join('\n'))
-    .setFooter({ text: `Raid #${r.id} · Led by ${r.creator_name || 'unknown'} · ${active.length} signed up` })
+    .setFooter({ text: `Led by ${r.creator_name || 'unknown'} · ${active.length} signed up` })
     .setTimestamp(new Date(r.starts_at));
   if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
 
@@ -113,7 +113,13 @@ function raidMessage(r) {
     new ButtonBuilder().setCustomId(`su:${r.id}:absent`).setLabel('Absent').setEmoji('❌').setStyle(ButtonStyle.Danger).setDisabled(disabled),
   );
   const rows = [row];
-  if (SITE_URL) rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Open roster').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/raids/${r.id}`)));
+  if (SITE_URL) {
+    rows.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setLabel('Open roster').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/raids/${r.id}`),
+      // straight to the site's add-character window (signs in with Discord first if needed)
+      new ButtonBuilder().setLabel('Add a character').setEmoji('➕').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/characters?add=1`),
+    ));
+  }
   return { embeds: [embed], components: rows };
 }
 
@@ -197,7 +203,9 @@ const who = (i) => ({ discord_id: i.user.id, discord_name: i.user.username });
 async function characterPicker(i, raidId, status) {
   const { characters } = await api('GET', `/users/${i.user.id}/characters?name=${encodeURIComponent(i.user.username)}`);
   if (!characters.length) {
-    return i.reply(eph('You have no characters yet. Add one with **/character add**, or link your website account with **/link**.'));
+    return i.reply(eph('You have no characters yet. Add one with **/character add**, or on the website.', SITE_URL ? {
+      components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Add a character').setEmoji('➕').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/characters?add=1`))],
+    } : {}));
   }
   const options = [];
   for (const c of characters) {
@@ -258,7 +266,7 @@ async function onCommand(i) {
   if (name === 'raids') {
     const raids = await api('GET', '/raids/upcoming');
     if (!raids.length) return i.reply(eph('No upcoming raids.'));
-    const lines = raids.slice(0, 10).map((r) => `**#${r.id} ${r.title}** · ${ts(r.starts_at, 'f')} · ${r.signup_count}/${r.size} signed${r.status !== 'open' ? ` · ${r.status}` : ''}${SITE_URL ? ` · [roster](${SITE_URL}/raids/${r.id})` : ''}`);
+    const lines = raids.slice(0, 10).map((r) => `**${r.title}** · ${ts(r.starts_at, 'f')} · ${r.signup_count}/${r.size} signed${r.status !== 'open' ? ` · ${r.status}` : ''}${SITE_URL ? ` · [roster](${SITE_URL}/raids/${r.id})` : ''}`);
     return i.reply(eph(lines.join('\n')));
   }
   if (name === 'signup') return characterPicker(i, i.options.getInteger('raid'), i.options.getString('status') || 'signed');
@@ -276,7 +284,7 @@ async function onAutocomplete(i) {
       const raids = await api('GET', '/raids/upcoming');
       const q = String(focused.value).toLowerCase();
       return i.respond(raids.filter((r) => r.title.toLowerCase().includes(q)).slice(0, 25).map((r) => ({
-        name: `#${r.id} ${r.title} · ${new Date(r.starts_at).toUTCString().slice(0, 22)} UTC`.slice(0, 100), value: r.id,
+        name: `${r.title} · ${new Date(r.starts_at).toUTCString().slice(0, 22)} UTC`.slice(0, 100), value: r.id,
       })));
     }
     if (focused.name === 'spec') {

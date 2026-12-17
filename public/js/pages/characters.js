@@ -5,6 +5,7 @@ import { simPathFor } from './sims.js';
 
 export async function charactersPage(view) {
   let scope = new URLSearchParams(location.search).get('scope') || 'mine';
+  let autoAdd = new URLSearchParams(location.search).get('add') === '1';
   let filters = { q: '', cls: new Set(), role: '' };
   let chars = [];
   let users = null;
@@ -42,6 +43,8 @@ export async function charactersPage(view) {
 
     view.querySelectorAll('[data-scope]').forEach((b) => b.onclick = async () => { scope = b.dataset.scope; history.replaceState({}, '', `/characters?scope=${scope}`); await load(); draw(); });
     view.querySelector('#add')?.addEventListener('click', () => characterModal({ users: scope === 'all' ? users : null, onSaved: async () => { await load(); draw(); } }));
+    // ?add=1 (the Discord "Add a character" button) opens the add window straight away
+    if (autoAdd && view.querySelector('#add')) { autoAdd = false; history.replaceState({}, '', '/characters'); view.querySelector('#add').click(); }
     const q = view.querySelector('#q');
     q?.addEventListener('input', () => { filters.q = q.value; const pos = q.selectionStart; draw(); const n = view.querySelector('#q'); n.focus(); n.setSelectionRange(pos, pos); });
     view.querySelectorAll('[data-role]').forEach((b) => b.onclick = () => { filters.role = b.dataset.role; draw(); });

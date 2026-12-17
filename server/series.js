@@ -1,6 +1,6 @@
 // Repeating raids. A series stores the raid's settings and keeps the next few raids scheduled,
 // one every N days, so an ongoing weekly (or 3-day, 5-day…) raid never runs out.
-const { all, get, run, tx, audit } = require('./db');
+const { all, get, run, tx, audit, bumpRaid } = require('./db');
 
 const AHEAD = 4;          // how many upcoming raids an ongoing series keeps on the calendar
 const MAX_COUNT = 52;     // cap for "after N raids"
@@ -32,6 +32,7 @@ function topUp(s) {
 
 // Creates a series from the raid form. count = null means keep going until stopped.
 function create(template, startIso, everyDays, count, userId) {
+  template = { ...template }; delete template.starts_at; // each date has its own start
   const every = Math.min(Math.max(Math.round(everyDays) || 7, 1), 90);
   const n = count == null ? null : Math.min(Math.max(Math.round(count) || 1, 1), MAX_COUNT);
   return tx(() => {
@@ -80,4 +81,54 @@ function tick() {
 }
 function start() { tick(); setInterval(tick, 60 * 60e3); }
 
-module.exports = { create, stop, updateTemplate, info, start, tick };
+const FIELDS = ['title', 'instance_id', 'duration_min', 'size', 'target_tanks', 'target_healers', 'target_dps', 'description', 'signups_close_min', 'discord_channel_id'];
+
+// The parent: its settings plus every raid it owns
+function detail(id) {
+  const s = get('SELECT * FROM raid_series WHERE id = ?', id);
+  if (!s) return null;
+  const t = JSON.parse(s.template); delete t.starts_at;
+  const raids = all(`SELECT r.id, r.title, r.starts_at, r.status, r.description, r.series_custom,
+      (SELECT COUNT(*) FROM signups x WHERE x.raid_id = r.id AND x.status != 'absent') AS signup_count, r.size
+    FROM raids r WHERE r.series_id = ? ORDER BY r.starts_at`, id);
+  return { id: s.id, every_days: s.every_days, active: !!s.active, remaining: s.remaining, next_start: s.next_start, template: t, raids };
+}
+
+// Editing the parent: settings go to every upcoming raid in the series (and future ones).
+// Dates whose time or notes were changed by hand keep their own time and notes.
+// shift_ms moves the time of day; every_days re-spaces the upcoming dates from the first one.
+function update(id, fields, { shiftMs = 0, everyDays = null } = {}, userId = null) {
+  const s = get('SELECT * FROM raid_series WHERE id = ?', id);
+  if (!s) return null;
+  const t = { ...JSON.parse(s.template) };
+  for (const k of FIELDS) if (k in fields) t[k] = fields[k];
+  const every = everyDays ? Math.min(Math.max(Math.round(everyDays), 1), 90) : s.every_days;
+  const now = new Date().toISOString();
+  tx(() => {
+    const upcoming = all('SELECT * FROM raids WHERE series_id = ? AND starts_at > ? ORDER BY starts_at', id, now);
+    let base = null; let last = null; let n = 0;
+    upcoming.forEach((r) => {
+      let start = new Date(r.starts_at).getTime();
+      if (!r.series_custom) {
+        if (shiftMs) start += shiftMs;
+        // re-space the plain dates from the first one; hand-moved dates stay where they are
+        if (every !== s.every_days) { if (base == null) base = start; else start = base + n * every * 864e5; }
+        n++;
+        run(`UPDATE raids SET title=?, instance_id=?, starts_at=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, description=?, signups_close_min=?, discord_channel_id=? WHERE id = ?`,
+          t.title, t.instance_id, new Date(start).toISOString(), t.duration_min, t.size, t.target_tanks, t.target_healers, t.target_dps, t.description, t.signups_close_min, t.discord_channel_id, r.id);
+      } else {
+        run(`UPDATE raids SET title=?, instance_id=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, signups_close_min=?, discord_channel_id=? WHERE id = ?`,
+          t.title, t.instance_id, t.duration_min, t.size, t.target_tanks, t.target_healers, t.target_dps, t.signups_close_min, t.discord_channel_id, r.id);
+      }
+      bumpRaid(r.id); // the Discord post updates too
+      if (last == null || start > last) last = start;
+    });
+    let next = new Date(s.next_start).getTime() + shiftMs;
+    if (every !== s.every_days || last != null) next = last != null ? last + every * 864e5 : next;
+    run('UPDATE raid_series SET template = ?, every_days = ?, next_start = ? WHERE id = ?', JSON.stringify(t), every, new Date(next).toISOString(), id);
+  });
+  audit(userId, 'raid.series_update', t.title);
+  return detail(id);
+}
+
+module.exports = { create, stop, updateTemplate, info, detail, update, start, tick };

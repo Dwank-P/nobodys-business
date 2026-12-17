@@ -95,11 +95,17 @@ async function route() {
       return;
     }
     render(document.getElementById('root'), '');
+    // remember where they were going (e.g. the Discord "Add a character" button) and return after sign-in
+    if (!['/', '/login', '/register'].includes(path) && !path.startsWith('/invite/')) {
+      try { sessionStorage.setItem('rf-next', location.pathname + location.search); } catch { /* */ }
+    }
     const inv = path.match(/^\/invite\/([A-Za-z0-9]+)$/);
     if (inv) return authPage(document.getElementById('root'), 'register', inv[1]);
     return authPage(document.getElementById('root'), path === '/register' ? 'register' : 'login');
   }
   if (path.startsWith('/invite/')) { toast("You're already signed in."); return navigate('/', { replace: true }); }
+  let next = null; try { next = sessionStorage.getItem('rf-next'); sessionStorage.removeItem('rf-next'); } catch { /* */ }
+  if (next && next.startsWith('/') && !next.startsWith('//') && next !== location.pathname + location.search) return navigate(next, { replace: true });
   if (path === '/login' || path === '/register') return navigate('/', { replace: true });
   if (!document.querySelector('.shell')) shell();
   document.querySelector('.shell').classList.remove('nav-open');

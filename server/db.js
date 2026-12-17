@@ -289,6 +289,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS raid_series (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 )`);
 addColumn('raids', 'series_id', 'INTEGER REFERENCES raid_series(id) ON DELETE SET NULL');
+addColumn('raids', 'series_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = this date's time or notes were changed by hand; series edits leave those alone
 db.exec('UPDATE raids SET discord_posted_channel_id = discord_channel_id WHERE discord_message_id IS NOT NULL AND discord_posted_channel_id IS NULL');
 
 // ---------- Seed data ----------

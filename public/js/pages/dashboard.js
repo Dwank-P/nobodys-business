@@ -1,6 +1,6 @@
 import { state, api, can } from '../store.js';
 import { html, render, icon, relTime, roleIcon, ROLE_META } from '../ui.js';
-import { raidCard, raidModal, characterModal, portrait, classColor } from '../components.js';
+import { raidCard, raidModal, characterModal, portrait, classColor, seriesModal } from '../components.js';
 import { navigate } from '../app.js';
 import { liveCards, newBoardModal } from './strategies.js';
 
@@ -36,7 +36,7 @@ export async function dashboardPage(view) {
     <div class="grid g-dash mt">
       <div class="stack" style="gap:18px">
         <div class="row"><h2>Upcoming raids</h2><a class="right small" href="/raids" data-link>View all →</a></div>
-        ${d.upcoming.length ? html`<div class="raid-list">${d.upcoming.slice(0, 6).map(raidCard)}</div>`
+        ${d.upcoming.length ? html`<div class="raid-list">${groupSeries(d.upcoming).slice(0, 6).map((it) => raidCard(it.r, it.later))}</div>`
           : html`<div class="card empty">${icon('calendar')}<h3>No raids on the calendar</h3><p>${can('raid_leader') ? 'Schedule the first one to open signups.' : 'Your raid leaders have not scheduled anything yet.'}</p></div>`}
       </div>
       <div class="stack" style="gap:18px">
@@ -67,7 +67,9 @@ export async function dashboardPage(view) {
       </div>
     </div>`);
 
-  view.querySelector('#newraid')?.addEventListener('click', () => raidModal({ onSaved: (r) => navigate(`/raids/${r.id}`) }));
+  view.querySelector('#newraid')?.addEventListener('click', () => raidModal({ onSaved: (r) => (r?.id ? navigate(`/raids/${r.id}`) : null) }));
+  view.querySelectorAll('[data-go]').forEach((c) => c.onclick = (e) => { e.preventDefault(); e.stopPropagation(); navigate(c.dataset.go); });
+  view.querySelectorAll('[data-series]').forEach((c) => c.onclick = (e) => { e.preventDefault(); e.stopPropagation(); seriesModal(Number(c.dataset.series), { onSaved: () => navigate('/', { replace: true }) }); });
   view.querySelector('#newboard')?.addEventListener('click', () => newBoardModal());
   view.querySelector('#addchar').addEventListener('click', () => characterModal({ onSaved: () => dashboardPage(view) }));
 }
@@ -89,3 +91,12 @@ export function activityRow(a) {
       <div class="dim" style="font-size:11.5px">${relTime(a.created_at)}</div></div></div>`;
 }
 export { ROLE_META };
+
+function groupSeries(raids) {
+  const out = []; const seen = new Map();
+  for (const r of raids) {
+    if (r.series_id && seen.has(r.series_id)) { seen.get(r.series_id).later.push(r); continue; }
+    const it = { r, later: [] }; out.push(it); if (r.series_id) seen.set(r.series_id, it);
+  }
+  return out;
+}
