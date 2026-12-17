@@ -79,7 +79,7 @@ router.get('/auth/discord', (req, res) => {
   if (!discordLoginEnabled()) return res.redirect('/login?error=' + encodeURIComponent('Discord login is not configured.'));
   const st = crypto.randomBytes(16).toString('hex');
   const mode = req.query.link === '1' && req.user ? 'link' : 'login';
-  const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+  const secure = auth.secureFlag(req);
   res.setHeader('Set-Cookie', `${OAUTH_COOKIE}=${st}.${mode}; Path=/api/auth/discord; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
   const q = new URLSearchParams({ client_id: DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify', redirect_uri: discordRedirect(), state: st, prompt: 'none' });
   res.redirect(`https://discord.com/oauth2/authorize?${q}`);
@@ -137,7 +137,7 @@ router.get('/auth/discord/callback', async (req, res) => {
     }
     u = get('SELECT * FROM users WHERE discord_id = ?', d.id);
     const { token, exp } = auth.createSession(u.id);
-    const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+    const secure = auth.secureFlag(req);
     res.append('Set-Cookie', `${auth.COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(exp).toUTCString()}${secure}`);
     res.redirect('/');
   } catch (e) {

@@ -19,7 +19,7 @@ services:
       GUILD_NAME: ${GUILD_NAME:-Nobody's Business}
       SITE_URL: ${SITE_URL:-https://raid.example.com}
       DEFAULT_REGION: ${DEFAULT_REGION:-us}
-      COOKIE_SECURE: "true"
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
       TRUST_PROXY: "true"
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

@@ -98,7 +98,6 @@ Put a reverse proxy (Caddy, Nginx Proxy Manager, Traefik, Cloudflare Tunnel) in 
 
 ```
 SITE_URL=https://raids.example.com
-COOKIE_SECURE=true
 TRUST_PROXY=true
 ```
 

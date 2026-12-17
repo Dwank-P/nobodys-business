@@ -36,8 +36,17 @@ function parseCookies(header = '') {
   });
   return out;
 }
+// Mark cookies Secure only when this request really arrived over HTTPS (directly or via a trusted proxy),
+// so signing in over plain http on the local network still works.
+// COOKIE_SECURE=always forces it; COOKIE_SECURE=false turns it off.
+function secureFlag(req) {
+  const mode = process.env.COOKIE_SECURE;
+  if (mode === 'always') return '; Secure';
+  if (mode === 'false' || !req) return '';
+  return req.secure ? '; Secure' : '';
+}
 function setSessionCookie(res, token, exp) {
-  const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+  const secure = secureFlag(res.req);
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(exp).toUTCString()}${secure}`);
 }
 function clearSessionCookie(res) {
@@ -113,5 +122,5 @@ function ensureOwner() {
 module.exports = {
   ROLES, RANK, COOKIE, hashPassword, verifyPassword, createSession, destroySession,
   setSessionCookie, clearSessionCookie, sessionMiddleware, requireRole, hasRole,
-  isRaidManager, publicUser, cleanupExpired, ensureOwner,
+  isRaidManager, publicUser, cleanupExpired, ensureOwner, secureFlag,
 };

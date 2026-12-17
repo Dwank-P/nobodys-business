@@ -55,6 +55,7 @@ export function authPage(root, mode = 'login') {
     try {
       await api(isReg ? '/auth/register' : '/auth/login', { method: 'POST', body: formData(f) });
       await loadMeta();
+      if (!state.me) throw new Error('Signed in, but your browser did not keep the login cookie. Open the site through its https:// address.');
       toast(isReg ? 'Account created. Welcome!' : `Welcome back, ${state.me.display_name}`);
       navigate('/', { replace: true });
     } catch (err) { toast(err.message, 'err'); busy(btn, false); }
