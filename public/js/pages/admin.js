@@ -56,6 +56,7 @@ function settingsSection(view, head, channels) {
             <div class="row" style="margin-top:6px"><span class="discord">${icon('discord', 'role-ic')}</span><b>Discord bot</b><span class="right badge ${state.meta.bot_enabled ? 'green' : 'amber'}"><span class="dot"></span>${state.meta.bot_enabled ? 'Enabled' : 'Not configured'}</span></div>
             <div class="small dim">${state.meta.bot_enabled ? 'Raid leaders can post raids to Discord; members sign up with buttons and slash commands.' : 'Paste one bot token to turn it on.'} <a href="/admin/discord" data-link>Discord settings →</a></div>
           </div></div>
+        <div class="card" id="guildcard"><div class="card-h"><h3 class="grow">Guild roster from the armory</h3></div><div class="card-b small muted">Loading…</div></div>
         <div class="card" id="simcard"><div class="card-h"><h3 class="grow">Sims (WoWSims Forever)</h3><span class="badge" id="simstate">…</span></div>
           <div class="card-b stack" style="gap:10px">
             <label class="field">Sims tab
@@ -100,6 +101,7 @@ function settingsSection(view, head, channels) {
     busy(e.currentTarget, false);
   };
   bindChannelRefresh(view);
+  guildRosterCard(view.querySelector('#guildcard'));
   const setLogo = async (body) => {
     try { await api('/site-logo', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Default logo restored' : 'Logo updated'); rerenderShell(); settingsSection(view, head, channels); }
     catch (err) { toast(err.message, 'err'); }
@@ -472,4 +474,34 @@ async function shrinkLogo(file) {
   const icon = await toUrl(draw(ICON_PX, true), 'image/png');
   URL.revokeObjectURL(img.src);
   return { logo, icon };
+}
+
+// Guild roster: name one character in the guild; its armory roster becomes a pick list when adding characters
+async function guildRosterCard(card) {
+  if (!card) return;
+  let g;
+  try { g = await api('/guild-roster'); } catch { return; }
+  const badge = g.state === 'ok' ? ['green', `${g.count} characters`] : g.state === 'running' ? ['amber', 'Reading…'] : g.state === 'error' ? ['red', 'Problem'] : ['', 'Not set up'];
+  card.innerHTML = html`<div class="card-h"><h3 class="grow">Guild roster from the armory</h3><span class="badge ${badge[0]}"><span class="dot"></span>${badge[1]}</span></div>
+    <div class="card-b stack" style="gap:10px">
+      <div class="small muted">Members can pick their characters from the guild's armory roster when they add one, instead of typing names. Refreshed every 6 hours.</div>
+      ${!g.armory_enabled ? html`<div class="small" style="color:var(--amber, #f0ad4e)">Needs the Blizzard API keys (BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET) set on the server.</div>` : ''}
+      ${g.configured ? html`<div class="small">Guild: <b>${g.guild || 'unknown'}</b> (${(g.region || '').toUpperCase()}) · last read ${g.checked_at ? new Date(g.checked_at).toLocaleString() : 'never'}</div>` : ''}
+      ${g.error ? html`<div class="small" style="color:var(--red)">${g.error}</div>` : ''}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <input id="gchar" placeholder="Any character in the guild, e.g. Bank Meoff" style="flex:1;min-width:200px" />
+        <button class="btn sm primary" id="gset">${g.configured ? 'Change guild' : 'Find guild'}</button>
+        ${g.configured ? html`<button class="btn sm" id="gref">${icon('refresh')}Refresh</button><button class="btn sm ghost" id="gclear">Turn off</button>` : ''}
+      </div>
+    </div>`.s;
+  const q = (s) => card.querySelector(s);
+  q('#gset').onclick = async (e) => {
+    const v = q('#gchar').value.trim(); if (!v) return toast('Type a character who is in the guild', 'err');
+    busy(e.currentTarget);
+    try { const r = await api('/admin/guild', { method: 'PUT', body: { character: v } }); toast(r.state === 'ok' ? `Found <${r.guild}>: ${r.count} characters` : r.error || 'Guild saved'); }
+    catch (err) { toast(err.message, 'err'); }
+    guildRosterCard(card);
+  };
+  q('#gref')?.addEventListener('click', async (e) => { busy(e.currentTarget); try { await api('/admin/guild/refresh', { method: 'POST', body: {} }); } catch (err) { toast(err.message, 'err'); } guildRosterCard(card); });
+  q('#gclear')?.addEventListener('click', async () => { await api('/admin/guild', { method: 'PUT', body: { clear: true } }); guildRosterCard(card); });
 }

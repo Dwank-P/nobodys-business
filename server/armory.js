@@ -114,4 +114,53 @@ async function equipment(name, surname, region = 'us') {
   return j.equipped_items || [];
 }
 
-module.exports = { enabled, lookup, equipment, armoryUrl, parseCharacterInput, slug };
+// ---------- Guild roster ----------
+// Forever has no realms, so rather than guessing the guild's address we follow the guild link that
+// Blizzard puts in any member's character profile, and read that guild's /roster.
+const BLIZZ_CLASS = { 1: 'Warrior', 2: 'Paladin', 3: 'Hunter', 4: 'Rogue', 5: 'Priest', 7: 'Shaman', 8: 'Mage', 9: 'Warlock', 11: 'Druid' };
+
+async function getHref(region, href) {
+  const r = region === 'eu' ? 'eu' : 'us';
+  const token = await getToken(r);
+  const u = new URL(href);
+  if (!/(^|\.)api\.blizzard\.com$/.test(u.hostname)) throw new Error('Unexpected guild address from the armory.');
+  if (!u.searchParams.get('namespace')) u.searchParams.set('namespace', NAMESPACE_TMPL.replace('{region}', r));
+  u.searchParams.set('locale', r === 'eu' ? 'en_GB' : 'en_US');
+  const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 404) { const e = new Error('The armory has no roster for that guild yet.'); e.status = 404; throw e; }
+  if (!res.ok) throw new Error(`Armory request failed (${res.status})`);
+  return res.json();
+}
+
+// Finds the guild of one of its members: returns { name, href }
+async function findGuild(name, surname, region = 'us') {
+  if (!enabled()) { const e = new Error('Armory lookups are not set up on this server (Blizzard API keys).'); e.status = 501; throw e; }
+  const profile = await apiGet(region, `/profile/wow/character/${encodeURIComponent(slug(name, surname))}`);
+  const g = profile.guild;
+  if (!g) { const e = new Error(`${profile.name || name} isn't in a guild on the armory. The armory updates after the character logs out.`); e.status = 404; throw e; }
+  const href = g.key?.href || null;
+  if (!href) throw new Error('The armory did not give a link to the guild.');
+  return { name: pickName(g), href: href.split('?')[0] };
+}
+
+// Reads the roster: [{ name, surname, level, class_name, race, rank }]
+async function guildRoster(href, region = 'us') {
+  const j = await getHref(region, `${href.replace(/\/$/, '')}/roster`);
+  return (j.members || []).map((m) => {
+    const c = m.character || {};
+    // Forever names are "First Surname"; use the profile link's slug when no surname field is given
+    let first = c.name || ''; let sur = c.surname || '';
+    if (!sur) {
+      const sl = String(c.key?.href || '').match(/\/character\/(?:[^/]+\/)?([^/?]+)/)?.[1];
+      const parts = sl ? decodeURIComponent(sl).split('-') : [];
+      if (parts.length > 1 && parts[0].toLowerCase() === first.toLowerCase()) sur = parts.slice(1).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+    }
+    return {
+      name: first, surname: sur || null, level: c.level ?? null,
+      class_name: BLIZZ_CLASS[c.playable_class?.id] || pickName(c.playable_class) || null,
+      race: pickName(c.playable_race), rank: m.rank ?? null,
+    };
+  }).filter((m) => m.name);
+}
+
+module.exports = { enabled, lookup, equipment, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };

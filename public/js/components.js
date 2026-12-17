@@ -85,6 +85,7 @@ export function characterModal({ char = null, onSaved, forUserId, users } = {}) 
             </div>
           </label>
           <div class="hint">${state.meta.armory_enabled ? 'Look up pulls class, spec, level and guild from the Forever armory. Characters show up there from level 10, after logging out.' : 'Armory lookups are off on this server, so pick the class and spec yourself. The armory link still works.'}</div>
+          <div id="guildpick" class="guild-pick" hidden></div>
           <div id="preview"></div>
         </div>`}
       <div class="form-grid">
@@ -142,6 +143,25 @@ export function characterModal({ char = null, onSaved, forUserId, users } = {}) 
     };
     lookupBtn.addEventListener('click', doLookup);
     f.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doLookup(); } });
+
+    // Pick from the guild's armory roster: characters not yet on the site, filtered as you type
+    const pick = el.querySelector('#guildpick');
+    api('/guild-roster').then((g) => {
+      const free = (g.members || []).filter((m) => !m.on_site);
+      if (!free.length) return;
+      const drawPick = () => {
+        const q = f.input.value.trim().toLowerCase();
+        const list = free.filter((m) => !q || `${m.name} ${m.surname || ''}`.toLowerCase().includes(q)).slice(0, 8);
+        pick.hidden = !list.length;
+        pick.innerHTML = html`<div class="small dim" style="margin-bottom:6px">From ${g.guild ? `<${g.guild}>` : 'the guild'} on the armory${q ? '' : ` · ${free.length} not on the site yet, type to filter`}</div>
+          <div class="guild-pick-list">${list.map((m) => html`<button type="button" class="guild-pick-row" data-pick="${m.name} ${m.surname || ''}">
+            <span class="cls" style="color:${state.meta.classes.find((c) => c.name === m.class_name)?.color || 'inherit'}">${m.name} ${m.surname || ''}</span>
+            <span class="small dim">${m.level ? `Level ${m.level}` : ''} ${m.class_name || ''}</span></button>`)}</div>`.s;
+        pick.querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => { f.input.value = b.dataset.pick.trim(); pick.hidden = true; doLookup(); });
+      };
+      f.input.addEventListener('input', drawPick);
+      drawPick();
+    }).catch(() => {});
   }
 
   el.querySelector('#save').addEventListener('click', async (e) => {

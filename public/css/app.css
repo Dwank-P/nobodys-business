@@ -582,3 +582,9 @@ input[type=color] { padding: 2px; height: 38px; }
 @media (max-width: 760px) { .cal-day { min-height: 70px; padding: 3px; } .cal-ev { grid-template-columns: 1fr; } .cal-ev .t, .cal-ev .c { display: none; } }
 .series-foot svg, .repeat-box svg { width: 14px; height: 14px; flex: none; }
 .series-foot .small { white-space: nowrap; }
+
+.guild-pick { padding: 10px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.guild-pick[hidden] { display: none; }
+.guild-pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
+.guild-pick-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.02); color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.guild-pick-row:hover { border-color: var(--gold, #e2b866); }

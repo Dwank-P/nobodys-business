@@ -92,4 +92,5 @@ app.listen(port, () => {
   sims.start();
   require('./datasync').start();
   require('./series').start();
+  require('./guild').start();
 });

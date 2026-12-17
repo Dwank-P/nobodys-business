@@ -371,6 +371,16 @@ router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => 
   res.json(discord.adminInfo(reqOrigin(req)));
 });
 
+// ================= Guild roster (from the armory) =================
+router.get('/guild-roster', requireRole('member'), (req, res) => res.json({ ...require('./guild').info(), members: require('./guild').list() }));
+router.put('/admin/guild', requireRole('admin'), wrap(async (req, res) => {
+  const g = require('./guild');
+  if (req.body.clear) { g.clear(); return res.json(g.info()); }
+  await g.setup(req.body.character, req.body.region, req.user.id);
+  res.json(g.info());
+}));
+router.post('/admin/guild/refresh', requireRole('admin'), wrap(async (req, res) => { await require('./guild').sync(); res.json(require('./guild').info()); }));
+
 // ================= Armory =================
 router.get('/armory/lookup', wrap(async (req, res) => {
   const p = armory.parseCharacterInput(req.query.q);
