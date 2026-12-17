@@ -1,3 +1,6 @@
+/* Default icon size: zero specificity, so any sized context (buttons, nav, badges...) still wins */
+:where(svg.ic) { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
+
 /* ================= Nobody's Business theme ================= */
 :root {
   --bg: #0b0d12;
