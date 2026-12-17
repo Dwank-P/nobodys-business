@@ -177,7 +177,7 @@ export async function raidPage(view, id) {
   const chip = (s, { draggable = false, tools = false } = {}) => html`
     <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
       ${roleIcon(s.role)}
-      <div class="info"><span class="nm">${s.full_name}</span><span class="sp">${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
+      <div class="info"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${s.full_name}</span><span class="sp">${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
       <span class="st st-${s.status}" title="${STATUS_META[s.status].label}"></span>
       ${tools ? html`<div class="tools">
         ${s.roster_state !== 'bench' ? html`<button data-act="bench" title="Move to bench">${icon('bench')}</button>` : ''}
@@ -208,7 +208,8 @@ export async function raidPage(view, id) {
       : html`${Array.from({ length: T }, (_, t) => {
         const tg = groups.slice(t * G, (t + 1) * G); const all = tg.flat();
         const roles = ROLES.map((ro) => all.filter((s) => s.role === ro).length);
-        return html`<div class="team" id="team-${t + 1}"><div class="team-h"><h3>Team ${t + 1}</h3>
+        const lead = all.find((s) => s.lead_role === 'leader');
+        return html`<div class="team" id="team-${t + 1}"><div class="team-h"><h3>Team ${t + 1}${lead ? html` <span class="small muted" style="font-family:var(--font);font-weight:500">· 👑 ${lead.full_name}</span>` : ''}</h3>
             <span class="row small" style="gap:8px">${ROLES.map((ro, k) => html`<span class="row" style="gap:2px">${roleIcon(ro)}${roles[k]}</span>`)}<span class="dim">${all.length}/${r.size}</span></span></div>
           <div class="groups">${tg.map((g, i) => groupHtml(g, t * G + i))}</div></div>`;
       })}`;
@@ -377,6 +378,11 @@ export async function raidPage(view, id) {
         <div class="form-grid">
           <label class="field">Spec for this raid<select id="m-spec">${(cls?.specs || []).map((sp) => html`<option value="${sp.id}" ${sp.id === s.spec_id ? 'selected' : ''}>${sp.name} · ${ROLE_META[sp.role].label}</option>`)}</select></label>
           <label class="field">Status<select id="m-status">${Object.entries(STATUS_META).map(([k, v]) => html`<option value="${k}" ${k === s.status ? 'selected' : ''}>${v.label}</option>`)}</select></label>
+          <label class="field full">In the raid<select id="m-lead">
+            <option value="" ${!s.lead_role ? 'selected' : ''}>Player</option>
+            <option value="leader" ${s.lead_role === 'leader' ? 'selected' : ''}>👑 Raid leader${teamCount() > 1 ? ' (of their team)' : ''}</option>
+            <option value="assist" ${s.lead_role === 'assist' ? 'selected' : ''}>⭐ Assist</option></select>
+            <span class="hint">Shows on the roster and the Discord posts. Each ${teamCount() > 1 ? 'team' : 'raid'} has one raid leader; picking a new one replaces the old.</span></label>
         </div>
         <div class="small dim">Signed up ${relTime(s.created_at)} via ${s.source}.</div>
       </div>`,
@@ -384,7 +390,7 @@ export async function raidPage(view, id) {
     });
     el.querySelector('#m-save').onclick = async () => {
       try {
-        raid = { ...(await api(`/signups/${s.id}`, { method: 'PATCH', body: { spec_id: Number(el.querySelector('#m-spec').value) || null, status: el.querySelector('#m-status').value } })), can_manage: true, signups_open: raid.signups_open };
+        raid = { ...(await api(`/signups/${s.id}`, { method: 'PATCH', body: { spec_id: Number(el.querySelector('#m-spec').value) || null, status: el.querySelector('#m-status').value, lead_role: el.querySelector('#m-lead').value } })), can_manage: true, signups_open: raid.signups_open };
         close(); draw();
       } catch (e) { toast(e.message, 'err'); }
     };

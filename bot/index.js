@@ -99,7 +99,7 @@ function raidMessage(r) {
   const targets = { tank: r.target_tanks, healer: r.target_healers };
   for (const role of ['tank', 'healer', 'melee', 'ranged']) {
     const list = active.filter((s) => s.role === role);
-    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${specIcon(s)} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · ${where(s.group_no)}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
+    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${specIcon(s)}${s.lead_role === 'leader' ? '👑' : ''} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · ${where(s.group_no)}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
     const count = targets[role] != null ? `${list.length}/${targets[role]}` : `${list.length}`;
     embed.addFields({ name: `${ROLE_EMOJI[role]} ${ROLE_NAME[role]} (${count})`, value: trimList(lines), inline: true });
   }
@@ -174,7 +174,7 @@ function rosterMessage(r) {
   const rostered = r.signups.filter((s) => s.roster_state === 'roster');
   const bench = r.signups.filter((s) => s.roster_state === 'bench');
   const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
-  const line = (s) => `${ROLE_EMOJI[s.role] || ''} ${specIcon(s)} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}`;
+  const line = (s) => `${ROLE_EMOJI[s.role] || ''} ${specIcon(s)} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}${s.lead_role === 'leader' ? ' 👑 Raid leader' : s.lead_role === 'assist' ? ' ⭐ Assist' : ''}`;
   // one embed per team (a single team keeps the plain "Final team" title)
   const embeds = [];
   for (let t = 1; t <= T; t++) {

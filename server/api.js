@@ -783,6 +783,20 @@ router.patch('/signups/:id', (req, res) => {
     }
     if (b.group_no !== undefined && (upd.roster_state ?? s.roster_state) === 'roster') upd.group_no = int(b.group_no);
     if (b.position !== undefined && (upd.roster_state ?? s.roster_state) === 'roster') upd.position = int(b.position);
+    if (b.lead_role !== undefined) {
+      if (![null, '', 'leader', 'assist'].includes(b.lead_role)) throw new HttpError(400, 'Invalid lead role.');
+      upd.lead_role = b.lead_role || null;
+      // one raid leader per team: the previous leader of this character's team steps down
+      if (upd.lead_role === 'leader') {
+        const G = Math.ceil(raid.size / 5);
+        const grp = upd.group_no ?? s.group_no;
+        const team = (upd.roster_state ?? s.roster_state) === 'roster' && grp ? Math.ceil(grp / G) : null;
+        for (const o of all("SELECT id, group_no, roster_state FROM signups WHERE raid_id = ? AND lead_role = 'leader' AND id != ?", raid.id, s.id)) {
+          const oTeam = o.roster_state === 'roster' && o.group_no ? Math.ceil(o.group_no / G) : null;
+          if ((raid.team_count || 1) === 1 || oTeam === team || oTeam === null || team === null) run('UPDATE signups SET lead_role = NULL WHERE id = ?', o.id);
+        }
+      }
+    }
   } else if (!svc.signupsOpen(raid)) throw new HttpError(409, 'Signups are closed; ask a raid manager to change it.');
   const keys = Object.keys(upd);
   if (keys.length) {

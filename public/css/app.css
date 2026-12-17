@@ -603,3 +603,4 @@ input[type=color] { padding: 2px; height: 38px; }
 .team-h h3 { margin: 0; }
 .team-count { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin-left: 6px; }
 .team-count b { color: var(--text); min-width: 14px; text-align: center; }
+.lead-mark { margin-right: 4px; font-size: 12px; }
