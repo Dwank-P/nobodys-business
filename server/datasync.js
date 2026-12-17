@@ -1,7 +1,8 @@
 'use strict';
 // Keeps game data current without code changes:
 //  - WoWSims Forever database (items, bosses, who drops what): https://github.com/wowsims/forever (MIT), every 12 hours
-//  - Best-in-slot tiers per spec from Wowhead's WoW: Forever BiS guides, falling back to wowtbc.gg, every 24 hours
+//  - Best-in-slot rankings per spec from wowtbc.gg (sim-ranked list per slot, rank 1 = BiS), falling back to Wowhead's
+//    BiS guide tiers, every 24 hours
 // New bosses that appear in the data are added automatically; bosses an officer deleted stay deleted.
 const { db, all, get, run, tx, getSettings, setSetting, audit } = require('./db');
 
@@ -121,8 +122,34 @@ const WOWHEAD = {
   },
 };
 const WOWTBC_SPEC = { 'Feral (Bear)': 'feral-tank', 'Feral (Cat)': 'feral-dps' };
+const wowtbcSlug = (cls, spec) => `${WOWTBC_SPEC[spec] || spec.toLowerCase().replace(/[^a-z]+/g, '-')}-${cls.toLowerCase()}`;
+// wowtbc.gg is a Gatsby site: each list's data sits in /page-data/<path>/page-data.json
+const wowtbcData = (slug) => `https://wowtbc.gg/page-data/warcraftforever/bis-list/${slug}/page-data.json`;
+function toWowtbcData(url) {
+  const m = String(url).match(/wowtbc\.gg\/(?:page-data\/)?(warcraftforever\/bis-list\/[a-z-]+)/);
+  return m ? `https://wowtbc.gg/page-data/${m[1]}/page-data.json` : url;
+}
+
+// wowtbc.gg ranked lists: per slot, items in order (first = BiS), each with a sim delta vs the best
+function parseWowtbc(text) {
+  const bl = JSON.parse(text)?.result?.pageContext?.bisList;
+  if (!bl) return [];
+  const phases = Object.keys(bl).filter((k) => /^t\d+$/.test(k)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  const phase = bl[phases[phases.length - 1]] || bl['pre-raid'];
+  if (!phase?.gear) return [];
+  const out = new Map();
+  for (const list of Object.values(phase.gear)) {
+    (Array.isArray(list) ? list : []).forEach((it, i) => {
+      if (!it?.id) return;
+      const rank = i + 1;
+      const label = rank === 1 ? 'BiS' : `Rank ${rank}${typeof it.delta === 'number' && it.delta ? ` (${it.delta > 0 ? '+' : ''}${it.delta}%)` : ''}`;
+      const prev = out.get(it.id);
+      if (!prev || rank < prev.tier) out.set(it.id, { item_id: it.id, tier: rank, label });
+    });
+  }
+  return [...out.values()];
+}
 const wowheadUrl = (slug) => (slug.startsWith('https://') ? slug : `https://www.wowhead.com/forever/guide/classes/${slug}/bis-gear`);
-const wowtbcUrl = (cls, spec) => `https://wowtbc.gg/warcraftforever/bis-list/${WOWTBC_SPEC[spec] || spec.toLowerCase().replace(/[^a-z]+/g, '-')}-${cls.toLowerCase()}/`;
 
 // Wowhead's tier words → a rank number (1 = best)
 function tierOf(label) {
@@ -161,76 +188,67 @@ function parseWowhead(html) {
   return [...out.values()];
 }
 
-// wowtbc.gg lists one item per slot by name; match names against items the raids drop
-function parseByNames(html) {
-  const text = ` ${stripMarkup(html).toLowerCase()} `;
-  const items = all(`SELECT DISTINCT i.id, i.name FROM wow_items i JOIN item_drops d ON d.item_id = i.id JOIN instances inst ON inst.zone_id = d.zone_id WHERE length(i.name) >= 5`);
-  const out = [];
-  for (const it of items) {
-    const n = it.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`[^a-z']${n}[^a-z']`).test(text)) out.push({ item_id: it.id, tier: 1, label: 'BiS (wowtbc.gg)' });
-  }
-  return out;
-}
-
 async function fetchText(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(25e3) });
+  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html,application/json' }, signal: AbortSignal.timeout(25e3) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }
 
-async function syncBis({ onlySpecId = null } = {}) {
+const SOURCES = ['wowtbc', 'wowhead'];
+const SOURCE_NAME = { wowtbc: 'wowtbc.gg', wowhead: 'Wowhead' };
+const autoUrls = (source, sp) => (source === 'wowtbc' ? [wowtbcData(wowtbcSlug(sp.class_name, sp.name))] : (WOWHEAD[sp.class_name]?.[sp.name] || []).map(wowheadUrl));
+const defaultSource = () => (getSettings().bis_default_source === 'wowhead' ? 'wowhead' : 'wowtbc');
+
+// Reads both lists for every spec and keeps them side by side
+async function syncBis({ onlySpecId = null, onlySource = null } = {}) {
   if (state.bis.state === 'running') return state.bis;
   state.bis = { ...state.bis, state: 'running', error: null };
   saveState();
-  let ok = 0; let failed = 0;
+  const counts = { wowtbc: 0, wowhead: 0 }; let failed = 0;
   const specs = all(`SELECT s.id, s.name, c.name AS class_name FROM specs s JOIN classes c ON c.id = s.class_id ${onlySpecId ? 'WHERE s.id = ?' : ''} ORDER BY c.sort, s.name`, ...(onlySpecId ? [onlySpecId] : []));
   for (const sp of specs) {
-    const src = get('SELECT * FROM bis_sources WHERE spec_id = ?', sp.id) || {};
-    const candidates = (WOWHEAD[sp.class_name]?.[sp.name] || []).map(wowheadUrl);
-    const urls = src.url_locked && src.url ? [src.url] : [...new Set([src.url, ...candidates].filter(Boolean))];
-    let entries = []; let used = null; let source = null; let lastErr = null;
-    for (const url of urls) {
-      try {
-        const html = await fetchText(url);
-        const e = /wowtbc\.gg/.test(url) ? parseByNames(html) : parseWowhead(html);
-        if (e.length >= 5) { entries = e; used = url; source = /wowtbc\.gg/.test(url) ? 'wowtbc.gg' : 'Wowhead'; break; }
-        lastErr = `Found only ${e.length} ranked items at ${url}`;
-      } catch (err) { lastErr = `${err.message} at ${url}`; }
-      await sleep(1500);
-    }
-    if (!entries.length && !src.url_locked) {
-      const url = wowtbcUrl(sp.class_name, sp.name);
-      try {
-        const e = parseByNames(await fetchText(url));
-        if (e.length >= 3) { entries = e; used = url; source = 'wowtbc.gg'; }
-        else lastErr = `${lastErr || ''}; wowtbc.gg: only ${e.length} items matched`.replace(/^; /, '');
-      } catch (err) { lastErr = `${lastErr || ''}; wowtbc.gg: ${err.message}`.replace(/^; /, ''); }
-    }
-    tx(() => {
-      if (entries.length) {
-        run('DELETE FROM bis WHERE spec_id = ?', sp.id);
-        for (const e of entries) run('INSERT OR REPLACE INTO bis (spec_id, item_id, tier, label) VALUES (?,?,?,?)', sp.id, e.item_id, e.tier, e.label);
+    for (const source of onlySource ? [onlySource] : SOURCES) {
+      const st = get('SELECT * FROM bis_status WHERE spec_id = ? AND source = ?', sp.id, source) || {};
+      const urls = st.url_locked && st.url ? [source === 'wowtbc' ? toWowtbcData(st.url) : st.url] : autoUrls(source, sp);
+      let entries = []; let used = null; let lastErr = urls.length ? null : 'No page known for this spec';
+      for (const url of urls) {
+        try {
+          const text = await fetchText(url);
+          const e = source === 'wowtbc' ? parseWowtbc(text) : parseWowhead(text);
+          if (e.length >= 5) { entries = e; used = url; break; }
+          lastErr = `Found only ${e.length} ranked items at ${url}`;
+        } catch (err) { lastErr = `${err.message} at ${url}`; }
+        await sleep(1500);
       }
-      run(`INSERT INTO bis_sources (spec_id, url, url_locked, source, item_count, fetched_at, error) VALUES (?,?,?,?,?,?,?)
-        ON CONFLICT(spec_id) DO UPDATE SET url = COALESCE(excluded.url, bis_sources.url), source = COALESCE(excluded.source, bis_sources.source),
-        item_count = CASE WHEN excluded.item_count > 0 THEN excluded.item_count ELSE bis_sources.item_count END,
-        fetched_at = CASE WHEN excluded.item_count > 0 THEN excluded.fetched_at ELSE bis_sources.fetched_at END, error = excluded.error`,
-      sp.id, used, src.url_locked ? 1 : 0, source, entries.length, entries.length ? new Date().toISOString() : null, entries.length ? null : lastErr);
-    });
-    entries.length ? ok++ : failed++;
-    await sleep(2500); // be gentle with the guide sites
+      tx(() => {
+        if (entries.length) {
+          run('DELETE FROM bis_ranks WHERE spec_id = ? AND source = ?', sp.id, source);
+          for (const e of entries) run('INSERT OR REPLACE INTO bis_ranks (spec_id, item_id, source, tier, label) VALUES (?,?,?,?,?)', sp.id, e.item_id, source, e.tier, e.label);
+        }
+        run(`INSERT INTO bis_status (spec_id, source, url, url_locked, item_count, fetched_at, error) VALUES (?,?,?,?,?,?,?)
+          ON CONFLICT(spec_id, source) DO UPDATE SET url = COALESCE(excluded.url, bis_status.url),
+          item_count = CASE WHEN excluded.item_count > 0 THEN excluded.item_count ELSE bis_status.item_count END,
+          fetched_at = CASE WHEN excluded.item_count > 0 THEN excluded.fetched_at ELSE bis_status.fetched_at END, error = excluded.error`,
+        sp.id, source, used, st.url_locked ? 1 : 0, entries.length, entries.length ? new Date().toISOString() : null, entries.length ? null : lastErr);
+      });
+      entries.length ? counts[source]++ : failed++;
+      await sleep(2000); // be gentle with the guide sites
+    }
   }
-  state.bis = { ...state.bis, state: failed && !ok ? 'error' : 'ok', checked_at: new Date().toISOString(), ok, failed, error: failed && !ok ? 'No BiS lists could be read. Check the addresses below.' : null };
+  const ok = counts.wowtbc + counts.wowhead;
+  state.bis = { ...state.bis, state: failed && !ok ? 'error' : 'ok', checked_at: new Date().toISOString(), counts, failed, error: failed && !ok ? 'No BiS lists could be read. Check the addresses below.' : null };
   saveState();
-  console.log(`[data] BiS lists: ${ok} updated, ${failed} failed`);
+  console.log(`[data] BiS lists: wowtbc.gg ${counts.wowtbc}, Wowhead ${counts.wowhead}, ${failed} failed`);
   return state.bis;
 }
 
-function setSpecUrl(specId, url) {
+function setSpecUrl(specId, source, url) {
+  if (!SOURCES.includes(source)) { const e = new Error('Unknown source.'); e.status = 400; throw e; }
   const u = String(url || '').trim();
-  if (u && !/^https:\/\/(www\.)?(wowhead\.com|wowtbc\.gg)\//.test(u)) { const e = new Error('Use a wowhead.com or wowtbc.gg address.'); e.status = 400; throw e; }
-  run(`INSERT INTO bis_sources (spec_id, url, url_locked) VALUES (?,?,?) ON CONFLICT(spec_id) DO UPDATE SET url = excluded.url, url_locked = excluded.url_locked`, specId, u || null, u ? 1 : 0);
+  const ok = source === 'wowtbc' ? /^https:\/\/(www\.)?wowtbc\.gg\//.test(u) : /^https:\/\/(www\.)?wowhead\.com\//.test(u);
+  if (u && !ok) { const e = new Error(`Use a ${SOURCE_NAME[source]} address.`); e.status = 400; throw e; }
+  run(`INSERT INTO bis_status (spec_id, source, url, url_locked) VALUES (?,?,?,?) ON CONFLICT(spec_id, source) DO UPDATE SET url = excluded.url, url_locked = excluded.url_locked`,
+    specId, source, u || null, u ? 1 : 0);
 }
 
 function start() {
@@ -238,17 +256,27 @@ function start() {
   setTimeout(async () => {
     if (process.env.DATA_SYNC === 'off') return;
     if (due('game', 12) || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
-    if (due('bis', 24) || !get('SELECT 1 FROM bis LIMIT 1')) await syncBis();
+    if (due('bis', 24) || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
   }, 20e3).unref();
   setInterval(() => { if (process.env.DATA_SYNC !== 'off') syncGameData(); }, 12 * 3600e3).unref();
   setInterval(() => { if (process.env.DATA_SYNC !== 'off') syncBis(); }, 24 * 3600e3).unref();
 }
 
-const status = () => ({
-  ...state,
-  sources: all(`SELECT s.id AS spec_id, s.name AS spec_name, s.role, c.name AS class_name, c.color, b.url, b.url_locked, b.source, b.item_count, b.fetched_at, b.error
-    FROM specs s JOIN classes c ON c.id = s.class_id LEFT JOIN bis_sources b ON b.spec_id = s.id ORDER BY c.sort, s.name`)
-    .map((r) => ({ ...r, url_locked: !!r.url_locked, candidates: (WOWHEAD[r.class_name]?.[r.spec_name] || []).map(wowheadUrl) })),
-});
+const status = () => {
+  const rows = all(`SELECT s.id AS spec_id, s.name AS spec_name, c.name AS class_name, c.color FROM specs s JOIN classes c ON c.id = s.class_id ORDER BY c.sort, s.name`);
+  const st = all('SELECT * FROM bis_status');
+  return {
+    ...state, default_source: defaultSource(),
+    sources: rows.map((r) => {
+      const out = { ...r };
+      for (const src of SOURCES) {
+        const x = st.find((y) => y.spec_id === r.spec_id && y.source === src) || {};
+        out[src] = { url: x.url || null, url_locked: !!x.url_locked, item_count: x.item_count || 0, fetched_at: x.fetched_at || null, error: x.error || null,
+          auto: src === 'wowtbc' ? `https://wowtbc.gg/warcraftforever/bis-list/${wowtbcSlug(r.class_name, r.spec_name)}/` : autoUrls('wowhead', { class_name: r.class_name, name: r.spec_name })[0] || '' };
+      }
+      return out;
+    }),
+  };
+};
 
-module.exports = { start, syncGameData, syncBis, linkBosses, setSpecUrl, status, parseWowhead, parseByNames, tierOf };
+module.exports = { start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };

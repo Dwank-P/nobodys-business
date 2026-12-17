@@ -224,6 +224,26 @@ CREATE TABLE IF NOT EXISTS bis_sources (
   fetched_at TEXT,
   error TEXT
 );
+-- BiS ranks from each source kept side by side (source: 'wowtbc' or 'wowhead'); players choose which to view
+CREATE TABLE IF NOT EXISTS bis_ranks (
+  spec_id INTEGER NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  tier INTEGER NOT NULL,
+  label TEXT,
+  PRIMARY KEY (spec_id, item_id, source)
+);
+CREATE INDEX IF NOT EXISTS idx_bis_ranks_item ON bis_ranks(item_id, source);
+CREATE TABLE IF NOT EXISTS bis_status (
+  spec_id INTEGER NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  url TEXT,
+  url_locked INTEGER NOT NULL DEFAULT 0,
+  item_count INTEGER NOT NULL DEFAULT 0,
+  fetched_at TEXT,
+  error TEXT,
+  PRIMARY KEY (spec_id, source)
+);
 CREATE TABLE IF NOT EXISTS boss_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   boss_id INTEGER NOT NULL REFERENCES bosses(id) ON DELETE CASCADE,

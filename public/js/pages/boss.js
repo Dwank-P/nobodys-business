@@ -18,7 +18,7 @@ const SPEC_ICONS = {
 const ICON_URL = (name, size = 'medium') => `https://wow.zamimg.com/images/wow/icons/${size}/${name}.jpg`;
 const QUALITY = ['#9d9d9d', '#ffffff', '#1eff00', '#0070dd', '#a335ee', '#ff8000', '#e6cc80', '#00ccff'];
 const ITEM_TYPE = ['', 'Head', 'Neck', 'Shoulder', 'Back', 'Chest', 'Wrist', 'Hands', 'Waist', 'Legs', 'Feet', 'Finger', 'Trinket', 'Weapon', 'Ranged'];
-const TIER_LABEL = { 1: 'Best in slot', 2: 'BiS alternative', 3: 'Great', 4: 'Good', 5: 'Option' };
+const rankClass = (r) => (r === 1 ? 't1' : r <= 3 ? 't2' : r <= 6 ? 't3' : 't4');
 
 export function specIcon(className, specName, color, extra = '') {
   const ic = SPEC_ICONS[`${className}|${specName}`];
@@ -28,7 +28,7 @@ export function specIcon(className, specName, color, extra = '') {
 
 function bisBadges(item, mySpecIds) {
   if (!item.bis?.length) return html`<span class="dim small">—</span>`;
-  return html`<div class="bis-badges">${item.bis.map((b) => html`<span class="bis-badge t${b.tier} ${mySpecIds.has(b.spec_id) ? 'mine' : ''}" title="${b.spec_name} ${b.class_name}: ${TIER_LABEL[b.tier]}${b.label && b.label.toLowerCase() !== TIER_LABEL[b.tier].toLowerCase() ? ` (${b.label})` : ''}">
+  return html`<div class="bis-badges">${item.bis.map((b) => html`<span class="bis-badge ${rankClass(b.tier)} ${mySpecIds.has(b.spec_id) ? 'mine' : ''}" title="${b.spec_name} ${b.class_name}: ${b.label || `Rank ${b.tier}`}">
     ${specIcon(b.class_name, b.spec_name, b.class_color)}<b>${b.tier}</b></span>`)}</div>`;
 }
 
@@ -58,7 +58,9 @@ export async function bossesIndexPage(view) {
 
 // ---------------- Boss page ----------------
 export async function bossPage(view, id) {
-  let d = await api(`/bosses/${id}/detail`);
+  let source = localStorage.getItem('rf-bis-source') || '';
+  const detail = () => api(`/bosses/${id}/detail${source ? `?source=${source}` : ''}`);
+  let d = await detail();
   const myChars = await api('/characters').catch(() => []);
   const mySpecIds = new Set(myChars.flatMap((c) => [c.main_spec_id, c.off_spec_id]).filter(Boolean));
   let filter = localStorage.getItem('rf-loot-filter') || 'all';
@@ -108,18 +110,21 @@ export async function bossPage(view, id) {
 
           <div class="card">
             <div class="card-h"><h3 class="grow">Loot</h3>
+              <div class="btn-group" title="Which BiS list to rank by">${[['wowtbc', 'wowtbc.gg'], ['wowhead', 'Wowhead']].map(([k, l]) => html`<button class="btn sm ${d.bis_source === k ? 'on' : ''}" data-source="${k}">${l}</button>`)}</div>
               <div class="btn-group">${[['all', 'All'], ['bis', 'On a BiS list'], ['mine', 'BiS for my specs']].map(([k, l]) => html`<button class="btn sm ${filter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`)}</div></div>
             ${!d.data_ready ? html`<div class="card-b small muted">Game data is still downloading. Loot appears within a minute of the site starting.</div>`
               : !d.npc_id ? html`<div class="card-b small muted">This boss isn't linked to the game data, so its loot can't be shown. Bosses added by hand have no loot table.</div>`
               : html`<div class="table-wrap"><table class="table loot-table">
-                <thead><tr><th>Item</th><th>Slot</th><th>Best in slot for <span class="dim" style="text-transform:none;letter-spacing:0">(1 = BiS … 5 = option)</span></th></tr></thead>
+                <thead><tr><th>Item</th><th>Slot</th><th>Ranked for <span class="dim" style="text-transform:none;letter-spacing:0">${d.bis_source === 'wowhead' ? '(1 BiS · 2 alternative · 3 great · 4 good · 5 option)' : '(1 = best in slot, 2 = next best…)'}</span></th></tr></thead>
                 <tbody>${items.length ? items.map((it) => html`<tr>
                   <td><a class="item-link" href="https://www.wowhead.com/forever/item=${it.id}" target="_blank" rel="noopener" style="color:${QUALITY[it.quality ?? 1]}">
                     <span class="item-ic">${it.icon ? html`<img src="${ICON_URL(it.icon)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}</span>${it.name}</a></td>
                   <td class="small muted nowrap">${ITEM_TYPE[it.type] || ''}${it.hand_type === 2 ? ' (2H)' : ''}</td>
                   <td>${bisBadges(it, mySpecIds)}</td></tr>`) : html`<tr><td colspan="3" class="small muted">${filter === 'mine' ? (mySpecIds.size ? 'Nothing here is on a BiS list for your specs.' : 'Set main and off specs on your characters to use this filter.') : 'No items match.'}</td></tr>`}</tbody>
               </table></div>
-              <div class="card-b small dim" style="border-top:1px solid var(--line-soft)">Drops from the <a href="https://github.com/wowsims/forever" target="_blank" rel="noopener">WoWSims Forever</a> database. BiS ranks from Wowhead's WoW: Forever BiS guides${d.bis_ready ? '' : ' (still downloading)'}; your specs are highlighted. Both refresh automatically every day.</div>`}
+              <div class="card-b small dim" style="border-top:1px solid var(--line-soft)">Drops from the <a href="https://github.com/wowsims/forever" target="_blank" rel="noopener">WoWSims Forever</a> database. ${d.bis_source === 'wowhead'
+                ? html`Ranks from <a href="https://www.wowhead.com/forever/guides" target="_blank" rel="noopener">Wowhead</a>'s WoW: Forever BiS guides (their tiers as numbers)`
+                : html`Ranks from <a href="https://wowtbc.gg/warcraftforever/bis-list/" target="_blank" rel="noopener">wowtbc.gg</a>'s BiS lists (position in each slot's list; hover a badge for how far behind the best it sims)`}${d.bis_ready ? '' : ' (still downloading)'}. Hover an item for its stats. Your specs are outlined in gold. Both refresh automatically every day.</div>`}
           </div>
         </div>
 
@@ -133,13 +138,17 @@ export async function bossPage(view, id) {
       </div>`);
 
     if (window.innerWidth < 1000) view.querySelector('#bossgrid').style.gridTemplateColumns = '1fr';
+    try { window.$WowheadPower?.refreshLinks(); } catch { /* tooltips are optional */ }
     view.querySelector('#plan')?.addEventListener('click', () => newBoardModal({ instance_id: d.instance_id, boss_id: d.id }));
+    view.querySelectorAll('[data-source]').forEach((b) => b.onclick = async () => {
+      source = b.dataset.source; localStorage.setItem('rf-bis-source', source); d = await detail(); draw();
+    });
     view.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; localStorage.setItem('rf-loot-filter', filter); draw(); });
     view.querySelector('#addnote')?.addEventListener('click', () => noteEditor());
     view.querySelectorAll('[data-editnote]').forEach((b) => b.onclick = () => noteEditor(d.notes.find((n) => n.id === Number(b.dataset.editnote))));
     view.querySelectorAll('[data-delnote]').forEach((b) => b.onclick = async () => {
       if (!(await confirmDialog('Delete this note?', 'It will be removed for everyone.', { ok: 'Delete' }))) return;
-      await api(`/boss-notes/${b.dataset.delnote}`, { method: 'DELETE' }); d = await api(`/bosses/${id}/detail`); draw();
+      await api(`/boss-notes/${b.dataset.delnote}`, { method: 'DELETE' }); d = await detail(); draw();
     });
     // Personal note autosaves
     const ta = view.querySelector('#mynote');
@@ -171,7 +180,7 @@ export async function bossPage(view, id) {
       busy(e.currentTarget);
       try {
         await api(note ? `/boss-notes/${note.id}` : `/bosses/${id}/notes`, { method: note ? 'PATCH' : 'POST', body });
-        d = await api(`/bosses/${id}/detail`); draw(); toast(body.private ? 'Saved (leaders only)' : 'Saved for everyone');
+        d = await detail(); draw(); toast(body.private ? 'Saved (leaders only)' : 'Saved for everyone');
       } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
     };
   }

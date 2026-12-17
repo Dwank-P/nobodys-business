@@ -354,7 +354,13 @@ async function dataSection(view, head) {
   const badgeFor = (st) => ({ ok: ['green', 'Up to date'], running: ['amber', 'Updating…'], error: ['red', 'Problem'], idle: ['', 'Waiting'] }[st] || ['', st || 'Waiting']);
   const draw = () => {
     const [gb, gl] = badgeFor(d.game?.state); const [bb, bl] = badgeFor(d.bis?.state);
-    const okCount = d.sources.filter((x) => x.item_count).length;
+    const okT = d.sources.filter((x) => x.wowtbc.item_count).length; const okW = d.sources.filter((x) => x.wowhead.item_count).length;
+    const cell = (r, src) => { const x = r[src]; return html`<td>
+      <div class="row" style="gap:6px;align-items:center">${x.item_count ? html`<span class="badge green">${x.item_count}</span>` : html`<span class="badge">0</span>`}
+        <span class="small dim nowrap">${x.fetched_at ? relTime(x.fetched_at) : ''}</span>
+        <button class="btn sm icon ghost" data-one="${r.spec_id}" data-src="${src}" title="Refresh">${icon('refresh')}</button></div>
+      ${x.error ? html`<div class="small" style="color:var(--red);max-width:260px">${x.error}</div>` : ''}
+      <input class="url-input" style="margin-top:4px" data-url="${r.spec_id}" data-src="${src}" value="${x.url_locked ? x.url : ''}" placeholder="${x.auto || 'automatic'}" /></td>`; };
     render(view, html`${head}
       <div class="grid g-2" style="margin-bottom:18px">
         <div class="card"><div class="card-h"><h3 class="grow">Items, bosses & loot</h3><span class="badge ${gb}"><span class="dot"></span>${gl}</span></div>
@@ -367,33 +373,35 @@ async function dataSection(view, head) {
           </div></div>
         <div class="card"><div class="card-h"><h3 class="grow">Best-in-slot lists</h3><span class="badge ${bb}"><span class="dot"></span>${bl}</span></div>
           <div class="card-b stack" style="gap:8px">
-            <div class="small muted">Wowhead's WoW: Forever BiS guides, read once a day (one page per spec, slowly). Their tiers become numbers: 1 BiS · 2 BiS alternative · 3 Great · 4 Good · 5 Option. If Wowhead can't be read for a spec, wowtbc.gg is used for its single BiS item per slot.</div>
-            <div class="small">${okCount} of ${d.sources.length} specs have a list. Last run: ${when(d.bis?.checked_at)}</div>
+            <div class="small muted">Both lists are read once a day, one spec at a time, and kept side by side. Items are matched by their game item ID, so both lists line up with the same loot. Players pick which list to rank by on each boss page; this sets what they see first.</div>
+            <div class="small"><b>wowtbc.gg</b>: every slot's options in order (1 = BiS, 2 = next best…), DPS and tank lists sim-ranked, newest raid tier. <b>Wowhead</b>: guide tiers as numbers (1 BiS · 2 alternative · 3 Great · 4 Good · 5 Option).</div>
+            <label class="row" style="gap:8px;align-items:center"><span class="small nowrap">Default list</span>
+              <select id="bis-default">${[['wowtbc', 'wowtbc.gg'], ['wowhead', 'Wowhead']].map(([k, l]) => html`<option value="${k}" ${d.default_source === k ? 'selected' : ''}>${l}</option>`)}</select></label>
+            <div class="small">wowtbc.gg: ${okT} of ${d.sources.length} specs · Wowhead: ${okW} of ${d.sources.length}. Last run: ${when(d.bis?.checked_at)}</div>
             ${d.bis?.error ? html`<div class="small" style="color:var(--red)">${d.bis.error}</div>` : ''}
             <div><button class="btn sm" data-refresh="bis">${icon('refresh')}Refresh all BiS lists</button></div>
           </div></div>
       </div>
-      <div class="card"><div class="card-h"><h3 class="grow">BiS source per spec</h3><span class="small dim">Paste an address to pin it (e.g. if Wowhead moves a page)</span></div>
+      <div class="card"><div class="card-h"><h3 class="grow">BiS lists per spec</h3><span class="small dim">Paste an address to pin it if a page moves; clear it to go back to automatic</span></div>
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>Spec</th><th>Source</th><th>Ranked items</th><th>Updated</th><th>Address</th><th></th></tr></thead>
+          <thead><tr><th>Spec</th><th>wowtbc.gg</th><th>Wowhead</th></tr></thead>
           <tbody>${d.sources.map((r) => html`<tr>
             <td class="nowrap"><span class="cls" style="color:${r.color}">${r.spec_name} ${r.class_name}</span></td>
-            <td>${r.source ? html`<span class="badge ${r.source === 'Wowhead' ? 'green' : 'amber'}">${r.source}</span>` : html`<span class="badge">None yet</span>`}</td>
-            <td>${r.item_count || html`<span class="dim">0</span>`}${r.error ? html`<div class="small" style="color:var(--red);max-width:260px">${r.error}</div>` : ''}</td>
-            <td class="small dim nowrap">${r.fetched_at ? relTime(r.fetched_at) : '—'}</td>
-            <td><input class="url-input" data-url="${r.spec_id}" value="${r.url_locked ? r.url : ''}" placeholder="${r.url || r.candidates[0] || 'automatic'}" /></td>
-            <td class="nowrap"><button class="btn sm icon ghost" data-one="${r.spec_id}" title="Refresh this spec">${icon('refresh')}</button></td>
+            ${cell(r, 'wowtbc')}${cell(r, 'wowhead')}
           </tr>`)}</tbody></table></div></div>`);
+    view.querySelector('#bis-default').onchange = async (e) => {
+      await api('/admin/gamedata/default-source', { method: 'PUT', body: { source: e.target.value } }); toast('Default BiS list saved');
+    };
     view.querySelectorAll('[data-refresh]').forEach((b) => b.onclick = async () => {
       await api('/admin/gamedata/refresh', { method: 'POST', body: { what: b.dataset.refresh } });
       toast(b.dataset.refresh === 'bis' ? 'Refreshing BiS lists (takes a few minutes)' : 'Checking WoWSims data'); setTimeout(reload, 1500);
     });
     view.querySelectorAll('[data-one]').forEach((b) => b.onclick = async () => {
-      await api('/admin/gamedata/refresh', { method: 'POST', body: { what: 'bis', spec_id: Number(b.dataset.one) } });
-      toast('Refreshing this spec'); setTimeout(reload, 1500);
+      await api('/admin/gamedata/refresh', { method: 'POST', body: { what: 'bis', spec_id: Number(b.dataset.one), source: b.dataset.src } });
+      toast('Refreshing this list'); setTimeout(reload, 1500);
     });
     view.querySelectorAll('[data-url]').forEach((inp) => inp.onchange = async () => {
-      try { await api('/admin/gamedata/bis-url', { method: 'PUT', body: { spec_id: Number(inp.dataset.url), url: inp.value } }); toast(inp.value ? 'Address pinned; refresh to use it' : 'Back to automatic'); }
+      try { await api('/admin/gamedata/bis-url', { method: 'PUT', body: { spec_id: Number(inp.dataset.url), source: inp.dataset.src, url: inp.value } }); toast(inp.value ? 'Address pinned; refresh to use it' : 'Back to automatic'); }
       catch (e) { toast(e.message, 'err'); }
     });
   };

@@ -458,17 +458,19 @@ router.get('/bosses/:id/detail', (req, res) => {
   const notes = all(`SELECT n.*, u.display_name AS author FROM boss_notes n LEFT JOIN users u ON u.id = n.user_id
     WHERE n.boss_id = ? AND n.kind = 'leader' ${leader ? '' : 'AND n.private = 0'} ORDER BY n.created_at`, b.id).map((n) => ({ ...n, private: !!n.private }));
   const mine = get("SELECT * FROM boss_notes WHERE boss_id = ? AND kind = 'personal' AND user_id = ?", b.id, req.user.id);
+  const ds = require('./datasync');
+  const bisSource = ds.SOURCES.includes(req.query.source) ? req.query.source : ds.defaultSource();
   let loot = [];
   if (b.npc_id) {
     loot = all(`SELECT i.* FROM item_drops d JOIN wow_items i ON i.id = d.item_id WHERE d.npc_id = ? GROUP BY i.id ORDER BY i.quality DESC, i.type, i.name`, b.npc_id);
     const bis = loot.length ? all(`SELECT bs.item_id, bs.tier, bs.label, s.id AS spec_id, s.name AS spec_name, s.role, c.name AS class_name, c.color AS class_color
-      FROM bis bs JOIN specs s ON s.id = bs.spec_id JOIN classes c ON c.id = s.class_id WHERE bs.item_id IN (${loot.map(() => '?').join(',')})
-      ORDER BY bs.tier, c.sort, s.name`, ...loot.map((i) => i.id)) : [];
+      FROM bis_ranks bs JOIN specs s ON s.id = bs.spec_id JOIN classes c ON c.id = s.class_id WHERE bs.source = ? AND bs.item_id IN (${loot.map(() => '?').join(',')})
+      ORDER BY bs.tier, c.sort, s.name`, bisSource, ...loot.map((i) => i.id)) : [];
     for (const it of loot) it.bis = bis.filter((x) => x.item_id === it.id);
   }
   const bosses = all('SELECT id, name FROM bosses WHERE instance_id = ? ORDER BY sort, id', b.instance_id);
   res.json({ ...bossOut(b), notes, my_note: mine || null, loot, can_edit_notes: leader, siblings: bosses,
-    data_ready: !!get('SELECT 1 FROM wow_items LIMIT 1'), bis_ready: !!get('SELECT 1 FROM bis LIMIT 1') });
+    data_ready: !!get('SELECT 1 FROM wow_items LIMIT 1'), bis_ready: !!get('SELECT 1 FROM bis_ranks WHERE source = ? LIMIT 1', bisSource), bis_source: bisSource });
 });
 router.get('/bosses-overview', (req, res) => {
   if (!req.user) throw new HttpError(401, 'Please sign in.');

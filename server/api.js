@@ -323,12 +323,17 @@ router.post('/admin/gamedata/refresh', requireRole('admin'), (req, res) => {
   const what = req.body.what || 'all';
   (async () => {
     if (what === 'all' || what === 'game') await ds.syncGameData({ force: true });
-    if (what === 'all' || what === 'bis') await ds.syncBis({ onlySpecId: int(req.body.spec_id) || null });
+    if (what === 'all' || what === 'bis') await ds.syncBis({ onlySpecId: int(req.body.spec_id) || null, onlySource: ds.SOURCES.includes(req.body.source) ? req.body.source : null });
   })().catch((e) => console.warn('[data]', e.message));
   res.json({ ok: true, started: true });
 });
 router.put('/admin/gamedata/bis-url', requireRole('admin'), (req, res) => {
-  require('./datasync').setSpecUrl(int(req.body.spec_id), req.body.url);
+  require('./datasync').setSpecUrl(int(req.body.spec_id), req.body.source, req.body.url);
+  res.json({ ok: true });
+});
+router.put('/admin/gamedata/default-source', requireRole('admin'), (req, res) => {
+  if (!['wowtbc', 'wowhead'].includes(req.body.source)) throw new HttpError(400, 'Unknown source.');
+  setSetting('bis_default_source', req.body.source);
   res.json({ ok: true });
 });
 

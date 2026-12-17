@@ -532,7 +532,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .bis-badge b { min-width: 9px; text-align: center; }
 .bis-badge.t1 { border-color: rgba(255, 128, 0, .6); background: rgba(255, 128, 0, .12); } .bis-badge.t1 b { color: #ffa040; }
 .bis-badge.t2 { border-color: rgba(163, 53, 238, .55); background: rgba(163, 53, 238, .12); } .bis-badge.t2 b { color: #c77dff; }
-.bis-badge.t3 b { color: #5aa7ff; } .bis-badge.t4 b { color: #4fd46b; } .bis-badge.t5 b { color: var(--muted); }
+.bis-badge.t3 b { color: #5aa7ff; } .bis-badge.t4 b { color: var(--muted); }
 .bis-badge.mine { box-shadow: 0 0 0 2px var(--gold); }
 .spec-ic { display: inline-grid; width: 20px; height: 20px; border-radius: 5px; overflow: hidden; border: 1px solid var(--cc); flex: none; }
 .spec-ic img { width: 100%; height: 100%; display: block; }
