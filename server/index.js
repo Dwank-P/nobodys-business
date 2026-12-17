@@ -36,11 +36,18 @@ app.use('/api', require('./api'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
 const pub = path.join(__dirname, '..', 'public');
-app.use(express.static(pub, { maxAge: '1h', index: false }));
+// Code and styles must always be checked for a newer copy (cheap: unchanged files answer 304),
+// otherwise browsers and Cloudflare keep serving the old site for a while after an update.
+app.use(express.static(pub, {
+  index: false,
+  setHeaders: (res, file) => {
+    res.setHeader('Cache-Control', /\.(js|css|html|json)$/.test(file) ? 'no-cache' : 'public, max-age=86400');
+  },
+}));
 app.use('/uploads', express.static(live.UPLOAD_DIR, { maxAge: '7d', index: false, dotfiles: 'deny',
   // uploaded images (incl. SVG logos) can never run scripts
   setHeaders: (res) => { res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"); res.setHeader('X-Content-Type-Options', 'nosniff'); } }));
-app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(pub, 'index.html')));
+app.get(/^\/(?!api\/).*/, (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'index.html')); });
 
 // Error handler
 // eslint-disable-next-line no-unused-vars
