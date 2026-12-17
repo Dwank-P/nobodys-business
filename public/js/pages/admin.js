@@ -49,6 +49,17 @@ function settingsSection(view, head, channels) {
             <div class="row" style="margin-top:6px"><span class="discord">${icon('discord', 'role-ic')}</span><b>Discord bot</b><span class="right badge ${state.meta.bot_enabled ? 'green' : 'amber'}"><span class="dot"></span>${state.meta.bot_enabled ? 'Enabled' : 'Not configured'}</span></div>
             <div class="small dim">${state.meta.bot_enabled ? 'Raid leaders can post raids to Discord; members sign up with buttons and slash commands.' : 'Paste one bot token to turn it on.'} <a href="/admin/discord" data-link>Discord settings →</a></div>
           </div></div>
+        <div class="card" id="simcard"><div class="card-h"><h3 class="grow">Sims (WoWSims Forever)</h3><span class="badge" id="simstate">…</span></div>
+          <div class="card-b stack" style="gap:10px">
+            <label class="field">Sims tab
+              <select id="simmode">
+                <option value="builtin">Built in: runs on this server, updates itself</option>
+                <option value="link">Link to wowsims.com (runs in each player's browser)</option>
+                <option value="off">Off</option>
+              </select></label>
+            <div class="small dim" id="simnote"></div>
+            <div class="row"><button class="btn sm" id="simupd">${icon('refresh')}Check for update</button></div>
+          </div></div>
         <div class="card"><div class="card-h"><h3 class="grow">Permission levels</h3></div>
           <div class="card-b stack small">
             <div><span class="badge gold">Site Owner</span> <span class="muted">Everything, including granting admin and transferring ownership.</span></div>
@@ -60,6 +71,27 @@ function settingsSection(view, head, channels) {
           </div></div>
       </div>
     </div>`);
+  const simDraw = (i) => {
+    const sel = view.querySelector('#simmode');
+    if (!sel) return;
+    sel.value = i.mode;
+    const label = { running: ['green', `Running ${i.version || ''}`], downloading: ['amber', 'Downloading…'], starting: ['amber', 'Starting…'], error: ['red', 'Problem'], off: ['', 'Off'] }[i.state] || ['', i.state];
+    const b = view.querySelector('#simstate'); b.className = `badge ${i.mode === 'builtin' ? label[0] : ''}`; b.textContent = i.mode === 'builtin' ? label[1] : i.mode === 'link' ? 'Linked' : 'Off';
+    view.querySelector('#simnote').textContent = i.mode === 'builtin'
+      ? `${i.error ? `${i.error} ` : ''}Sims run on your server's CPU. Checks GitHub for a new release every few hours${i.checked_at ? `; last checked ${new Date(i.checked_at).toLocaleString()}` : ''}.`
+      : i.mode === 'link' ? 'Nothing is downloaded. The Sims tab sends people to wowsims.com, where sims run in their own browser.' : 'The Sims tab is hidden.';
+    view.querySelector('#simupd').style.display = i.mode === 'builtin' ? '' : 'none';
+  };
+  api('/admin/sims').then(simDraw).catch(() => {});
+  view.querySelector('#simmode').onchange = async (e) => {
+    try { simDraw(await api('/admin/sims', { method: 'PUT', body: { mode: e.target.value } })); await loadMeta(); rerenderShell(); }
+    catch (err) { toast(err.message, 'err'); }
+  };
+  view.querySelector('#simupd').onclick = async (e) => {
+    busy(e.currentTarget);
+    try { simDraw(await api('/admin/sims/update', { method: 'POST', body: {} })); toast('Checked for updates'); } catch (err) { toast(err.message, 'err'); }
+    busy(e.currentTarget, false);
+  };
   const f = view.querySelector('#sf');
   f.onsubmit = async (e) => {
     e.preventDefault();

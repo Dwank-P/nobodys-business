@@ -131,7 +131,7 @@ export async function boardPage(view, id) {
     render(h, html`
       <div style="min-width:0">
         <div class="row" style="gap:8px"><span class="live-pill"><span class="dot"></span>LIVE</span>
-          <span class="small muted">${i.instance_name || 'Strategy'} · hosted by ${i.owner_name}</span></div>
+          <span class="small muted">${i.boss_name ? `${i.boss_name} · ` : ''}${i.instance_name || 'Strategy'} · hosted by ${i.owner_name}</span></div>
         <h1 class="ellipsis" style="margin-top:4px" ${st.you === 'owner' ? 'contenteditable="plaintext-only" spellcheck="false"' : ''} id="btitle">${i.title}</h1>
       </div>
       <div class="row wrap right" style="gap:8px">
@@ -219,6 +219,8 @@ export async function boardPage(view, id) {
       ${canEdit() && loggedIn ? html`<div class="card">
         <div class="card-h"><h3 class="grow">Map & strategy</h3></div>
         <div class="card-b stack" style="gap:8px">
+          ${st.you === 'owner' ? html`<label class="field">Boss<select id="bosspick"><option value="">No specific boss</option>
+            ${(st.bossList || []).filter((b) => !i.instance_id || b.instance_id === i.instance_id).map((b) => html`<option value="${b.id}" ${i.boss_id === b.id ? 'selected' : ''}>${b.name}</option>`)}</select></label>` : ''}
           <button class="btn" id="bgpick">${icon('map')}Change map image</button>
           <button class="btn" id="load">${icon('download')}Load a saved strategy</button>
           ${i.strategy_id ? html`<button class="btn primary" id="save">${icon('check')}Save</button><button class="btn" id="saveas">Save as new…</button>`
@@ -240,6 +242,10 @@ export async function boardPage(view, id) {
     side.querySelectorAll('[data-deny]').forEach((b) => b.onclick = () => api(`/live/${id}/deny`, { method: 'POST', body: { id: b.dataset.deny } }).catch((e) => toast(e.message, 'err')));
     side.querySelectorAll('[data-revoke]').forEach((b) => b.onclick = () => api(`/live/${id}/deny`, { method: 'POST', body: { id: b.dataset.revoke } }).catch((e) => toast(e.message, 'err')));
     side.querySelector('#bgpick')?.addEventListener('click', backdropModal);
+    side.querySelector('#bosspick')?.addEventListener('change', async (e) => {
+      try { await api(`/live/${id}`, { method: 'PATCH', body: { boss_id: e.target.value || null } }); toast(e.target.value ? 'Boss map loaded' : 'Boss cleared'); }
+      catch (err) { toast(err.message, 'err'); }
+    });
     side.querySelector('#load')?.addEventListener('click', loadModal);
     side.querySelector('#save')?.addEventListener('click', async (e) => {
       busy(e.currentTarget);
@@ -524,6 +530,7 @@ export async function boardPage(view, id) {
     render(view, html`<div class="card empty">${icon('map')}<h3>Board not found</h3><p class="muted">${e.message}</p><a class="btn" href="${state.me ? '/strategies' : '/'}" data-link>Back</a></div>`);
     return null;
   }
+  if (state.me) st.bossList = await api('/bosses').catch(() => []);
   connect();
   return () => { st.ended = true; es?.close(); document.removeEventListener('keydown', onKey); flush(); };
 }

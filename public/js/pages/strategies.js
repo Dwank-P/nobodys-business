@@ -9,7 +9,7 @@ export function liveCards(list) {
       <img src="${b.backdrop_url}" alt="" loading="lazy" />
       <div style="min-width:0;flex:1"><div class="row" style="gap:6px"><span class="live-pill"><span class="dot"></span>LIVE</span><span class="small dim">${b.viewers} watching</span></div>
         <div class="ellipsis" style="font-weight:700;margin-top:4px">${b.title}</div>
-        <div class="small muted ellipsis">${b.instance_name || 'Strategy'} · ${b.owner_name}</div></div>
+        <div class="small muted ellipsis">${b.boss_name ? `${b.boss_name} · ` : ''}${b.instance_name || 'Strategy'} · ${b.owner_name}</div></div>
     </a>`)}</div>`;
 }
 
@@ -18,19 +18,23 @@ export async function startBoard(body) {
   navigate(`/live/${b.id}`);
 }
 
-export function newBoardModal(preset = {}) {
+export async function newBoardModal(preset = {}) {
   const inst = state.meta.instances;
+  const bosses = await api('/bosses').catch(() => []);
+  const bossOpts = (iid) => html`<option value="">Whole raid / no specific boss</option>${bosses.filter((b) => b.instance_id === Number(iid)).map((b) => html`<option value="${b.id}" ${preset.boss_id === b.id ? 'selected' : ''}>${b.name}${b.backdrop ? '' : ' (no map yet)'}</option>`)}`;
   const { el, close } = modal({
     title: 'Start a live strategy board',
     body: html`<div class="form-grid">
       <label class="field">Raid<select id="ninst"><option value="">Any / other</option>${inst.map((i) => html`<option value="${i.id}" ${preset.instance_id === i.id ? 'selected' : ''}>${i.name} (${i.size})</option>`)}</select></label>
-      <label class="field">Title<input id="ntitle" placeholder="e.g. Onyxia phase 2 positions" maxlength="80" /></label>
+      <label class="field">Boss<select id="nboss">${bossOpts(preset.instance_id)}</select></label>
+      <label class="field full">Title<input id="ntitle" placeholder="Defaults to the boss name, e.g. Onyxia plan" maxlength="80" /></label>
       <div class="full small muted">Anyone with the link, even if not signed in, can watch. They can ask to draw and you approve them. It shows on the home page while it's open.</div></div>`,
     footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="go">${icon('map')}Open board</button>`,
   });
+  el.querySelector('#ninst').onchange = (e) => { el.querySelector('#nboss').innerHTML = bossOpts(e.target.value).s; };
   el.querySelector('#go').onclick = async (e) => {
     busy(e.currentTarget);
-    try { close(); await startBoard({ instance_id: el.querySelector('#ninst').value || null, title: el.querySelector('#ntitle').value }); }
+    try { close(); await startBoard({ instance_id: el.querySelector('#ninst').value || null, boss_id: el.querySelector('#nboss').value || null, title: el.querySelector('#ntitle').value }); }
     catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
   };
 }
@@ -41,7 +45,7 @@ export async function strategiesPage(view) {
   const groups = new Map();
   for (const s of strats) {
     if (instFilter && s.instance_id !== instFilter) continue;
-    const k = s.instance_name || 'Other';
+    const k = s.instance_name ? `${s.instance_name}${s.boss_name ? ` · ${s.boss_name}` : ''}` : 'Other';
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(s);
   }
@@ -49,7 +53,7 @@ export async function strategiesPage(view) {
   render(view, html`
     <div class="page-head">
       <div><h1>Strategy boards</h1><div class="sub">Plan boss fights on the map with tokens and drawings, live with the raid.</div></div>
-      <div class="actions">${can('member') ? html`<button class="btn primary" id="newb">${icon('plus')}New live board</button>` : ''}</div>
+      <div class="actions">${can('raid_leader') ? html`<a class="btn" href="/strategies/bosses" data-link>${icon('crown')}Manage bosses & maps</a>` : ''}${can('member') ? html`<button class="btn primary" id="newb">${icon('plus')}New live board</button>` : ''}</div>
     </div>
     <div class="row" style="margin-bottom:12px"><h2>Live now</h2><span class="small dim">${live.length} open</span></div>
     ${live.length ? liveCards(live) : html`<div class="card card-b muted small">No boards are open right now.</div>`}

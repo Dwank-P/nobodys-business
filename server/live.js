@@ -67,11 +67,13 @@ function cleanData(d) {
 const boards = new Map(); // id -> board
 let nextId = 1;
 
-function newBoard({ owner, title, instanceId, backdrop, data, strategyId }) {
+function newBoard({ owner, title, instanceId, backdrop, data, strategyId, bossId }) {
   const id = String(nextId++) + rid().slice(0, 4);
-  const inst = instanceId ? get('SELECT * FROM instances WHERE id = ?', instanceId) : null;
+  const boss = bossId ? get('SELECT * FROM bosses WHERE id = ?', bossId) : null;
+  const inst = (boss?.instance_id || instanceId) ? get('SELECT * FROM instances WHERE id = ?', boss?.instance_id || instanceId) : null;
   const b = {
-    id, title: title || (inst ? `${inst.name} plan` : 'Strategy plan'), instance_id: inst?.id || null, instance_name: inst?.name || null,
+    id, title: title || (boss ? `${boss.name} plan` : inst ? `${inst.name} plan` : 'Strategy plan'), instance_id: inst?.id || null, instance_name: inst?.name || null,
+    boss_id: boss?.id || null, boss_name: boss?.name || null,
     owner_id: owner.id, owner_name: owner.display_name, backdrop: backdrop || 'builtin:arena', strategy_id: strategyId || null,
     tokens: new Map(), strokes: [], editors: new Map(), // keyHash -> name
     requests: new Map(), // keyHash -> {name, at}
@@ -90,7 +92,7 @@ function snapshot(b) {
 function publicInfo(b) {
   const viewers = new Set([...b.clients].map((c) => c.keyHash)).size;
   return {
-    id: b.id, title: b.title, instance_id: b.instance_id, instance_name: b.instance_name, owner_id: b.owner_id, owner_name: b.owner_name,
+    id: b.id, title: b.title, instance_id: b.instance_id, instance_name: b.instance_name, boss_id: b.boss_id, boss_name: b.boss_name, owner_id: b.owner_id, owner_name: b.owner_name,
     backdrop: b.backdrop, backdrop_url: backdropUrl(b.backdrop), strategy_id: b.strategy_id, viewers,
     editors: [...b.editors.entries()].map(([k, name]) => ({ id: k, name })),
     requests: [...b.requests.entries()].map(([k, r]) => ({ id: k, name: r.name })),
@@ -233,20 +235,22 @@ router.post('/live', (req, res) => {
   let data = { tokens: [], strokes: [] };
   let backdrop = str(req.body.backdrop, 40) || null;
   let instanceId = int(req.body.instance_id);
+  let bossId = int(req.body.boss_id);
   let title = str(req.body.title, 80);
   let strategyId = null;
   if (req.body.strategy_id) {
     const s = get('SELECT * FROM strategies WHERE id = ?', int(req.body.strategy_id));
     if (!s) throw new HttpError(404, 'Strategy not found.');
     data = cleanData(JSON.parse(s.data));
-    backdrop = s.backdrop; instanceId = s.instance_id; title = title || s.name; strategyId = s.id;
+    backdrop = s.backdrop; instanceId = s.instance_id; bossId = s.boss_id; title = title || s.name; strategyId = s.id;
   }
+  if (!backdrop && bossId) backdrop = get('SELECT backdrop FROM bosses WHERE id = ?', bossId)?.backdrop || null;
   if (!backdrop) {
     const inst = instanceId ? get('SELECT * FROM instances WHERE id = ?', instanceId) : null;
     const n = `${inst?.short || ''} ${inst?.name || ''}`.toLowerCase();
     backdrop = (BUILTIN.find((x) => x.match && n.includes(x.match)) || BUILTIN[3]).key;
   }
-  const b = newBoard({ owner: req.user, title, instanceId, backdrop, data, strategyId });
+  const b = newBoard({ owner: req.user, title, instanceId, backdrop, data, strategyId, bossId });
   if (req.body.key) b.ownerKeyHash = hashKey(req.body.key);
   res.status(201).json(publicInfo(b));
 });
@@ -320,6 +324,19 @@ router.patch('/live/:id', (req, res) => {
   const b = getBoard(req.params.id);
   if (!isOwner(req, b)) throw new HttpError(403, 'Only the board owner can do that.');
   if (req.body.title) b.title = str(req.body.title, 80);
+  if (req.body.boss_id !== undefined) {
+    const boss = int(req.body.boss_id) ? get('SELECT * FROM bosses WHERE id = ?', int(req.body.boss_id)) : null;
+    b.boss_id = boss?.id || null; b.boss_name = boss?.name || null;
+    if (boss) {
+      const inst = get('SELECT * FROM instances WHERE id = ?', boss.instance_id);
+      b.instance_id = inst?.id || null; b.instance_name = inst?.name || null;
+      if (boss.backdrop) {
+        b.backdrop = boss.backdrop;
+        b.version++;
+        broadcast(b, 'ops', { by: 'owner', name: req.user.display_name, ops: [{ t: 'background', backdrop: b.backdrop, url: backdropUrl(b.backdrop) }], v: b.version });
+      }
+    }
+  }
   broadcastMeta(b);
   res.json(publicInfo(b));
 });
@@ -343,8 +360,8 @@ router.post('/live/:id/save', (req, res) => {
     const s = get('SELECT * FROM strategies WHERE id = ?', id);
     if (!s || (s.created_by !== req.user.id && !hasRole(req.user, 'raid_leader'))) id = null;
   }
-  if (id) run("UPDATE strategies SET name = ?, instance_id = ?, backdrop = ?, data = ?, updated_at = datetime('now') WHERE id = ?", name, b.instance_id, b.backdrop, data, id);
-  else id = Number(run('INSERT INTO strategies (name, instance_id, backdrop, data, created_by) VALUES (?,?,?,?,?)', name, b.instance_id, b.backdrop, data, req.user.id).lastInsertRowid);
+  if (id) run("UPDATE strategies SET name = ?, instance_id = ?, boss_id = ?, backdrop = ?, data = ?, updated_at = datetime('now') WHERE id = ?", name, b.instance_id, b.boss_id, b.backdrop, data, id);
+  else id = Number(run('INSERT INTO strategies (name, instance_id, boss_id, backdrop, data, created_by) VALUES (?,?,?,?,?,?)', name, b.instance_id, b.boss_id, b.backdrop, data, req.user.id).lastInsertRowid);
   b.strategy_id = id; b.title = name;
   broadcastMeta(b);
   res.json({ id, name });
@@ -352,8 +369,9 @@ router.post('/live/:id/save', (req, res) => {
 
 // ================= Saved strategies =================
 router.get('/strategies', (req, res) => {
-  const rows = all(`SELECT s.id, s.name, s.instance_id, s.backdrop, s.created_by, s.updated_at, s.data, i.name AS instance_name, u.display_name AS author
-    FROM strategies s LEFT JOIN instances i ON i.id = s.instance_id LEFT JOIN users u ON u.id = s.created_by ORDER BY i.sort, s.updated_at DESC`);
+  const rows = all(`SELECT s.id, s.name, s.instance_id, s.boss_id, s.backdrop, s.created_by, s.updated_at, s.data, i.name AS instance_name, bo.name AS boss_name, bo.sort AS boss_sort, u.display_name AS author
+    FROM strategies s LEFT JOIN instances i ON i.id = s.instance_id LEFT JOIN bosses bo ON bo.id = s.boss_id LEFT JOIN users u ON u.id = s.created_by
+    ORDER BY i.sort, bo.sort, s.updated_at DESC`);
   res.json(rows.map((r) => {
     const d = JSON.parse(r.data);
     delete r.data;
@@ -379,6 +397,48 @@ router.delete('/strategies/:id', (req, res) => {
   if (!s) throw new HttpError(404, 'Strategy not found.');
   if (s.created_by !== req.user.id && !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Not your strategy.');
   run('DELETE FROM strategies WHERE id = ?', s.id);
+  res.json({ ok: true });
+});
+
+// ================= Bosses =================
+const canManageBosses = (req) => !!req.user && hasRole(req.user, 'raid_leader');
+const bossOut = (b) => ({ ...b, backdrop_url: b.backdrop ? backdropUrl(b.backdrop) : null });
+
+router.get('/bosses', (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Please sign in.');
+  res.json(all(`SELECT b.*, i.name AS instance_name FROM bosses b JOIN instances i ON i.id = b.instance_id ORDER BY i.sort, i.name, b.sort, b.id`).map(bossOut));
+});
+router.post('/bosses', (req, res) => {
+  if (!canManageBosses(req)) throw new HttpError(403, 'Raid leaders can manage bosses.');
+  const inst = get('SELECT * FROM instances WHERE id = ?', int(req.body.instance_id));
+  if (!inst) throw new HttpError(400, 'Pick a raid.');
+  const name = str(req.body.name, 60);
+  if (!name) throw new HttpError(400, 'Give the boss a name.');
+  const sort = (get('SELECT MAX(sort) m FROM bosses WHERE instance_id = ?', inst.id)?.m ?? -1) + 1;
+  const r = run('INSERT INTO bosses (instance_id, name, sort) VALUES (?,?,?)', inst.id, name, sort);
+  res.status(201).json(bossOut(get('SELECT * FROM bosses WHERE id = ?', r.lastInsertRowid)));
+});
+router.patch('/bosses/:id', (req, res) => {
+  if (!canManageBosses(req)) throw new HttpError(403, 'Raid leaders can manage bosses.');
+  const b = get('SELECT * FROM bosses WHERE id = ?', int(req.params.id));
+  if (!b) throw new HttpError(404, 'Boss not found.');
+  let backdrop = b.backdrop;
+  if (req.body.backdrop !== undefined) {
+    backdrop = str(req.body.backdrop, 40) || null;
+    if (backdrop && !/^(builtin:[a-z]+|upload:\d+)$/.test(backdrop)) throw new HttpError(400, 'Bad map image.');
+  }
+  run('UPDATE bosses SET name = ?, notes = ?, backdrop = ? WHERE id = ?',
+    str(req.body.name, 60) || b.name, req.body.notes !== undefined ? str(req.body.notes, 500) || null : b.notes, backdrop, b.id);
+  res.json(bossOut(get('SELECT * FROM bosses WHERE id = ?', b.id)));
+});
+router.post('/bosses/reorder', (req, res) => {
+  if (!canManageBosses(req)) throw new HttpError(403, 'Raid leaders can manage bosses.');
+  (Array.isArray(req.body.ids) ? req.body.ids : []).forEach((id, i) => run('UPDATE bosses SET sort = ? WHERE id = ?', i, int(id)));
+  res.json({ ok: true });
+});
+router.delete('/bosses/:id', (req, res) => {
+  if (!canManageBosses(req)) throw new HttpError(403, 'Raid leaders can manage bosses.');
+  run('DELETE FROM bosses WHERE id = ?', int(req.params.id));
   res.json({ ok: true });
 });
 

@@ -9,6 +9,9 @@ auth.ensureOwner();
 const app = express();
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
 app.disable('x-powered-by');
+// Built-in WoWSims: /forever/* and the sim's calculation routes (signed-in members only)
+const sims = require('./sims');
+app.use(sims.proxy({ sessionMiddleware: auth.sessionMiddleware, hasRole: auth.hasRole }));
 app.use((req, res, next) => (req.method === 'POST' && req.path === '/api/backdrops' ? next() : express.json({ limit: '256kb' })(req, res, next)));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -53,4 +56,5 @@ const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`[nobodys-business] listening on :${port}`);
   require('./discord').start(port);
+  sims.start();
 });

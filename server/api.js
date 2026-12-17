@@ -223,6 +223,7 @@ router.get('/meta', (req, res) => {
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
     login_mode: discord.accessSettings().login_mode,
+    sims_mode: require('./sims').mode(),
     role_sync: discord.accessSettings().role_sync && !!discord.guildId(),
     needs_setup: !get("SELECT 1 FROM users WHERE role = 'owner'"),
     pending_count: hasRole(req.user, 'admin') ? get("SELECT COUNT(*) c FROM users WHERE role = 'pending'").c : 0,
@@ -315,6 +316,20 @@ router.post('/admin/discord/sync', requireRole('admin'), async (req, res) => {
   if (r.skipped) throw new HttpError(400, 'Nothing to sync: connect the bot, pick the server, and turn on a membership or role rule.');
   res.json(r);
 });
+// Built-in WoWSims
+router.get('/admin/sims', requireRole('admin'), (req, res) => res.json(require('./sims').info()));
+router.put('/admin/sims', requireRole('admin'), (req, res) => {
+  if (!['builtin', 'link', 'off'].includes(req.body.mode)) throw new HttpError(400, 'Mode must be builtin, link or off.');
+  setSetting('sims_mode', req.body.mode);
+  require('./sims').apply();
+  audit(req.user.id, 'settings.update', `Sims: ${req.body.mode}`);
+  res.json(require('./sims').info());
+});
+router.post('/admin/sims/update', requireRole('admin'), async (req, res) => {
+  res.json(await require('./sims').update({ force: !!req.body.force }));
+});
+router.get('/sims/status', (req, res) => { const i = require('./sims').info(); res.json({ mode: i.mode, state: i.state, version: i.version }); });
+
 router.put('/admin/discord/channels', requireRole('admin'), (req, res) => {
   discord.setHiddenChannels(Array.isArray(req.body.hidden) ? req.body.hidden : []);
   res.json({ ok: true });

@@ -27,6 +27,8 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
   - Open boards are listed on the dashboard **and on the sign-in page**, so anyone with the link can watch without an account.
   - Watchers press **Ask to draw**; the owner sees the request and clicks Allow (or Deny / Remove later).
   - **Save** a board as a strategy and reopen it live in one click next raid.
+- **Raid bosses** (Strategy boards → Manage bosses): every boss gets its own map. Upload or drag in a screenshot of the boss room; boards for that boss open on it. Preloaded with the bosses from the WoWSims Forever database (Onyxia, 6 in Barrow Deeps, 12 in Hyjal Summit), all editable and reorderable.
+- **Sims tab** with [WoWSims Forever](https://github.com/wowsims/forever) (MIT). *Built in* (default) downloads the latest Linux release into the data volume, runs it inside the container, checks for a new release every 6 hours, and shows it to signed-in members inside the site. Each character card gets a **Sim** button that opens the right spec. The release build runs sims on your server's CPU; switch to *Link to wowsims.com* (sims run in each player's browser) or *Off* in Admin → Settings. Set `SIMS=off` to disable it entirely.
 - Raids preloaded for WoW: Forever: **Onyxia's Lair (40)**, **Barrow Deeps (10)**, **Hyjal Summit (20)**. Admins can add more in Admin → Raid instances.
 - Activity log, dark UI with class colours, works on mobile.
 

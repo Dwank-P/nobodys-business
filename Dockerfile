@@ -4,7 +4,8 @@ ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN apt-get update && apt-get install -y --no-install-recommends unzip ca-certificates && rm -rf /var/lib/apt/lists/* \
+ && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY server ./server
 COPY bot ./bot
 COPY public ./public

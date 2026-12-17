@@ -175,6 +175,14 @@ CREATE TABLE IF NOT EXISTS discord_roles (
   color TEXT,
   position INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS bosses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  instance_id INTEGER NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  backdrop TEXT,
+  notes TEXT
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -190,7 +198,8 @@ function addColumn(table, col, def) {
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 addColumn('instances', 'discord_channel_id', 'TEXT');
-addColumn('users', 'title', 'TEXT'); // display-only guild title, e.g. Guild Master, Officer
+addColumn('users', 'title', 'TEXT');
+addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer
 addColumn('users', 'role_locked', 'INTEGER NOT NULL DEFAULT 0'); // 1 = role set by hand, not synced from Discord
 addColumn('raids', 'discord_posted_channel_id', 'TEXT'); // where the current post actually lives
 db.exec('UPDATE raids SET discord_posted_channel_id = discord_channel_id WHERE discord_message_id IS NOT NULL AND discord_posted_channel_id IS NULL');
@@ -226,6 +235,21 @@ function seed() {
   // Make sure the Forever raids exist, and (once) drop the old vanilla placeholders that no raid uses.
   const ii = db.prepare('INSERT OR IGNORE INTO instances (name, short, size, sort) VALUES (?,?,?,?)');
   SEED_INSTANCES.forEach(([n, s, z], i) => ii.run(n, s, z, i));
+  // Bosses for the Forever raids (from the WoWSims Forever database's loot sources). Fully editable.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'bosses_seeded_v1'").get()) {
+    const SEED_BOSSES = {
+      "Onyxia's Lair": ['Onyxia'],
+      'Barrow Deeps': ['Well of Sorrow', 'Chillhowl', 'Khalith the Dreadspinner', 'Elder Tangleclaw', 'Darlissa', 'Amethrax'],
+      'Hyjal Summit': ['Anara Chillwind', 'Bandalar, Summit Guardian', 'Old Gloomlurker', 'Tracker Stillwind', 'Gharalis the Abyssal', 'Ancient of Decay',
+        'Kathris', 'Nythus the Dreambound', 'Valdrus Blackthorne', 'Vaelorian', 'Elder Minderel', 'Sylvestris Dusksong'],
+    };
+    const ib = db.prepare('INSERT INTO bosses (instance_id, name, sort) VALUES (?,?,?)');
+    for (const [inst, list] of Object.entries(SEED_BOSSES)) {
+      const row = db.prepare('SELECT id FROM instances WHERE name = ?').get(inst);
+      if (row && !db.prepare('SELECT 1 FROM bosses WHERE instance_id = ?').get(row.id)) list.forEach((n, i) => ib.run(row.id, n, i));
+    }
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('bosses_seeded_v1', '1')").run();
+  }
   const migrated = db.prepare("SELECT value FROM settings WHERE key = 'instances_forever_v1'").get();
   if (!migrated) {
     const del = db.prepare('DELETE FROM instances WHERE name = ? AND id NOT IN (SELECT instance_id FROM raids WHERE instance_id IS NOT NULL)');
