@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
-const { all, get, run, DATA_DIR } = require('./db');
+const { all, get, run, DATA_DIR, getSettings, setSetting } = require('./db');
 const { hasRole } = require('./auth');
 
 const router = express.Router();
@@ -438,8 +438,84 @@ router.post('/bosses/reorder', (req, res) => {
 });
 router.delete('/bosses/:id', (req, res) => {
   if (!canManageBosses(req)) throw new HttpError(403, 'Raid leaders can manage bosses.');
+  const b = get('SELECT * FROM bosses WHERE id = ?', int(req.params.id));
+  if (b?.npc_id) {
+    const ign = new Set(JSON.parse(getSettings().boss_ignored_npcs || '[]'));
+    ign.add(b.npc_id);
+    setSetting('boss_ignored_npcs', JSON.stringify([...ign]));
+  }
   run('DELETE FROM bosses WHERE id = ?', int(req.params.id));
   res.json({ ok: true });
+});
+
+// ---- Boss page: map, notes, loot with BiS ranks ----
+const isLeader = (req) => !!req.user && hasRole(req.user, 'raid_leader');
+router.get('/bosses/:id/detail', (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Please sign in.');
+  const b = get('SELECT b.*, i.name AS instance_name, i.size AS instance_size, i.zone_id FROM bosses b JOIN instances i ON i.id = b.instance_id WHERE b.id = ?', int(req.params.id));
+  if (!b) throw new HttpError(404, 'Boss not found.');
+  const leader = isLeader(req);
+  const notes = all(`SELECT n.*, u.display_name AS author FROM boss_notes n LEFT JOIN users u ON u.id = n.user_id
+    WHERE n.boss_id = ? AND n.kind = 'leader' ${leader ? '' : 'AND n.private = 0'} ORDER BY n.created_at`, b.id).map((n) => ({ ...n, private: !!n.private }));
+  const mine = get("SELECT * FROM boss_notes WHERE boss_id = ? AND kind = 'personal' AND user_id = ?", b.id, req.user.id);
+  let loot = [];
+  if (b.npc_id) {
+    loot = all(`SELECT i.* FROM item_drops d JOIN wow_items i ON i.id = d.item_id WHERE d.npc_id = ? GROUP BY i.id ORDER BY i.quality DESC, i.type, i.name`, b.npc_id);
+    const bis = loot.length ? all(`SELECT bs.item_id, bs.tier, bs.label, s.id AS spec_id, s.name AS spec_name, s.role, c.name AS class_name, c.color AS class_color
+      FROM bis bs JOIN specs s ON s.id = bs.spec_id JOIN classes c ON c.id = s.class_id WHERE bs.item_id IN (${loot.map(() => '?').join(',')})
+      ORDER BY bs.tier, c.sort, s.name`, ...loot.map((i) => i.id)) : [];
+    for (const it of loot) it.bis = bis.filter((x) => x.item_id === it.id);
+  }
+  const bosses = all('SELECT id, name FROM bosses WHERE instance_id = ? ORDER BY sort, id', b.instance_id);
+  res.json({ ...bossOut(b), notes, my_note: mine || null, loot, can_edit_notes: leader, siblings: bosses,
+    data_ready: !!get('SELECT 1 FROM wow_items LIMIT 1'), bis_ready: !!get('SELECT 1 FROM bis LIMIT 1') });
+});
+router.get('/bosses-overview', (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Please sign in.');
+  res.json(all(`SELECT b.*, i.name AS instance_name,
+      (SELECT COUNT(DISTINCT item_id) FROM item_drops d WHERE d.npc_id = b.npc_id AND b.npc_id IS NOT NULL) AS loot_count,
+      (SELECT COUNT(*) FROM boss_notes n WHERE n.boss_id = b.id AND n.kind = 'leader' ${isLeader(req) ? '' : 'AND n.private = 0'}) AS note_count,
+      (SELECT COUNT(*) FROM boss_notes n WHERE n.boss_id = b.id AND n.kind = 'personal' AND n.user_id = ?) AS my_note
+    FROM bosses b JOIN instances i ON i.id = b.instance_id ORDER BY i.sort, i.name, b.sort, b.id`, req.user.id).map(bossOut));
+});
+
+// Officer notes (shared with everyone, or private to raid leaders and above)
+router.post('/bosses/:id/notes', (req, res) => {
+  if (!isLeader(req)) throw new HttpError(403, 'Raid leaders and above can add boss notes.');
+  const b = get('SELECT id FROM bosses WHERE id = ?', int(req.params.id));
+  if (!b) throw new HttpError(404, 'Boss not found.');
+  const body = str(req.body.body, 8000);
+  if (!body) throw new HttpError(400, 'Write something first.');
+  const r = run("INSERT INTO boss_notes (boss_id, user_id, kind, private, title, body) VALUES (?,?,'leader',?,?,?)", b.id, req.user.id, req.body.private ? 1 : 0, str(req.body.title, 80) || null, body);
+  res.status(201).json(get('SELECT * FROM boss_notes WHERE id = ?', r.lastInsertRowid));
+});
+router.patch('/boss-notes/:id', (req, res) => {
+  const n = get('SELECT * FROM boss_notes WHERE id = ?', int(req.params.id));
+  if (!n) throw new HttpError(404, 'Note not found.');
+  if (n.kind === 'personal' ? n.user_id !== req.user?.id : !isLeader(req)) throw new HttpError(403, 'Not allowed.');
+  run("UPDATE boss_notes SET title = ?, body = ?, private = ?, updated_at = datetime('now') WHERE id = ?",
+    req.body.title !== undefined ? str(req.body.title, 80) || null : n.title, req.body.body !== undefined ? str(req.body.body, 8000) : n.body,
+    n.kind === 'leader' && req.body.private !== undefined ? (req.body.private ? 1 : 0) : n.private, n.id);
+  res.json(get('SELECT * FROM boss_notes WHERE id = ?', n.id));
+});
+router.delete('/boss-notes/:id', (req, res) => {
+  const n = get('SELECT * FROM boss_notes WHERE id = ?', int(req.params.id));
+  if (!n) throw new HttpError(404, 'Note not found.');
+  if (n.kind === 'personal' ? n.user_id !== req.user?.id : !isLeader(req)) throw new HttpError(403, 'Not allowed.');
+  run('DELETE FROM boss_notes WHERE id = ?', n.id);
+  res.json({ ok: true });
+});
+// Personal note: one per player per boss, only they can see it
+router.put('/bosses/:id/my-note', (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Please sign in.');
+  const b = get('SELECT id FROM bosses WHERE id = ?', int(req.params.id));
+  if (!b) throw new HttpError(404, 'Boss not found.');
+  const body = str(req.body.body, 8000);
+  const ex = get("SELECT id FROM boss_notes WHERE boss_id = ? AND kind = 'personal' AND user_id = ?", b.id, req.user.id);
+  if (!body) { if (ex) run('DELETE FROM boss_notes WHERE id = ?', ex.id); return res.json({ ok: true, deleted: true }); }
+  if (ex) run("UPDATE boss_notes SET body = ?, updated_at = datetime('now') WHERE id = ?", body, ex.id);
+  else run("INSERT INTO boss_notes (boss_id, user_id, kind, body) VALUES (?,?,'personal',?)", b.id, req.user.id, body);
+  res.json({ ok: true, updated_at: new Date().toISOString() });
 });
 
 // ================= Backdrops =================

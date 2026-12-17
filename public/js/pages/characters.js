@@ -67,7 +67,7 @@ export async function charactersPage(view) {
       ${c.sync_error ? html`<div class="small" style="color:var(--amber)">${icon('alert', 'role-ic')} ${c.sync_error}</div>` : c.last_synced ? html`<div class="small dim">Synced ${relTime(c.last_synced)}</div>` : ''}
       <div class="foot">
         <a class="btn sm" href="${c.armory_url}" target="_blank" rel="noopener">${icon('external')}Armory</a>
-        ${state.meta.sims_mode !== 'off' && simPathFor(c.class_name, c.main_spec_name) ? html`<a class="btn sm" href="/sims?spec=${simPathFor(c.class_name, c.main_spec_name)}" data-link>${icon('activity')}Sim</a>` : ''}
+        ${state.meta.sims_mode !== 'off' && simPathFor(c.class_name, c.main_spec_name) ? html`<a class="btn sm" href="/sims?spec=${simPathFor(c.class_name, c.main_spec_name)}${state.meta.armory_enabled ? `&char=${c.id}` : ''}" data-link title="${state.meta.armory_enabled ? 'Open the sim with this character’s armory gear' : ''}">${icon('activity')}Sim</a>` : ''}
         ${state.meta.armory_enabled ? html`<button class="btn sm" data-sync="${c.id}">${icon('refresh')}Sync</button>` : ''}
         <button class="btn sm" data-edit="${c.id}">${icon('edit')}Edit</button>
         <button class="btn sm ghost icon right" data-del="${c.id}" title="Remove">${icon('trash')}</button>

@@ -316,6 +316,22 @@ router.post('/admin/discord/sync', requireRole('admin'), async (req, res) => {
   if (r.skipped) throw new HttpError(400, 'Nothing to sync: connect the bot, pick the server, and turn on a membership or role rule.');
   res.json(r);
 });
+// Game data (WoWSims database + BiS lists)
+router.get('/admin/gamedata', requireRole('admin'), (req, res) => res.json(require('./datasync').status()));
+router.post('/admin/gamedata/refresh', requireRole('admin'), (req, res) => {
+  const ds = require('./datasync');
+  const what = req.body.what || 'all';
+  (async () => {
+    if (what === 'all' || what === 'game') await ds.syncGameData({ force: true });
+    if (what === 'all' || what === 'bis') await ds.syncBis({ onlySpecId: int(req.body.spec_id) || null });
+  })().catch((e) => console.warn('[data]', e.message));
+  res.json({ ok: true, started: true });
+});
+router.put('/admin/gamedata/bis-url', requireRole('admin'), (req, res) => {
+  require('./datasync').setSpecUrl(int(req.body.spec_id), req.body.url);
+  res.json({ ok: true });
+});
+
 // Built-in WoWSims
 router.get('/admin/sims', requireRole('admin'), (req, res) => res.json(require('./sims').info()));
 router.put('/admin/sims', requireRole('admin'), (req, res) => {
@@ -403,6 +419,21 @@ router.patch('/characters/:id', wrap(async (req, res) => {
     if (classChanged) run('UPDATE signups SET spec_id = ? WHERE character_id = ?', main, c.id);
   });
   res.json(svc.getCharacter(c.id));
+}));
+
+// One-click: the character's armory gear as a WoWSims link (gear only)
+router.get('/characters/:id/sim-link', wrap(async (req, res) => {
+  const c = get('SELECT * FROM characters WHERE id = ?', int(req.params.id));
+  if (!c) throw new HttpError(404, 'Character not found.');
+  const spec = String(req.query.spec || '');
+  if (!/^[a-z]+\/[a-z]+$/.test(spec)) throw new HttpError(400, 'Unknown sim spec.');
+  const { gearFromArmory, encodeGearLink } = require('./simlink');
+  const items = gearFromArmory(await armory.equipment(c.name, c.surname, c.region));
+  const filled = items.filter((i) => i.id).length;
+  if (!filled) throw new HttpError(404, `No gear found on the armory for ${c.name}. Log out in game so the armory updates, then try again.`);
+  const builtin = require('./sims').mode() === 'builtin';
+  const url = `${builtin ? '' : 'https://wowsims.com'}/forever/${spec}/?i=g#${encodeGearLink(items)}`;
+  res.json({ url, items: filled, builtin });
 }));
 
 router.post('/characters/:id/sync', wrap(async (req, res) => {

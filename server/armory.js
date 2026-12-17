@@ -107,4 +107,11 @@ async function lookup(name, surname, region = 'us') {
   };
 }
 
-module.exports = { enabled, lookup, armoryUrl, parseCharacterInput, slug };
+// Equipped items, for sending a character's gear to the sim
+async function equipment(name, surname, region = 'us') {
+  if (!enabled()) { const e = new Error('Armory lookups are not set up on this server (Blizzard API keys).'); e.status = 501; throw e; }
+  const j = await apiGet(region, `/profile/wow/character/${encodeURIComponent(slug(name, surname))}/equipment`);
+  return j.equipped_items || [];
+}
+
+module.exports = { enabled, lookup, equipment, armoryUrl, parseCharacterInput, slug };

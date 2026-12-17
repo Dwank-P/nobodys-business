@@ -12,6 +12,7 @@ import { strategiesPage } from './pages/strategies.js';
 import { boardPage } from './pages/board.js';
 import { bossesPage } from './pages/bosses.js';
 import { simsPage } from './pages/sims.js';
+import { bossesIndexPage, bossPage } from './pages/boss.js';
 
 const routes = [
   [/^\/$/, dashboardPage, 'Dashboard'],
@@ -24,6 +25,8 @@ const routes = [
   [/^\/strategies$/, strategiesPage, 'Strategy boards'],
   [/^\/strategies\/bosses$/, bossesPage, 'Raid bosses'],
   [/^\/sims$/, simsPage, 'Sims'],
+  [/^\/bosses$/, bossesIndexPage, 'Bosses & loot'],
+  [/^\/bosses\/(\d+)$/, bossPage, 'Boss'],
   [/^\/live\/([\w]+)$/, boardPage, 'Live board'],
 ];
 
@@ -45,6 +48,7 @@ function shell() {
         <nav class="nav">
           ${link('/', 'home', 'Dashboard')}
           ${link('/raids', 'calendar', 'Raids')}
+          ${link('/bosses', 'crown', 'Bosses & loot')}
           ${link('/strategies', 'map', 'Strategy boards')}
           ${link('/characters', 'sword', 'Characters')}
           ${state.meta.sims_mode !== 'off' ? link('/sims', 'activity', 'Sims') : ''}

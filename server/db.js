@@ -183,6 +183,59 @@ CREATE TABLE IF NOT EXISTS bosses (
   backdrop TEXT,
   notes TEXT
 );
+CREATE TABLE IF NOT EXISTS wow_items (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  quality INTEGER,
+  icon TEXT,
+  type INTEGER,
+  hand_type INTEGER,
+  weapon_type INTEGER,
+  armor_type INTEGER,
+  phase INTEGER
+);
+CREATE TABLE IF NOT EXISTS wow_npcs (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  zone_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS item_drops (
+  item_id INTEGER NOT NULL,
+  npc_id INTEGER NOT NULL DEFAULT 0,
+  zone_id INTEGER NOT NULL,
+  PRIMARY KEY (item_id, npc_id, zone_id)
+);
+CREATE INDEX IF NOT EXISTS idx_drops_npc ON item_drops(npc_id);
+CREATE INDEX IF NOT EXISTS idx_drops_zone ON item_drops(zone_id);
+CREATE TABLE IF NOT EXISTS bis (
+  spec_id INTEGER NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL,
+  tier INTEGER NOT NULL,
+  label TEXT,
+  PRIMARY KEY (spec_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bis_item ON bis(item_id);
+CREATE TABLE IF NOT EXISTS bis_sources (
+  spec_id INTEGER PRIMARY KEY REFERENCES specs(id) ON DELETE CASCADE,
+  url TEXT,
+  url_locked INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  item_count INTEGER NOT NULL DEFAULT 0,
+  fetched_at TEXT,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS boss_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  boss_id INTEGER NOT NULL REFERENCES bosses(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('leader','personal')),
+  private INTEGER NOT NULL DEFAULT 0,
+  title TEXT,
+  body TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_boss_notes ON boss_notes(boss_id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -199,6 +252,8 @@ function addColumn(table, col, def) {
 }
 addColumn('instances', 'discord_channel_id', 'TEXT');
 addColumn('users', 'title', 'TEXT');
+addColumn('bosses', 'npc_id', 'INTEGER'); // WoWSims/Blizzard NPC id, links the boss to its loot
+addColumn('instances', 'zone_id', 'INTEGER'); // WoWSims/Blizzard zone id
 addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer
 addColumn('users', 'role_locked', 'INTEGER NOT NULL DEFAULT 0'); // 1 = role set by hand, not synced from Discord
 addColumn('raids', 'discord_posted_channel_id', 'TEXT'); // where the current post actually lives

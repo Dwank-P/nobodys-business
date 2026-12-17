@@ -510,3 +510,31 @@ input[type=color] { padding: 2px; height: 38px; }
 .boss-add { display: flex; align-items: center; border-style: dashed; }
 .sim-picker { display: flex; flex-direction: column; gap: 10px; }
 .sim-frame { width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+/* Boss pages */
+.boss-hero { position: relative; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line-soft); margin-bottom: 20px; box-shadow: var(--shadow);
+  background: var(--bg, none) center/cover, linear-gradient(135deg, #2a1712, #0b0d12); }
+.boss-hero .inner { padding: 70px 26px 20px; background: linear-gradient(180deg, rgba(10, 11, 15, .15), rgba(10, 11, 15, .92)); }
+.boss-hero h1 { font-size: 32px; text-shadow: 0 2px 16px rgba(0, 0, 0, .7); }
+.boss-link { text-decoration: none !important; color: inherit; transition: .15s; }
+.boss-link:hover { border-color: var(--gold-deep); transform: translateY(-2px); }
+.gold-text { color: var(--gold-2); }
+.note { padding: 12px 14px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line-soft); }
+.note.private { border-color: rgba(240, 173, 78, .35); background: linear-gradient(180deg, rgba(240, 173, 78, .05), var(--bg-2)); }
+.note-body { white-space: pre-wrap; margin-top: 8px; line-height: 1.6; }
+.note-editor { padding: 12px; border-radius: 12px; border: 1px solid var(--gold-deep); background: var(--bg-2); }
+.loot-table td { vertical-align: middle; }
+.item-link { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; text-decoration: none !important; }
+.item-link:hover { filter: brightness(1.2); }
+.item-ic { width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, .6); box-shadow: 0 0 0 1px rgba(255, 255, 255, .08); background: var(--bg-2); flex: none; overflow: hidden; display: inline-block; }
+.item-ic img { width: 100%; height: 100%; display: block; }
+.bis-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.bis-badge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px 2px 2px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; }
+.bis-badge b { min-width: 9px; text-align: center; }
+.bis-badge.t1 { border-color: rgba(255, 128, 0, .6); background: rgba(255, 128, 0, .12); } .bis-badge.t1 b { color: #ffa040; }
+.bis-badge.t2 { border-color: rgba(163, 53, 238, .55); background: rgba(163, 53, 238, .12); } .bis-badge.t2 b { color: #c77dff; }
+.bis-badge.t3 b { color: #5aa7ff; } .bis-badge.t4 b { color: #4fd46b; } .bis-badge.t5 b { color: var(--muted); }
+.bis-badge.mine { box-shadow: 0 0 0 2px var(--gold); }
+.spec-ic { display: inline-grid; width: 20px; height: 20px; border-radius: 5px; overflow: hidden; border: 1px solid var(--cc); flex: none; }
+.spec-ic img { width: 100%; height: 100%; display: block; }
+.spec-fallback { display: grid; place-items: center; width: 100%; height: 100%; font-size: 11px; font-weight: 800; color: #111; }
+.url-input { min-width: 260px; padding: 6px 9px; font-size: 12px; }

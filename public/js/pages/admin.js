@@ -1,5 +1,5 @@
 import { state, api, can, loadMeta } from '../store.js';
-import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText } from '../ui.js';
+import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText, relTime } from '../ui.js';
 import { activityRow } from './dashboard.js';
 import { loadChannels, channelPicker } from '../components.js';
 import { navigate, rerenderShell } from '../app.js';
@@ -9,10 +9,11 @@ export async function adminPage(view, section = 'settings') {
     render(view, html`<div class="card empty">${icon('lock')}<h3>Admins only</h3><p>Ask the site owner or an admin for access.</p></div>`);
     return;
   }
-  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
+  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['data', 'Game data'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
     html`<a href="/admin${k === 'settings' ? '' : `/${k}`}" data-link class="${section === k ? 'on' : ''}">${l}</a>`)}</div>`;
   const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div></div>${tabs}`;
   if (section === 'discord') return discordSection(view, head);
+  if (section === 'data') return dataSection(view, head);
   if (section === 'specs') return specsSection(view, head);
   if (section === 'instances') return instancesSection(view, head, await loadChannels(true));
   if (section === 'activity') {
@@ -343,4 +344,61 @@ function bindAccess(view, d, after) {
     catch (err) { toast(err.message, 'err'); }
     busy(e.currentTarget, false);
   });
+}
+
+// ---------------- Game data ----------------
+async function dataSection(view, head) {
+  let d = await api('/admin/gamedata');
+  let poll;
+  const when = (t) => (t ? new Date(t).toLocaleString() : 'never');
+  const badgeFor = (st) => ({ ok: ['green', 'Up to date'], running: ['amber', 'Updating…'], error: ['red', 'Problem'], idle: ['', 'Waiting'] }[st] || ['', st || 'Waiting']);
+  const draw = () => {
+    const [gb, gl] = badgeFor(d.game?.state); const [bb, bl] = badgeFor(d.bis?.state);
+    const okCount = d.sources.filter((x) => x.item_count).length;
+    render(view, html`${head}
+      <div class="grid g-2" style="margin-bottom:18px">
+        <div class="card"><div class="card-h"><h3 class="grow">Items, bosses & loot</h3><span class="badge ${gb}"><span class="dot"></span>${gl}</span></div>
+          <div class="card-b stack" style="gap:8px">
+            <div class="small muted">From the <a href="https://github.com/wowsims/forever" target="_blank" rel="noopener">WoWSims Forever</a> database on GitHub, checked every 12 hours. New bosses are added automatically; bosses you delete stay deleted.</div>
+            <div class="small">${d.game?.items ? `${d.game.items.toLocaleString()} items, ${d.game.drops?.toLocaleString() || 0} drops. ` : ''}Last changed: <b>${when(d.game?.updated_at)}</b> · last checked ${when(d.game?.checked_at)}</div>
+            ${d.game?.note ? html`<div class="small gold-text">${d.game.note}</div>` : ''}
+            ${d.game?.error ? html`<div class="small" style="color:var(--red)">${d.game.error}</div>` : ''}
+            <div><button class="btn sm" data-refresh="game">${icon('refresh')}Check now</button></div>
+          </div></div>
+        <div class="card"><div class="card-h"><h3 class="grow">Best-in-slot lists</h3><span class="badge ${bb}"><span class="dot"></span>${bl}</span></div>
+          <div class="card-b stack" style="gap:8px">
+            <div class="small muted">Wowhead's WoW: Forever BiS guides, read once a day (one page per spec, slowly). Their tiers become numbers: 1 BiS · 2 BiS alternative · 3 Great · 4 Good · 5 Option. If Wowhead can't be read for a spec, wowtbc.gg is used for its single BiS item per slot.</div>
+            <div class="small">${okCount} of ${d.sources.length} specs have a list. Last run: ${when(d.bis?.checked_at)}</div>
+            ${d.bis?.error ? html`<div class="small" style="color:var(--red)">${d.bis.error}</div>` : ''}
+            <div><button class="btn sm" data-refresh="bis">${icon('refresh')}Refresh all BiS lists</button></div>
+          </div></div>
+      </div>
+      <div class="card"><div class="card-h"><h3 class="grow">BiS source per spec</h3><span class="small dim">Paste an address to pin it (e.g. if Wowhead moves a page)</span></div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Spec</th><th>Source</th><th>Ranked items</th><th>Updated</th><th>Address</th><th></th></tr></thead>
+          <tbody>${d.sources.map((r) => html`<tr>
+            <td class="nowrap"><span class="cls" style="color:${r.color}">${r.spec_name} ${r.class_name}</span></td>
+            <td>${r.source ? html`<span class="badge ${r.source === 'Wowhead' ? 'green' : 'amber'}">${r.source}</span>` : html`<span class="badge">None yet</span>`}</td>
+            <td>${r.item_count || html`<span class="dim">0</span>`}${r.error ? html`<div class="small" style="color:var(--red);max-width:260px">${r.error}</div>` : ''}</td>
+            <td class="small dim nowrap">${r.fetched_at ? relTime(r.fetched_at) : '—'}</td>
+            <td><input class="url-input" data-url="${r.spec_id}" value="${r.url_locked ? r.url : ''}" placeholder="${r.url || r.candidates[0] || 'automatic'}" /></td>
+            <td class="nowrap"><button class="btn sm icon ghost" data-one="${r.spec_id}" title="Refresh this spec">${icon('refresh')}</button></td>
+          </tr>`)}</tbody></table></div></div>`);
+    view.querySelectorAll('[data-refresh]').forEach((b) => b.onclick = async () => {
+      await api('/admin/gamedata/refresh', { method: 'POST', body: { what: b.dataset.refresh } });
+      toast(b.dataset.refresh === 'bis' ? 'Refreshing BiS lists (takes a few minutes)' : 'Checking WoWSims data'); setTimeout(reload, 1500);
+    });
+    view.querySelectorAll('[data-one]').forEach((b) => b.onclick = async () => {
+      await api('/admin/gamedata/refresh', { method: 'POST', body: { what: 'bis', spec_id: Number(b.dataset.one) } });
+      toast('Refreshing this spec'); setTimeout(reload, 1500);
+    });
+    view.querySelectorAll('[data-url]').forEach((inp) => inp.onchange = async () => {
+      try { await api('/admin/gamedata/bis-url', { method: 'PUT', body: { spec_id: Number(inp.dataset.url), url: inp.value } }); toast(inp.value ? 'Address pinned; refresh to use it' : 'Back to automatic'); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+  };
+  const reload = async () => { if (!view.isConnected) return; d = await api('/admin/gamedata'); draw(); };
+  draw();
+  poll = setInterval(() => { if (view.isConnected && (d.game?.state === 'running' || d.bis?.state === 'running') && !document.activeElement?.matches?.('input')) reload(); }, 4000);
+  return () => clearInterval(poll);
 }
