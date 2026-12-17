@@ -217,48 +217,63 @@ function withdraw({ raidId, userId }) {
   return getRaid(raidId);
 }
 
+// Builds the roster. With several teams, each team gets its own composition targets and players are
+// dealt to the teams in turn, role by role, so the teams come out evenly matched.
+// Groups are numbered across teams: team t owns groups (t-1)*G+1 … t*G, where G = groups per team.
 function autofill(raidId) {
   const raid = getRaid(raidId);
   if (!raid) throw new HttpError(404, 'Raid not found.');
-  const groupsCount = Math.ceil(raid.size / 5);
+  const G = Math.ceil(raid.size / 5);
+  const T = Math.max(1, raid.team_count || 1);
   const pool = raid.signups.filter((s) => s.status === 'signed' || s.status === 'late');
   const rank = (s) => (s.status === 'signed' ? 0 : 1);
   pool.sort((a, b) => rank(a) - rank(b) || a.created_at.localeCompare(b.created_at));
 
-  const pick = (role, n) => pool.filter((s) => s.role === role).slice(0, n);
-  const tanks = pick('tank', raid.target_tanks);
-  const heals = pick('healer', raid.target_healers);
-  const dpsPool = pool.filter((s) => s.role === 'melee' || s.role === 'ranged');
-  const dps = dpsPool.slice(0, raid.target_dps);
-  let chosen = [...tanks, ...heals, ...dps];
-  // Fill leftover slots with anyone remaining
-  const left = pool.filter((s) => !chosen.includes(s));
-  chosen = chosen.concat(left.slice(0, Math.max(0, raid.size - chosen.length)));
-
-  const groups = Array.from({ length: groupsCount }, () => []);
-  const place = (s, startAt = 0) => {
-    for (let k = 0; k < groupsCount; k++) {
-      const g = (startAt + k) % groupsCount;
-      if (groups[g].length < 5) { groups[g].push(s); return true; }
+  const teams = Array.from({ length: T }, () => []);
+  const used = new Set();
+  // deal one role out across the teams in turn until each has its target (or the role runs out)
+  const deal = (match, target) => {
+    const list = pool.filter((s) => !used.has(s.id) && match(s));
+    let i = 0;
+    for (let round = 0; round < target; round++) {
+      for (let t = 0; t < T; t++) {
+        const s = list[i]; if (!s) return;
+        teams[t].push(s); used.add(s.id); i++;
+      }
     }
-    return false;
   };
-  const byRole = (r) => chosen.filter((s) => s.role === r);
-  byRole('tank').forEach((s) => place(s, 0));
-  byRole('healer').forEach((s, i) => place(s, i % groupsCount));
-  const melee = byRole('melee');
-  const ranged = byRole('ranged');
-  // melee fill from the front, ranged from the back
-  melee.forEach((s) => place(s, 0));
-  ranged.forEach((s) => place(s, groupsCount - 1 - (ranged.indexOf(s) % groupsCount)));
+  deal((s) => s.role === 'tank', raid.target_tanks);
+  deal((s) => s.role === 'healer', raid.target_healers);
+  deal((s) => s.role === 'melee' || s.role === 'ranged', raid.target_dps);
+  // fill any spare spots with whoever is left, again in turn
+  const rest = pool.filter((s) => !used.has(s.id));
+  for (const s of rest) {
+    const t = teams.map((x, k) => [x.length, k]).filter(([n]) => n < raid.size).sort((a, b) => a[0] - b[0])[0];
+    if (!t) break;
+    teams[t[1]].push(s); used.add(s.id);
+  }
+
+  const placed = [];
+  teams.forEach((chosen, t) => {
+    const groups = Array.from({ length: G }, () => []);
+    const place = (s, startAt = 0) => {
+      for (let k = 0; k < G; k++) { const g = (startAt + k) % G; if (groups[g].length < 5) { groups[g].push(s); return true; } }
+      return false;
+    };
+    const byRole = (r) => chosen.filter((s) => s.role === r);
+    byRole('tank').forEach((s) => place(s, 0));
+    byRole('healer').forEach((s, i) => place(s, i % G));
+    byRole('melee').forEach((s) => place(s, 0)); // melee fill from the front, ranged from the back
+    const ranged = byRole('ranged');
+    ranged.forEach((s, i) => place(s, G - 1 - (i % G)));
+    groups.forEach((g, gi) => g.forEach((s, pi) => placed.push({ s, group: t * G + gi + 1, pos: pi })));
+  });
 
   tx(() => {
     run("UPDATE signups SET roster_state = 'pending', group_no = NULL, position = NULL WHERE raid_id = ?", raidId);
-    groups.forEach((g, gi) => g.forEach((s, pi) => {
-      run("UPDATE signups SET roster_state = 'roster', group_no = ?, position = ? WHERE id = ?", gi + 1, pi, s.id);
-    }));
-    const placed = new Set(groups.flat().map((s) => s.id));
-    raid.signups.filter((s) => s.status !== 'absent' && !placed.has(s.id))
+    for (const p of placed) run("UPDATE signups SET roster_state = 'roster', group_no = ?, position = ? WHERE id = ?", p.group, p.pos, p.s.id);
+    const ids = new Set(placed.map((p) => p.s.id));
+    raid.signups.filter((s) => s.status !== 'absent' && !ids.has(s.id))
       .forEach((s) => run("UPDATE signups SET roster_state = 'bench' WHERE id = ?", s.id));
     bumpRaid(raidId);
   });

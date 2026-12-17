@@ -23,7 +23,7 @@ export function raidCard(r, later = null) {
           <div class="datebox"><div class="m">${date.toLocaleString(undefined, { month: 'short' })}</div><div class="d">${date.getDate()}</div></div>
           <div style="flex:1;min-width:0">
             <div style="font-weight:600">${date.toLocaleString(undefined, { weekday: 'long' })} · ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</div>
-            <div class="small muted">${signed} signed · ${s.counts.tentative} tentative · ${s.counts.roster}/${r.size} rostered</div>
+            <div class="small muted">${signed} signed · ${s.counts.tentative} tentative · ${s.counts.roster}/${r.size * (r.team_count || 1)} rostered${(r.team_count || 1) > 1 ? ` · ${r.team_count} teams` : ''}</div>
           </div>
           ${mine}
         </div>

@@ -290,6 +290,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS raid_series (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 )`);
 addColumn('raids', 'series_id', 'INTEGER REFERENCES raid_series(id) ON DELETE SET NULL');
+addColumn('raids', 'team_count', 'INTEGER NOT NULL DEFAULT 1'); // split the signups into this many teams; groups are numbered across teams
 addColumn('raids', 'post_before_hours', 'INTEGER'); // signup post goes up this many hours before the start (NULL = straight away)
 addColumn('raids', 'roster_post', 'INTEGER NOT NULL DEFAULT 0'); // 1 = post/refresh the final team message
 addColumn('raids', 'roster_message_id', 'TEXT');

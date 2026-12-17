@@ -81,6 +81,8 @@ function raidMessage(r) {
   const active = r.signups.filter((s) => s.status !== 'absent');
   const color = r.status === 'cancelled' ? 0xe5636a : r.status === 'locked' ? 0xf0ad4e : 0xe2b866;
   const rostered = r.summary.counts.roster > 0;
+  const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
+  const where = (g) => (T > 1 ? `T${Math.ceil(g / G)} G${((g - 1) % G) + 1}` : `G${g}`);
   const embed = new EmbedBuilder()
     .setColor(color)
     .setTitle(`${r.status === 'cancelled' ? '~~' : ''}${r.title}${r.status === 'cancelled' ? '~~ (cancelled)' : ''}`)
@@ -90,20 +92,20 @@ function raidMessage(r) {
       r.description ? `\n${r.description.slice(0, 600)}` : '',
       r.status === 'locked' ? '\n🔒 **Signups are locked.**' : !r.signups_open && r.status === 'open' ? '\n🔒 **Signups are closed.**' : '',
     ].filter(Boolean).join('\n'))
-    .setFooter({ text: `Led by ${r.creator_name || 'unknown'} · ${active.length} signed up for ${r.size} spots${active.length > r.size ? ' (extras go on the bench)' : ''}` })
+    .setFooter({ text: `Led by ${r.creator_name || 'unknown'} · ${active.length} signed up for ${r.size * (r.team_count || 1)} spots${(r.team_count || 1) > 1 ? ` (${r.team_count} teams)` : ''}${active.length > r.size * (r.team_count || 1) ? ' (extras go on the bench)' : ''}` })
     .setTimestamp(new Date(r.starts_at));
   if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
 
   const targets = { tank: r.target_tanks, healer: r.target_healers };
   for (const role of ['tank', 'healer', 'melee', 'ranged']) {
     const list = active.filter((s) => s.role === role);
-    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${specIcon(s)} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · G${s.group_no}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
+    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${specIcon(s)} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · ${where(s.group_no)}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
     const count = targets[role] != null ? `${list.length}/${targets[role]}` : `${list.length}`;
     embed.addFields({ name: `${ROLE_EMOJI[role]} ${ROLE_NAME[role]} (${count})`, value: trimList(lines), inline: true });
   }
   const absent = r.signups.filter((s) => s.status === 'absent');
   if (absent.length) embed.addFields({ name: `❌ Absent (${absent.length})`, value: trimList(absent.map((s) => s.full_name), 500), inline: false });
-  embed.addFields({ name: '\u200b', value: `DPS ${r.summary.roles.melee + r.summary.roles.ranged}/${r.target_dps} · Rostered ${r.summary.counts.roster}/${r.size}`, inline: false });
+  embed.addFields({ name: '\u200b', value: `DPS ${r.summary.roles.melee + r.summary.roles.ranged}/${r.target_dps} · Rostered ${r.summary.counts.roster}/${r.size * T}${T > 1 ? ` across ${T} teams` : ''}`, inline: false });
 
   const disabled = r.status !== 'open' || !r.signups_open;
   const row = new ActionRowBuilder().addComponents(
@@ -171,24 +173,35 @@ const specIcon = (s) => iconEmoji.get(`${s.class_name}|${s.spec_name}`) || iconE
 function rosterMessage(r) {
   const rostered = r.signups.filter((s) => s.roster_state === 'roster');
   const bench = r.signups.filter((s) => s.roster_state === 'bench');
-  const groups = new Map();
-  for (const s of rostered) { const g = s.group_no || 0; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(s); }
-  const embed = new EmbedBuilder()
-    .setColor(0x4fd46b)
-    .setTitle(`Final team: ${r.title}`)
-    .setDescription(`📅 ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')}) · ${rostered.length}/${r.size} players`)
-    .setTimestamp(new Date(r.starts_at));
-  if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
-  for (const [g, list] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
-    embed.addFields({ name: g ? `Group ${g}` : 'Unassigned', inline: true,
-      value: trimList(list.map((s) => `${ROLE_EMOJI[s.role] || ''} ${specIcon(s)} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}`)) });
+  const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
+  const line = (s) => `${ROLE_EMOJI[s.role] || ''} ${specIcon(s)} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}`;
+  // one embed per team (a single team keeps the plain "Final team" title)
+  const embeds = [];
+  for (let t = 1; t <= T; t++) {
+    const inTeam = rostered.filter((s) => Math.ceil((s.group_no || 1) / G) === t);
+    if (T > 1 && !inTeam.length) continue;
+    const embed = new EmbedBuilder()
+      .setColor([0x4fd46b, 0x5aa7ff, 0xc77dff, 0xffa040, 0xe5636a, 0x46d9c9, 0xe2b866, 0x9d9d9d][(t - 1) % 8])
+      .setTitle(T > 1 ? `Team ${t}: ${r.title}` : `Final team: ${r.title}`)
+      .setDescription(`📅 ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')}) · ${inTeam.length}/${r.size} players`);
+    if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}${T > 1 ? `#team-${t}` : ''}`);
+    for (let g = 1; g <= G; g++) {
+      const list = inTeam.filter((s) => (s.group_no || 1) === (t - 1) * G + g);
+      if (list.length) embed.addFields({ name: `Group ${g}`, value: trimList(list.map(line)), inline: true });
+    }
+    embeds.push(embed);
   }
-  if (bench.length) embed.addFields({ name: `Bench (${bench.length})`, value: trimList(bench.map((s) => s.full_name), 700), inline: false });
+  if (bench.length) {
+    const last = embeds[embeds.length - 1] || new EmbedBuilder().setTitle(`Final team: ${r.title}`);
+    last.addFields({ name: `Bench (${bench.length})`, value: trimList(bench.map((s) => s.full_name), 700), inline: false });
+    if (!embeds.length) embeds.push(last);
+  }
+  embeds[embeds.length - 1]?.setTimestamp(new Date(r.starts_at));
   // mention the players who are in, so they get a ping when it's first posted
   const ids = [...new Set(rostered.map((s) => s.discord_id).filter(Boolean))];
-  const content = ids.length ? `You're in for **${r.title}**: ${ids.map((id) => `<@${id}>`).join(' ')}`.slice(0, 1900) : null;
+  const content = ids.length ? `${T > 1 ? `Teams are up` : `You're in`} for **${r.title}**: ${ids.map((id) => `<@${id}>`).join(' ')}`.slice(0, 1900) : null;
   const rows = SITE_URL ? [new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Open roster').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/raids/${r.id}`))] : [];
-  return { content, embeds: [embed], components: rows, allowedMentions: { users: ids } };
+  return { content, embeds: embeds.slice(0, 10), components: rows, allowedMentions: { users: ids } };
 }
 const seenRoster = new Map();
 async function syncRoster(client, channel, r) {

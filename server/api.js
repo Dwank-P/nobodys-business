@@ -818,6 +818,21 @@ router.delete('/signups/:id', (req, res) => {
   res.json(svc.getRaid(s.raid_id));
 });
 
+// How many teams to split the signups into (each team is a full raid of `size`)
+router.put('/raids/:id/teams', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const n = Math.min(Math.max(int(req.body.count) || 1, 1), 8);
+  const G = Math.ceil(raid.size / 5);
+  tx(() => {
+    run('UPDATE raids SET team_count = ? WHERE id = ?', n, raid.id);
+    // players in a team that no longer exists go back to the signups list
+    run("UPDATE signups SET roster_state = 'pending', group_no = NULL, position = NULL WHERE raid_id = ? AND roster_state = 'roster' AND group_no > ?", raid.id, n * G);
+    bumpRaid(raid.id);
+  });
+  audit(req.user.id, 'raid.update', `${raid.title}: ${n} team${n === 1 ? '' : 's'}`, raid.id);
+  res.json(svc.getRaid(raid.id));
+});
 router.post('/raids/:id/autofill', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);
