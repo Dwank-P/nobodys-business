@@ -867,7 +867,7 @@ router.post('/raids/:id/discord', (req, res) => {
   const channel = raidChannel(raid);
   if (!channel) throw new HttpError(400, 'Pick a Discord channel for this raid (Edit raid), for its instance, or a default in Admin → Settings.');
   // "Post now" overrides any schedule
-  run('UPDATE raids SET discord_post = 1, post_before_hours = NULL WHERE id = ?', raid.id);
+  run('UPDATE raids SET discord_post = 1, post_before_hours = NULL, post_forced = 1 WHERE id = ?', raid.id);
   if (req.body.repost) {
     if (raid.discord_message_id) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', raid.discord_posted_channel_id || channel, raid.discord_message_id);
     run('UPDATE raids SET discord_message_id = NULL WHERE id = ?', raid.id);

@@ -30,12 +30,33 @@ router.get('/settings', (req, res) => {
 router.get('/raids/active', (req, res) => {
   const since = new Date(Date.now() - 12 * 3600e3).toISOString();
   const now = Date.now();
-  const raids = all(`SELECT id, starts_at, post_before_hours, discord_message_id, roster_post, roster_message_id FROM raids
+  // A repeating raid only has a signup post up for its current date (the next one that hasn't finished);
+  // the following date gets its post once that raid is over.
+  const currentOf = new Map();
+  const isCurrent = (seriesId, raidId) => {
+    if (!currentOf.has(seriesId)) {
+      const cur = all(`SELECT id, starts_at, duration_min FROM raids WHERE series_id = ? AND status != 'cancelled' ORDER BY starts_at`, seriesId)
+        .find((x) => new Date(x.starts_at).getTime() + (x.duration_min || 0) * 60e3 > now);
+      currentOf.set(seriesId, cur?.id ?? null);
+    }
+    return currentOf.get(seriesId) === raidId;
+  };
+  const raids = all(`SELECT id, starts_at, post_before_hours, discord_message_id, roster_post, roster_message_id, series_id, post_forced, discord_posted_channel_id FROM raids
     WHERE (discord_post = 1 OR discord_message_id IS NOT NULL OR roster_post = 1 OR roster_message_id IS NOT NULL) AND (starts_at >= ? OR updated_at >= datetime('now','-1 hour'))`, since);
   res.json(raids.map((row) => {
     const r = svc.getRaid(row.id);
     // a scheduled signup post waits until its time comes (posts already up keep updating)
     r.signup_post_due = !!(r.discord_post && (row.discord_message_id || row.post_before_hours == null || now >= new Date(row.starts_at).getTime() - row.post_before_hours * 3600e3));
+    if (row.series_id && !row.post_forced && !isCurrent(row.series_id, row.id)) {
+      r.signup_post_due = false;
+      // a later date that was already posted comes down again; it goes back up when it's that date's turn
+      if (row.discord_message_id) {
+        const ch = row.discord_posted_channel_id || raidChannel(r);
+        if (ch) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', ch, row.discord_message_id);
+        run('UPDATE raids SET discord_message_id = NULL, discord_posted_channel_id = NULL WHERE id = ?', row.id);
+        r.discord_message_id = null;
+      }
+    }
     r.channel_id = raidChannel(r);
     r.signups_open = svc.signupsOpen(r);
     return r;

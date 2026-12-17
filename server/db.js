@@ -292,6 +292,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS raid_series (
 addColumn('raids', 'series_id', 'INTEGER REFERENCES raid_series(id) ON DELETE SET NULL');
 addColumn('signups', 'lead_role', 'TEXT'); // 'leader' (one per team) or 'assist'
 addColumn('raids', 'team_count', 'INTEGER NOT NULL DEFAULT 1'); // split the signups into this many teams; groups are numbered across teams
+addColumn('raids', 'post_forced', 'INTEGER NOT NULL DEFAULT 0'); // a leader pressed "Post now": post even if it's not the series' current date
 addColumn('raids', 'post_before_hours', 'INTEGER'); // signup post goes up this many hours before the start (NULL = straight away)
 addColumn('raids', 'roster_post', 'INTEGER NOT NULL DEFAULT 0'); // 1 = post/refresh the final team message
 addColumn('raids', 'roster_message_id', 'TEXT');

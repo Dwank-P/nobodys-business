@@ -349,6 +349,7 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
       el.querySelector('#rephint').textContent = end.value === 'count'
         ? `Schedules all of them now, ${n} day${n === 1 ? '' : 's'} apart.`
         : `Every ${n} day${n === 1 ? '' : 's'}. The next 4 raids are always on the calendar and a new one is added as each passes. Stop it any time from a raid's edit window.`;
+      el.querySelector('#rephint').textContent += ' Discord only shows a signup post for the current date; the next one goes up after it, at the time set under "Post signups to Discord".';
     };
     rep.onchange = () => { el.querySelector('#repopts').hidden = !rep.checked; };
     el.querySelectorAll('[data-days]').forEach((b) => b.onclick = () => { days.value = b.dataset.days; hint(); });
