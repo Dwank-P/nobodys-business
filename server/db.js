@@ -149,6 +149,18 @@ CREATE TABLE IF NOT EXISTS strategies (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS invites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'member',
+  max_uses INTEGER,
+  uses INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  note TEXT,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -198,12 +210,17 @@ function seed() {
   const defaults = {
     guild_name: process.env.GUILD_NAME || "Nobody's Business",
     region: (process.env.DEFAULT_REGION || 'us').toLowerCase(),
-    registration: 'open', // open | approval | closed
+    registration: 'approval', // open | approval | closed (closed = invite links only)
     discord_channel_id: process.env.DISCORD_DEFAULT_CHANNEL_ID || '',
     timezone: process.env.TZ || 'UTC',
   };
   const ins = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   for (const [k, v] of Object.entries(defaults)) ins.run(k, v);
+  // One-time switch: sites created with the old "open" default now require approval for self sign-ups
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'registration_default_v2'").get()) {
+    db.prepare("UPDATE settings SET value = 'approval' WHERE key = 'registration' AND value = 'open'").run();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('registration_default_v2', '1')").run();
+  }
 }
 seed();
 

@@ -1,5 +1,6 @@
-import { state, api, can } from '../store.js';
-import { html, render, icon, USER_ROLES, relTime, toast, confirmDialog, modal, initials } from '../ui.js';
+import { state, api, can, loadMeta } from '../store.js';
+import { rerenderShell } from '../app.js';
+import { html, render, icon, USER_ROLES, relTime, toast, confirmDialog, modal, initials, copyText, busy } from '../ui.js';
 
 const ROLE_HELP = {
   owner: 'Full control, including granting admin. Only one per site.',
@@ -11,7 +12,10 @@ const ROLE_HELP = {
 
 export async function membersPage(view) {
   let users = await api('/users');
+  let invites = can('admin') ? await api('/invites') : [];
   let q = '';
+  const inviteUrl = (code) => `${location.origin}/invite/${code}`;
+  const expiryText = (i) => (i.expires_at ? (new Date(i.expires_at) > new Date() ? `expires ${relTime(i.expires_at)}` : 'expired') : 'never expires');
 
   function assignable(target) {
     if (!can('admin') || target.id === state.me.id) return [];
@@ -30,6 +34,28 @@ export async function membersPage(view) {
         <div class="card-h"><h3 class="grow">Waiting for approval</h3><span class="badge amber">${pending.length}</span></div>
         <div class="card-b stack">${pending.map((u) => html`<div class="row"><div class="avatar">${initials(u.display_name)}</div><div style="flex:1"><b>${u.display_name}</b> <span class="dim small">@${u.username} · joined ${relTime(u.created_at)}</span></div>
           <button class="btn sm primary" data-approve="${u.id}">${icon('check')}Approve</button><button class="btn sm danger" data-del="${u.id}">Reject</button></div>`)}</div></div>` : ''}
+
+      ${can('admin') ? html`<div class="card" style="margin-bottom:18px">
+        <div class="card-h"><h3 class="grow">Invite links</h3><span class="small dim">People who join with a link skip approval</span></div>
+        <div class="card-b stack" style="gap:12px">
+          <div class="row wrap" style="gap:8px">
+            <select id="inv-exp" style="width:auto">${[[24, 'Expires in 1 day'], [168, 'Expires in 7 days'], [720, 'Expires in 30 days'], [0, 'Never expires']].map(([v, l]) => html`<option value="${v}" ${v === 168 ? 'selected' : ''}>${l}</option>`)}</select>
+            <select id="inv-uses" style="width:auto">${[[1, '1 use'], [5, '5 uses'], [25, '25 uses'], ['', 'Unlimited uses']].map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select>
+            <select id="inv-role" style="width:auto"><option value="member">Joins as Member</option><option value="raid_leader">Joins as Raid Leader</option></select>
+            <input id="inv-note" placeholder="Note (optional), e.g. Discord announcement" maxlength="80" style="flex:1;min-width:180px" />
+            <button class="btn primary" id="inv-new">${icon('link')}Create link</button>
+          </div>
+          ${invites.length ? html`<div class="table-wrap"><table class="table">
+            <thead><tr><th>Link</th><th>Joins as</th><th>Used</th><th>Expiry</th><th>Note</th><th></th></tr></thead>
+            <tbody>${invites.map((i) => html`<tr style="${i.status === 'inactive' ? 'opacity:.5' : ''}">
+              <td><code class="small">/invite/${i.code}</code></td>
+              <td><span class="badge ${USER_ROLES[i.role].badge}">${USER_ROLES[i.role].label}</span></td>
+              <td>${i.uses}${i.max_uses != null ? ` / ${i.max_uses}` : ' / ∞'}</td>
+              <td class="small">${i.revoked ? 'Turned off' : expiryText(i)}</td>
+              <td class="small muted">${i.note || ''}</td>
+              <td class="nowrap">${i.status === 'active' ? html`<button class="btn sm" data-copy="${i.code}">${icon('copy')}Copy</button><button class="btn sm ghost" data-revoke="${i.id}">Turn off</button>` : html`<span class="small dim">${i.reason}</span>`}</td>
+            </tr>`)}</tbody></table></div>` : html`<div class="small muted">No invite links yet.</div>`}
+        </div></div>` : ''}
 
       <div class="grid g-4" style="margin-bottom:18px">${['owner', 'admin', 'raid_leader', 'member'].map((r) => html`
         <div class="card card-b"><div class="row" style="gap:8px"><span class="badge ${USER_ROLES[r].badge}">${icon(USER_ROLES[r].icon, 'role-ic')}${USER_ROLES[r].label}</span><b class="right">${users.filter((u) => u.role === r).length}</b></div>
@@ -52,6 +78,19 @@ export async function membersPage(view) {
             </tr>`;
           })}</tbody></table></div></div>`);
 
+    view.querySelector('#inv-new')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try {
+        const inv = await api('/invites', { method: 'POST', body: { expires_hours: Number(view.querySelector('#inv-exp').value), max_uses: view.querySelector('#inv-uses').value || null, role: view.querySelector('#inv-role').value, note: view.querySelector('#inv-note').value } });
+        await copyText(inviteUrl(inv.code));
+        invites = await api('/invites'); draw();
+      } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    });
+    view.querySelectorAll('[data-copy]').forEach((b) => b.onclick = () => copyText(inviteUrl(b.dataset.copy)));
+    view.querySelectorAll('[data-revoke]').forEach((b) => b.onclick = async () => {
+      await api(`/invites/${b.dataset.revoke}`, { method: 'DELETE' }); toast('Invite link turned off');
+      invites = await api('/invites'); draw();
+    });
     const qi = view.querySelector('#q');
     qi.oninput = () => { q = qi.value; draw(); const n = view.querySelector('#q'); n.focus(); n.setSelectionRange(q.length, q.length); };
     view.querySelectorAll('[data-role]').forEach((s) => s.onchange = async () => {
@@ -86,6 +125,7 @@ export async function membersPage(view) {
       toast(`${u.display_name} is now ${USER_ROLES[role].label}`);
       if (role === 'owner') location.reload();
       users = await api('/users'); draw();
+      if (role !== 'pending') { await loadMeta(); rerenderShell(); }
     } catch (e) { toast(e.message, 'err'); users = await api('/users'); draw(); }
   }
 

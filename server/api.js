@@ -33,6 +33,33 @@ function limit(key, max = 10, windowMs = 10 * 60e3) {
   if (a.length > max) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
 }
 
+// ================= Invites =================
+const INVITE_ROLES = ['member', 'raid_leader'];
+function inviteStatus(inv) {
+  if (!inv) return 'That invite link is not valid.';
+  if (inv.revoked) return 'That invite link has been turned off.';
+  if (inv.expires_at && new Date(inv.expires_at) <= new Date()) return 'That invite link has expired.';
+  if (inv.max_uses != null && inv.uses >= inv.max_uses) return 'That invite link has been used up.';
+  return null;
+}
+const findInvite = (code) => (code ? get('SELECT * FROM invites WHERE code = ?', String(code).trim()) : null);
+// Claims one use atomically; returns the invite or throws
+function claimInvite(code) {
+  const inv = findInvite(code);
+  const bad = inviteStatus(inv);
+  if (bad) throw new HttpError(400, bad);
+  const r = run(`UPDATE invites SET uses = uses + 1 WHERE id = ? AND revoked = 0
+    AND (max_uses IS NULL OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)`, inv.id, new Date().toISOString());
+  if (!r.changes) throw new HttpError(400, 'That invite link has just run out.');
+  return inv;
+}
+
+router.get('/invites/check/:code', (req, res) => {
+  const inv = findInvite(req.params.code);
+  const reason = inviteStatus(inv);
+  res.json({ valid: !reason, reason, role: inv && !reason ? inv.role : null, expires_at: inv && !reason ? inv.expires_at : null, guild_name: getSettings().guild_name });
+});
+
 // ================= Auth =================
 router.post('/auth/register', wrap(async (req, res) => {
   limit(`reg:${req.ip}`, 8);
@@ -44,12 +71,15 @@ router.post('/auth/register', wrap(async (req, res) => {
   if (get('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'That username is taken.');
   const hasOwner = !!get("SELECT 1 FROM users WHERE role = 'owner'");
   const mode = getSettings().registration;
-  if (hasOwner && mode === 'closed') throw new HttpError(403, 'Registration is closed. Ask an admin for an account.');
-  const role = !hasOwner ? 'owner' : mode === 'approval' ? 'pending' : 'member';
+  let role;
+  if (!hasOwner) role = 'owner';
+  else if (req.body.invite) role = claimInvite(req.body.invite).role; // invites skip closed/approval modes
+  else if (mode === 'closed') throw new HttpError(403, 'Registration is invite-only. Ask an officer for an invite link.');
+  else role = mode === 'approval' ? 'pending' : 'member';
   const r = run('INSERT INTO users (username, display_name, password_hash, role) VALUES (?,?,?,?)', username, display, auth.hashPassword(password), role);
   const { token, exp } = auth.createSession(r.lastInsertRowid);
   auth.setSessionCookie(res, token, exp);
-  audit(r.lastInsertRowid, 'user.register', role);
+  audit(r.lastInsertRowid, 'user.register', req.body.invite ? `${role} via invite` : role);
   res.json({ user: publicUser(get('SELECT * FROM users WHERE id = ?', r.lastInsertRowid)) });
 }));
 
@@ -79,8 +109,9 @@ router.get('/auth/discord', (req, res) => {
   if (!discordLoginEnabled()) return res.redirect('/login?error=' + encodeURIComponent('Discord login is not configured.'));
   const st = crypto.randomBytes(16).toString('hex');
   const mode = req.query.link === '1' && req.user ? 'link' : 'login';
+  const inv = /^[A-Za-z0-9]{6,40}$/.test(String(req.query.invite || '')) ? req.query.invite : '';
   const secure = auth.secureFlag(req);
-  res.setHeader('Set-Cookie', `${OAUTH_COOKIE}=${st}.${mode}; Path=/api/auth/discord; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
+  res.setHeader('Set-Cookie', `${OAUTH_COOKIE}=${st}.${mode}.${inv}; Path=/api/auth/discord; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
   const q = new URLSearchParams({ client_id: DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify', redirect_uri: discordRedirect(), state: st, prompt: 'none' });
   res.redirect(`https://discord.com/oauth2/authorize?${q}`);
 });
@@ -89,7 +120,7 @@ router.get('/auth/discord/callback', async (req, res) => {
   const fail = (msg) => res.redirect('/login?error=' + encodeURIComponent(msg));
   try {
     const cookie = (req.headers.cookie || '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${OAUTH_COOKIE}=`));
-    const [st, mode] = cookie ? cookie.slice(OAUTH_COOKIE.length + 1).split('.') : [];
+    const [st, mode, inviteCode] = cookie ? cookie.slice(OAUTH_COOKIE.length + 1).split('.') : [];
     res.append('Set-Cookie', `${OAUTH_COOKIE}=; Path=/api/auth/discord; Max-Age=0`);
     if (req.query.error) return fail('Discord sign-in was cancelled.');
     if (!st || st !== req.query.state || !req.query.code) return fail('Discord sign-in expired. Please try again.');
@@ -127,11 +158,19 @@ router.get('/auth/discord/callback', async (req, res) => {
     if (u) {
       // Accounts first created by the bot become full accounts on first web login
       run('UPDATE users SET discord_name = ?, is_shadow = 0, display_name = CASE WHEN is_shadow = 1 THEN ? ELSE display_name END WHERE id = ?', dName, display, u.id);
+      // A pending member who follows an invite link is let in
+      if (inviteCode && u.role === 'pending') {
+        try { run('UPDATE users SET role = ? WHERE id = ?', claimInvite(inviteCode).role, u.id); } catch { /* invalid invite: stay pending */ }
+      }
     } else {
       const hasOwner = !!get("SELECT 1 FROM users WHERE role = 'owner'");
       const regMode = getSettings().registration;
-      if (hasOwner && regMode === 'closed') return fail('Registration is closed. Ask an officer to invite you.');
-      const role = !hasOwner ? 'owner' : regMode === 'approval' ? 'pending' : 'member';
+      let role;
+      if (!hasOwner) role = 'owner';
+      else if (inviteCode) {
+        try { role = claimInvite(inviteCode).role; } catch (e) { return fail(e.message); }
+      } else if (regMode === 'closed') return fail('Registration is invite-only. Ask an officer for an invite link.');
+      else role = regMode === 'approval' ? 'pending' : 'member';
       const r = run('INSERT INTO users (display_name, discord_id, discord_name, role) VALUES (?,?,?,?)', display, d.id, dName, role);
       audit(r.lastInsertRowid, 'user.register', `${role} via Discord`);
     }
@@ -161,6 +200,7 @@ router.get('/meta', (req, res) => {
     bot_enabled: !!process.env.BOT_API_TOKEN,
     discord_login: discordLoginEnabled(),
     needs_setup: !get("SELECT 1 FROM users WHERE role = 'owner'"),
+    pending_count: hasRole(req.user, 'admin') ? get("SELECT COUNT(*) c FROM users WHERE role = 'pending'").c : 0,
   });
 });
 
@@ -335,6 +375,29 @@ router.delete('/users/:id', requireRole('admin'), (req, res) => {
   if (target.role === 'owner' || (target.role === 'admin' && req.user.role !== 'owner')) throw new HttpError(403, 'You cannot remove that account.');
   run('DELETE FROM users WHERE id = ?', target.id);
   audit(req.user.id, 'user.delete', target.display_name);
+  res.json({ ok: true });
+});
+
+// ================= Invites (admin) =================
+router.get('/invites', requireRole('admin'), (req, res) => {
+  const rows = all(`SELECT i.*, u.display_name AS creator FROM invites i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.revoked, i.id DESC LIMIT 100`);
+  res.json(rows.map((i) => ({ ...i, revoked: !!i.revoked, status: inviteStatus(i) ? 'inactive' : 'active', reason: inviteStatus(i) })));
+});
+router.post('/invites', requireRole('admin'), (req, res) => {
+  const role = INVITE_ROLES.includes(req.body.role) ? req.body.role : 'member';
+  const maxUses = int(req.body.max_uses);
+  if (maxUses != null && (maxUses < 1 || maxUses > 1000)) throw new HttpError(400, 'Uses must be between 1 and 1000, or unlimited.');
+  const hours = Number(req.body.expires_hours) || 0;
+  if (hours < 0 || hours > 24 * 365) throw new HttpError(400, 'Expiry must be within a year, or never.');
+  const expires = hours ? new Date(Date.now() + hours * 3600e3).toISOString() : null;
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const code = Array.from(crypto.randomBytes(10), (b) => alphabet[b % alphabet.length]).join('');
+  run('INSERT INTO invites (code, role, max_uses, expires_at, note, created_by) VALUES (?,?,?,?,?,?)', code, role, maxUses, expires, str(req.body.note, 80), req.user.id);
+  audit(req.user.id, 'invite.create', `${role}${maxUses ? `, ${maxUses} uses` : ''}${hours ? `, ${hours}h` : ''}`);
+  res.status(201).json(get('SELECT * FROM invites WHERE code = ?', code));
+});
+router.delete('/invites/:id', requireRole('admin'), (req, res) => {
+  run('UPDATE invites SET revoked = 1 WHERE id = ?', int(req.params.id));
   res.json({ ok: true });
 });
 

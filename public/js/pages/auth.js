@@ -3,8 +3,19 @@ import { html, render, icon, formData, busy, toast } from '../ui.js';
 import { liveCards } from './strategies.js';
 import { navigate } from '../app.js';
 
-export function authPage(root, mode = 'login') {
+export async function authPage(root, mode = 'login', invite = null) {
   const setup = state.meta?.needs_setup;
+  let inv = null;
+  if (invite && !setup) {
+    inv = await api(`/invites/check/${encodeURIComponent(invite)}`).catch(() => ({ valid: false, reason: 'Could not check this invite link.' }));
+    if (!inv.valid) {
+      render(root, html`<div class="auth-form" style="min-height:100vh"><div class="card stack" style="gap:12px;text-align:center">
+        <img src="/img/logo.svg" alt="" style="width:64px;margin:0 auto" /><h2>Invite not usable</h2>
+        <div class="muted">${inv.reason} Ask an officer of ${state.meta.settings.guild_name} for a new link.</div>
+        <a class="btn" href="/login" data-link>Go to sign in</a></div></div>`);
+      return;
+    }
+  }
   if (setup) mode = 'register';
   const isReg = mode === 'register';
   render(root, html`
@@ -26,18 +37,19 @@ export function authPage(root, mode = 'login') {
       <section class="auth-form">
         <form class="card stack" id="f" style="gap:14px">
           <div>
-            <h2>${setup ? 'Create the Guild Master account' : isReg ? 'Join the guild' : 'Welcome back'}</h2>
-            <div class="muted small">${setup ? 'This first account owns the site and can promote admins.' : isReg ? 'Create an account to sign up for raids.' : 'Sign in to manage raids and signups.'}</div>
+            ${inv ? html`<span class="badge gold" style="margin-bottom:10px">${icon('link', 'role-ic')}You're invited${inv.role === 'raid_leader' ? ' as a Raid Leader' : ''}</span>` : ''}
+            <h2>${setup ? 'Create the Guild Master account' : inv ? `Join ${state.meta.settings.guild_name}` : isReg ? 'Join the guild' : 'Welcome back'}</h2>
+            <div class="muted small">${setup ? 'This first account owns the site and can promote admins.' : inv ? 'Create an account, or continue with Discord, to start signing up for raids.' : isReg ? 'Create an account to sign up for raids.' : 'Sign in to manage raids and signups.'}</div>
           </div>
           <label class="field">Username<input name="username" autocomplete="username" required minlength="3" /></label>
           ${isReg ? html`<label class="field">Display name<input name="display_name" placeholder="How the guild knows you" /></label>` : ''}
           <label class="field">Password<input name="password" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" required minlength="${isReg ? 8 : 1}" /></label>
           <button class="btn primary" style="height:42px">${isReg ? 'Create account' : 'Sign in'}</button>
           ${state.meta.discord_login ? html`<div class="or"><span>or</span></div>
-            <a class="btn discord-btn" href="/api/auth/discord">${icon('discord')}Continue with Discord</a>` : ''}
-          ${setup ? '' : html`<div class="small muted" style="text-align:center">${isReg
+            <a class="btn discord-btn" href="/api/auth/discord${inv ? `?invite=${invite}` : ''}">${icon('discord')}Continue with Discord</a>` : ''}
+          ${setup || inv ? '' : html`<div class="small muted" style="text-align:center">${isReg
             ? html`Already have an account? <a href="/login" data-link>Sign in</a>`
-            : state.meta.settings.registration === 'closed' ? 'Registration is invite-only. Ask an officer.' : html`New here? <a href="/register" data-link>Create an account</a>`}</div>`}
+            : state.meta.settings.registration === 'closed' ? 'Joining is by invite link only. Ask an officer.' : html`New here? <a href="/register" data-link>Create an account</a>`}</div>`}
         </form>
       </section>
     </div>`);
@@ -53,11 +65,11 @@ export function authPage(root, mode = 'login') {
     const btn = f.querySelector('button');
     busy(btn);
     try {
-      await api(isReg ? '/auth/register' : '/auth/login', { method: 'POST', body: formData(f) });
+      await api(isReg ? '/auth/register' : '/auth/login', { method: 'POST', body: { ...formData(f), invite: inv ? invite : undefined } });
       await loadMeta();
       if (!state.me) throw new Error('Signed in, but your browser did not keep the login cookie. Open the site through its https:// address.');
       toast(isReg ? 'Account created. Welcome!' : `Welcome back, ${state.me.display_name}`);
-      navigate('/', { replace: true });
+      navigate('/', { replace: !inv });
     } catch (err) { toast(err.message, 'err'); busy(btn, false); }
   });
 }

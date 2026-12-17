@@ -43,7 +43,7 @@ function shell() {
           ${link('/raids', 'calendar', 'Raids')}
           ${link('/strategies', 'map', 'Strategy boards')}
           ${link('/characters', 'sword', 'Characters')}
-          ${link('/members', 'users', 'Members')}
+          ${state.meta.pending_count ? html`<a href="/members" data-link>${icon('users')}<span>Members</span><span class="badge amber" style="margin-left:auto">${state.meta.pending_count} waiting</span></a>` : link('/members', 'users', 'Members')}
           ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
         </nav>
         <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
@@ -85,8 +85,11 @@ async function route() {
       return;
     }
     render(document.getElementById('root'), '');
+    const inv = path.match(/^\/invite\/([A-Za-z0-9]+)$/);
+    if (inv) return authPage(document.getElementById('root'), 'register', inv[1]);
     return authPage(document.getElementById('root'), path === '/register' ? 'register' : 'login');
   }
+  if (path.startsWith('/invite/')) { toast("You're already signed in."); return navigate('/', { replace: true }); }
   if (path === '/login' || path === '/register') return navigate('/', { replace: true });
   if (!document.querySelector('.shell')) shell();
   document.querySelector('.shell').classList.remove('nav-open');

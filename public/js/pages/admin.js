@@ -33,7 +33,7 @@ function settingsSection(view, head) {
           <label class="field">New accounts<select name="registration">
             <option value="open" ${s.registration === 'open' ? 'selected' : ''}>Open: anyone can join as member</option>
             <option value="approval" ${s.registration === 'approval' ? 'selected' : ''}>Approval: admins approve each one</option>
-            <option value="closed" ${s.registration === 'closed' ? 'selected' : ''}>Closed: no new sign-ups</option></select></label>
+            <option value="closed" ${s.registration === 'closed' ? 'selected' : ''}>Invite only: invite links work, open sign-up is off</option></select></label>
           <label class="field full">Default Discord channel ID<input name="discord_channel_id" value="${s.discord_channel_id || ''}" placeholder="e.g. 1234567890123456789" inputmode="numeric" />
             <span class="hint">In Discord: Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID.</span></label>
           <div class="full"><button class="btn primary">${icon('check')}Save settings</button></div>

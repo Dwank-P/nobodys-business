@@ -18,6 +18,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
   | Raid co-manager | Any member authorised on a single raid (raid page, Managers tab) |
   | Member | Own characters and signups |
   | Pending | Waiting for approval (when registration is set to "approval") |
+- **Joining is controlled**: by default people who sign up themselves wait as *Pending* until an admin approves them (Members page; the sidebar shows how many are waiting). Admins can create **invite links** that skip approval: expire after 1 day, 7 days, 30 days or never; 1, 5, 25 or unlimited uses; join as Member or Raid Leader; turn off any time. Set *New accounts* to "Invite only" in Admin → Settings to allow invite links only.
 - **Sign in with Discord** (or username/password). Accounts the bot created are upgraded on first login and keep their characters.
 - **Discord bot**: posts each raid with Sign up / Tentative / Late / Absent buttons, a character + spec picker, and an embed that updates as signups and the roster change. Slash commands: `/signup`, `/raids`, `/character add`, `/character list`, `/armory`, `/link`.
 - **Live strategy boards**: a shared boss-room map where you drag boss, add, tank, healer, melee and ranged tokens plus raid markers, and draw with a pen or arrows in 7 colours and 3 widths. Undo (Ctrl+Z), clear drawings, clear all, label tokens with player names. Built-in stylised maps for Onyxia's Lair, Barrow Deeps and Hyjal Summit, and raid leaders can upload real boss room screenshots.
