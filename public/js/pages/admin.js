@@ -37,7 +37,7 @@ function settingsSection(view, head, channels) {
             <div class="logo-edit"><img id="logoprev" src="${s.logo_url || '/img/logo.svg'}" alt="" />
               <label class="btn sm">${icon('upload')}Upload logo<input type="file" id="logofile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden /></label>
               ${s.logo_url && s.logo_url !== '/img/logo.svg' ? html`<button type="button" class="btn sm ghost" id="logoreset">Use the default</button>` : ''}
-              <span class="hint">Square PNG, SVG or WebP works best (max 2 MB). Also used as the browser tab icon.</span></div></div>
+              <span class="hint">Any size PNG, JPG, WebP or SVG. It's shrunk automatically: up to 256px for the logo and 64px for the browser tab icon. A square image looks best.</span></div></div>
           <label class="field">Armory region<select name="region"><option value="us" ${s.region === 'us' ? 'selected' : ''}>US (Americas & Oceania)</option><option value="eu" ${s.region === 'eu' ? 'selected' : ''}>EU</option></select></label>
           <label class="field">New accounts<select name="registration">
             <option value="open" ${s.registration === 'open' ? 'selected' : ''}>Open: anyone can join as member</option>
@@ -104,10 +104,14 @@ function settingsSection(view, head, channels) {
     try { await api('/site-logo', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Default logo restored' : 'Logo updated'); rerenderShell(); settingsSection(view, head, channels); }
     catch (err) { toast(err.message, 'err'); }
   };
-  view.querySelector('#logofile').onchange = (e) => {
-    const file = e.target.files[0]; if (!file) return;
-    if (file.size > 2 * 1024 * 1024) return toast('Logo is too large (max 2 MB)', 'err');
-    const rd = new FileReader(); rd.onload = () => setLogo({ data: rd.result }); rd.readAsDataURL(file);
+  view.querySelector('#logofile').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) return toast('That file is over 25 MB; pick a smaller one', 'err');
+    try {
+      const { logo, icon } = await shrinkLogo(file);
+      await setLogo({ data: logo, icon });
+    } catch (err) { toast(err.message || 'Could not read that image', 'err'); }
   };
   view.querySelector('#logoreset')?.addEventListener('click', () => setLogo({ remove: true }));
   const f = view.querySelector('#sf');
@@ -433,4 +437,39 @@ async function dataSection(view, head) {
   draw();
   poll = setInterval(() => { if (view.isConnected && (d.game?.state === 'running' || d.bis?.state === 'running') && !document.activeElement?.matches?.('input')) reload(); }, 4000);
   return () => clearInterval(poll);
+}
+
+// Shrinks an uploaded logo in the browser: a logo up to 256px (WebP, or PNG where WebP can't be made)
+// and a 64px square tab icon (PNG). Small SVGs are kept as they are, since they stay sharp at any size.
+const LOGO_PX = 256; const ICON_PX = 64;
+async function shrinkLogo(file) {
+  const asDataUrl = (blob) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(new Error('Could not read that file')); r.readAsDataURL(blob); });
+  const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  const img = await new Promise((ok, bad) => {
+    const url = URL.createObjectURL(file); const im = new Image();
+    im.onload = () => ok(im); im.onerror = () => bad(new Error('That file is not an image the browser can open'));
+    im.src = url;
+  });
+  const w = img.naturalWidth || LOGO_PX; const h = img.naturalHeight || LOGO_PX;
+  const draw = (box, square) => {
+    const scale = Math.min(1, box / Math.max(w, h)) || 1;
+    const dw = isSvg ? box * (w / Math.max(w, h)) : Math.max(1, Math.round(w * scale));
+    const dh = isSvg ? box * (h / Math.max(w, h)) : Math.max(1, Math.round(h * scale));
+    const c = document.createElement('canvas');
+    c.width = square ? box : Math.round(dw); c.height = square ? box : Math.round(dh);
+    const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+    return c;
+  };
+  const toUrl = (canvas, type, q) => new Promise((ok) => canvas.toBlob((b) => ok(b), type, q)).then((b) => (b ? asDataUrl(b) : null));
+  let logo;
+  if (isSvg && file.size < 200 * 1024) logo = await asDataUrl(file);
+  else {
+    const c = draw(LOGO_PX, false);
+    logo = await toUrl(c, 'image/webp', 0.9);
+    if (!logo || !logo.startsWith('data:image/webp')) logo = await toUrl(c, 'image/png');
+  }
+  const icon = await toUrl(draw(ICON_PX, true), 'image/png');
+  URL.revokeObjectURL(img.src);
+  return { logo, icon };
 }

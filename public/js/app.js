@@ -138,7 +138,7 @@ window.addEventListener('rf:logout', () => { toast('Your session ended, please s
 export async function refreshMeta() { await loadMeta(); }
 function syncFavicon() {
   const el = document.querySelector('link[rel=icon]');
-  const url = state.meta?.settings?.logo_url || '/img/logo.svg';
+  const url = state.meta?.settings?.icon_url || state.meta?.settings?.logo_url || '/img/logo.svg';
   if (el && el.getAttribute('href') !== url) { el.setAttribute('href', url); el.removeAttribute('type'); }
 }
 export function rerenderShell() { syncFavicon(); shell(); route(); }
