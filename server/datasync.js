@@ -103,7 +103,8 @@ function linkBosses() {
 }
 
 // ---------------- Best in slot ----------------
-// Wowhead guide paths per spec. Where the exact path isn't known, several are tried and the working one is remembered.
+// Wowhead guide paths per spec (all 28 checked against wowhead.com on 2026-12-17). Feral uses its own page names.
+// A full https:// address is used as-is; otherwise it's /forever/guide/classes/<path>/bis-gear.
 const WOWHEAD = {
   Warrior: { Protection: ['warrior/protection'], Arms: ['warrior/arms'], Fury: ['warrior/fury'] },
   Paladin: { Holy: ['paladin/holy'], Protection: ['paladin/protection'], Retribution: ['paladin/retribution'] },
@@ -115,12 +116,12 @@ const WOWHEAD = {
   Warlock: { Affliction: ['warlock/affliction'], Demonology: ['warlock/demonology'], Destruction: ['warlock/destruction'] },
   Druid: {
     Balance: ['druid/balance'], Restoration: ['druid/restoration'],
-    'Feral (Bear)': ['druid/feral-tank', 'druid/guardian', 'druid/feral/tank', 'druid/bear-tank'],
-    'Feral (Cat)': ['druid/feral-dps', 'druid/feral', 'druid/feral/dps', 'druid/cat-dps'],
+    'Feral (Bear)': ['https://www.wowhead.com/forever/guide/classes/druid/feral/bis-gear-tank'],
+    'Feral (Cat)': ['https://www.wowhead.com/forever/guide/classes/druid/feral/bis-gear-dps'],
   },
 };
 const WOWTBC_SPEC = { 'Feral (Bear)': 'feral-tank', 'Feral (Cat)': 'feral-dps' };
-const wowheadUrl = (slug) => `https://www.wowhead.com/forever/guide/classes/${slug}/bis-gear`;
+const wowheadUrl = (slug) => (slug.startsWith('https://') ? slug : `https://www.wowhead.com/forever/guide/classes/${slug}/bis-gear`);
 const wowtbcUrl = (cls, spec) => `https://wowtbc.gg/warcraftforever/bis-list/${WOWTBC_SPEC[spec] || spec.toLowerCase().replace(/[^a-z]+/g, '-')}-${cls.toLowerCase()}/`;
 
 // Wowhead's tier words → a rank number (1 = best)
