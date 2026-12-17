@@ -1,0 +1,133 @@
+import { state, api, loadMeta, can } from './store.js';
+import { html, render, icon, esc, initials, USER_ROLES, toast } from './ui.js';
+import { dashboardPage } from './pages/dashboard.js';
+import { raidsPage } from './pages/raids.js';
+import { raidPage } from './pages/raid.js';
+import { charactersPage } from './pages/characters.js';
+import { membersPage } from './pages/members.js';
+import { adminPage } from './pages/admin.js';
+import { profilePage } from './pages/profile.js';
+import { authPage } from './pages/auth.js';
+import { strategiesPage } from './pages/strategies.js';
+import { boardPage } from './pages/board.js';
+
+const routes = [
+  [/^\/$/, dashboardPage, 'Dashboard'],
+  [/^\/raids$/, raidsPage, 'Raids'],
+  [/^\/raids\/(\d+)$/, raidPage, 'Raid'],
+  [/^\/characters$/, charactersPage, 'Characters'],
+  [/^\/members$/, membersPage, 'Members'],
+  [/^\/admin(?:\/(\w+))?$/, adminPage, 'Admin'],
+  [/^\/profile$/, profilePage, 'Profile'],
+  [/^\/strategies$/, strategiesPage, 'Strategy boards'],
+  [/^\/live\/([\w]+)$/, boardPage, 'Live board'],
+];
+
+let cleanup = null;
+
+export function navigate(path, { replace = false } = {}) {
+  if (replace) history.replaceState({}, '', path); else history.pushState({}, '', path);
+  route();
+}
+
+function shell() {
+  const me = state.me;
+  const r = USER_ROLES[me.role] || USER_ROLES.member;
+  const link = (href, ic, label) => html`<a href="${href}" data-link>${icon(ic)}<span>${label}</span></a>`;
+  render(document.getElementById('root'), html`
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand"><img src="/img/logo.svg" alt="" /><div><div class="name">${state.meta.settings.guild_name}</div><div class="guild">WoW Forever raids</div></div></div>
+        <nav class="nav">
+          ${link('/', 'home', 'Dashboard')}
+          ${link('/raids', 'calendar', 'Raids')}
+          ${link('/strategies', 'map', 'Strategy boards')}
+          ${link('/characters', 'sword', 'Characters')}
+          ${link('/members', 'users', 'Members')}
+          ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
+        </nav>
+        <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
+          <div class="avatar">${initials(me.display_name)}</div>
+          <div class="who"><b>${me.display_name}</b><span>${r.label}${me.discord_id ? ' · Discord linked' : ''}</span></div>
+        </a>
+      </aside>
+      <div class="main">
+        <header class="topbar">
+          <button class="btn ghost icon menu-btn" id="menu">${icon('menu')}</button>
+          <div class="crumbs" id="crumbs"></div>
+          <div class="spacer"></div>
+          ${me.role === 'pending' ? html`<span class="badge amber"><span class="dot"></span>Awaiting approval</span>` : ''}
+          <button class="btn ghost sm" id="logout">${icon('logout')}<span>Sign out</span></button>
+        </header>
+        <main class="view" id="view"></main>
+      </div>
+    </div>`);
+  document.getElementById('menu').onclick = () => document.querySelector('.shell').classList.toggle('nav-open');
+  document.getElementById('logout').onclick = async () => {
+    await api('/auth/logout', { method: 'POST', body: {} });
+    state.me = null;
+    navigate('/login');
+  };
+}
+
+async function route() {
+  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  if (!state.me) {
+    const live = path.match(/^\/live\/(\w+)$/);
+    if (live) {
+      // Public, read-only-until-approved view for guests
+      const root = document.getElementById('root');
+      render(root, html`<div class="public-top"><img src="/img/logo.svg" alt="" /><b style="font-family:var(--display)">${state.meta.settings.guild_name}</b>
+        <span class="spacer" style="flex:1"></span><a class="btn sm" href="/login" data-link>Sign in</a></div><main class="view" id="view" style="max-width:none"></main>`);
+      document.title = `Live board · ${state.meta.settings.guild_name}`;
+      cleanup = (await boardPage(document.getElementById('view'), live[1])) || null;
+      return;
+    }
+    render(document.getElementById('root'), '');
+    return authPage(document.getElementById('root'), path === '/register' ? 'register' : 'login');
+  }
+  if (path === '/login' || path === '/register') return navigate('/', { replace: true });
+  if (!document.querySelector('.shell')) shell();
+  document.querySelector('.shell').classList.remove('nav-open');
+
+  const view = document.getElementById('view');
+  for (const [re, page, title] of routes) {
+    const m = path.match(re);
+    if (!m) continue;
+    document.querySelectorAll('.nav a').forEach((a) => {
+      const href = a.getAttribute('href');
+      a.classList.toggle('active', href === path || (href !== '/' && path.startsWith(href) && !(href === '/admin' && path !== '/admin')));
+    });
+    document.getElementById('crumbs').textContent = `${state.meta.settings.guild_name} / ${title}`;
+    document.title = `${title} · ${state.meta.settings.guild_name}`;
+    render(view, '<div class="loading"><div class="spinner"></div></div>');
+    window.scrollTo(0, 0);
+    try { cleanup = (await page(view, ...m.slice(1))) || null; }
+    catch (e) {
+      console.error(e);
+      render(view, html`<div class="card empty">${icon('alert')}<h3>Something went wrong</h3><p>${e.message}</p><a class="btn" href="/" data-link>Back to dashboard</a></div>`);
+    }
+    return;
+  }
+  render(view, html`<div class="card empty">${icon('map')}<h3>Page not found</h3><a class="btn" href="/" data-link>Back to dashboard</a></div>`);
+}
+
+// Intercept internal links
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-link]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
+  e.preventDefault();
+  navigate(a.getAttribute('href'));
+});
+window.addEventListener('popstate', route);
+window.addEventListener('rf:logout', () => { toast('Your session ended, please sign in again.', 'err'); navigate('/login'); });
+export async function refreshMeta() { await loadMeta(); }
+export function rerenderShell() { shell(); route(); }
+
+(async function boot() {
+  render(document.getElementById('root'), '<div class="loading"><div class="spinner"></div></div>');
+  try { await loadMeta(); }
+  catch (e) { render(document.getElementById('root'), `<div class="loading">Cannot reach the server: ${esc(e.message)}</div>`); return; }
+  route();
+})();

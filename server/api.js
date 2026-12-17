@@ -1,0 +1,620 @@
+'use strict';
+const crypto = require('node:crypto');
+const express = require('express');
+const { all, get, run, tx, getSettings, setSetting, audit, bumpRaid } = require('./db');
+const auth = require('./auth');
+const svc = require('./service');
+const armory = require('./armory');
+
+const { HttpError } = svc;
+const { requireRole, hasRole, isRaidManager, publicUser } = auth;
+const router = express.Router();
+
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const int = (v) => (v === undefined || v === null || v === '' ? null : Number.parseInt(v, 10));
+const str = (v, max = 2000) => (v === undefined || v === null ? null : String(v).slice(0, max).trim());
+
+function loadRaid(req) {
+  const raid = get('SELECT * FROM raids WHERE id = ?', int(req.params.id));
+  if (!raid) throw new HttpError(404, 'Raid not found.');
+  return raid;
+}
+function mustManage(req, raid) {
+  if (!isRaidManager(req.user, raid)) throw new HttpError(403, 'Only raid managers can do that.');
+}
+
+// Simple in-memory rate limiter for auth endpoints
+const attempts = new Map();
+function limit(key, max = 10, windowMs = 10 * 60e3) {
+  const now = Date.now();
+  const a = (attempts.get(key) || []).filter((t) => now - t < windowMs);
+  a.push(now);
+  attempts.set(key, a);
+  if (a.length > max) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
+}
+
+// ================= Auth =================
+router.post('/auth/register', wrap(async (req, res) => {
+  limit(`reg:${req.ip}`, 8);
+  const username = str(req.body.username, 32);
+  const password = String(req.body.password || '');
+  const display = str(req.body.display_name, 48) || username;
+  if (!username || !/^[\p{L}\p{N}_.-]{3,32}$/u.test(username)) throw new HttpError(400, 'Username must be 3–32 letters, numbers, dots, dashes or underscores.');
+  if (password.length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
+  if (get('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'That username is taken.');
+  const hasOwner = !!get("SELECT 1 FROM users WHERE role = 'owner'");
+  const mode = getSettings().registration;
+  if (hasOwner && mode === 'closed') throw new HttpError(403, 'Registration is closed. Ask an admin for an account.');
+  const role = !hasOwner ? 'owner' : mode === 'approval' ? 'pending' : 'member';
+  const r = run('INSERT INTO users (username, display_name, password_hash, role) VALUES (?,?,?,?)', username, display, auth.hashPassword(password), role);
+  const { token, exp } = auth.createSession(r.lastInsertRowid);
+  auth.setSessionCookie(res, token, exp);
+  audit(r.lastInsertRowid, 'user.register', role);
+  res.json({ user: publicUser(get('SELECT * FROM users WHERE id = ?', r.lastInsertRowid)) });
+}));
+
+router.post('/auth/login', wrap(async (req, res) => {
+  limit(`login:${req.ip}`, 15);
+  const u = get('SELECT * FROM users WHERE username = ?', str(req.body.username, 64) || '');
+  if (!u || !auth.verifyPassword(String(req.body.password || ''), u.password_hash)) throw new HttpError(401, 'Wrong username or password.');
+  const { token, exp } = auth.createSession(u.id);
+  auth.setSessionCookie(res, token, exp);
+  res.json({ user: publicUser(u) });
+}));
+
+router.post('/auth/logout', (req, res) => {
+  if (req.sessionToken) auth.destroySession(req.sessionToken);
+  auth.clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+// ================= Discord OAuth login =================
+const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
+const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET;
+const discordLoginEnabled = () => !!(DISCORD_CLIENT_ID && DISCORD_CLIENT_SECRET);
+const discordRedirect = () => process.env.DISCORD_REDIRECT_URI || `${(process.env.SITE_URL || 'http://localhost:3000').replace(/\/$/, '')}/api/auth/discord/callback`;
+const OAUTH_COOKIE = 'rf_oauth';
+
+router.get('/auth/discord', (req, res) => {
+  if (!discordLoginEnabled()) return res.redirect('/login?error=' + encodeURIComponent('Discord login is not configured.'));
+  const st = crypto.randomBytes(16).toString('hex');
+  const mode = req.query.link === '1' && req.user ? 'link' : 'login';
+  const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${OAUTH_COOKIE}=${st}.${mode}; Path=/api/auth/discord; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
+  const q = new URLSearchParams({ client_id: DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify', redirect_uri: discordRedirect(), state: st, prompt: 'none' });
+  res.redirect(`https://discord.com/oauth2/authorize?${q}`);
+});
+
+router.get('/auth/discord/callback', async (req, res) => {
+  const fail = (msg) => res.redirect('/login?error=' + encodeURIComponent(msg));
+  try {
+    const cookie = (req.headers.cookie || '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${OAUTH_COOKIE}=`));
+    const [st, mode] = cookie ? cookie.slice(OAUTH_COOKIE.length + 1).split('.') : [];
+    res.append('Set-Cookie', `${OAUTH_COOKIE}=; Path=/api/auth/discord; Max-Age=0`);
+    if (req.query.error) return fail('Discord sign-in was cancelled.');
+    if (!st || st !== req.query.state || !req.query.code) return fail('Discord sign-in expired. Please try again.');
+
+    const tok = await fetch('https://discord.com/api/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: DISCORD_CLIENT_ID, client_secret: DISCORD_CLIENT_SECRET, grant_type: 'authorization_code', code: String(req.query.code), redirect_uri: discordRedirect() }),
+    });
+    if (!tok.ok) return fail('Discord did not accept the sign-in. Check the redirect URL in the Discord developer portal.');
+    const { access_token } = await tok.json();
+    const meRes = await fetch('https://discord.com/api/users/@me', { headers: { Authorization: `Bearer ${access_token}` } });
+    if (!meRes.ok) return fail('Could not read your Discord profile.');
+    const d = await meRes.json();
+    const dName = d.username;
+    const display = d.global_name || d.username;
+
+    // Linking from the profile page while signed in
+    if (mode === 'link' && req.user) {
+      const other = get('SELECT * FROM users WHERE discord_id = ?', d.id);
+      if (other && other.id !== req.user.id) {
+        if (!other.is_shadow) return res.redirect('/profile?error=' + encodeURIComponent('That Discord account is already linked to another member.'));
+        tx(() => {
+          run('UPDATE characters SET user_id = ? WHERE user_id = ?', req.user.id, other.id);
+          run('UPDATE signups SET user_id = ? WHERE user_id = ?', req.user.id, other.id);
+          run('DELETE FROM users WHERE id = ?', other.id);
+        });
+      }
+      run('UPDATE users SET discord_id = ?, discord_name = ? WHERE id = ?', d.id, dName, req.user.id);
+      audit(req.user.id, 'discord.link', dName);
+      return res.redirect('/profile?linked=1');
+    }
+
+    let u = get('SELECT * FROM users WHERE discord_id = ?', d.id);
+    if (u) {
+      // Accounts first created by the bot become full accounts on first web login
+      run('UPDATE users SET discord_name = ?, is_shadow = 0, display_name = CASE WHEN is_shadow = 1 THEN ? ELSE display_name END WHERE id = ?', dName, display, u.id);
+    } else {
+      const hasOwner = !!get("SELECT 1 FROM users WHERE role = 'owner'");
+      const regMode = getSettings().registration;
+      if (hasOwner && regMode === 'closed') return fail('Registration is closed. Ask an officer to invite you.');
+      const role = !hasOwner ? 'owner' : regMode === 'approval' ? 'pending' : 'member';
+      const r = run('INSERT INTO users (display_name, discord_id, discord_name, role) VALUES (?,?,?,?)', display, d.id, dName, role);
+      audit(r.lastInsertRowid, 'user.register', `${role} via Discord`);
+    }
+    u = get('SELECT * FROM users WHERE discord_id = ?', d.id);
+    const { token, exp } = auth.createSession(u.id);
+    const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+    res.append('Set-Cookie', `${auth.COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(exp).toUTCString()}${secure}`);
+    res.redirect('/');
+  } catch (e) {
+    console.error('[discord-oauth]', e);
+    fail('Discord sign-in failed. Please try again.');
+  }
+});
+
+// ================= Meta =================
+router.get('/meta', (req, res) => {
+  const classes = all('SELECT * FROM classes ORDER BY sort, name');
+  const specs = all('SELECT * FROM specs ORDER BY name');
+  for (const c of classes) c.specs = specs.filter((s) => s.class_id === c.id);
+  const s = getSettings();
+  res.json({
+    me: publicUser(req.user),
+    classes,
+    instances: all('SELECT * FROM instances ORDER BY sort, name'),
+    settings: { guild_name: s.guild_name, region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
+    armory_enabled: armory.enabled(),
+    bot_enabled: !!process.env.BOT_API_TOKEN,
+    discord_login: discordLoginEnabled(),
+    needs_setup: !get("SELECT 1 FROM users WHERE role = 'owner'"),
+  });
+});
+
+// Everything below requires a signed-in user
+router.use((req, res, next) => (req.user ? next() : res.status(401).json({ error: 'Please sign in.' })));
+
+// ================= Me =================
+router.patch('/me', wrap(async (req, res) => {
+  const u = req.user;
+  if (req.body.display_name) run('UPDATE users SET display_name = ? WHERE id = ?', str(req.body.display_name, 48), u.id);
+  if (req.body.new_password) {
+    if (u.password_hash && !auth.verifyPassword(String(req.body.current_password || ''), u.password_hash)) throw new HttpError(400, 'Current password is wrong.');
+    if (String(req.body.new_password).length < 8) throw new HttpError(400, 'New password must be at least 8 characters.');
+    run('UPDATE users SET password_hash = ? WHERE id = ?', auth.hashPassword(String(req.body.new_password)), u.id);
+  }
+  res.json({ user: publicUser(get('SELECT * FROM users WHERE id = ?', u.id)) });
+}));
+
+router.post('/me/link-code', (req, res) => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const code = Array.from(crypto.randomBytes(6), (b) => alphabet[b % alphabet.length]).join('');
+  run('DELETE FROM link_codes WHERE user_id = ?', req.user.id);
+  run('INSERT INTO link_codes (code, user_id, expires_at) VALUES (?,?,?)', code, req.user.id, new Date(Date.now() + 15 * 60e3).toISOString());
+  res.json({ code, expires_in: 900 });
+});
+router.delete('/me/discord', (req, res) => {
+  run('UPDATE users SET discord_id = NULL, discord_name = NULL WHERE id = ?', req.user.id);
+  res.json({ ok: true });
+});
+
+// ================= Dashboard / activity =================
+router.get('/dashboard', (req, res) => {
+  const upcoming = svc.listRaids({ when: 'upcoming', limit: 12 });
+  const mine = all(`SELECT s.raid_id, s.status, s.roster_state, s.group_no, c.name, c.surname FROM signups s JOIN characters c ON c.id = s.character_id WHERE s.user_id = ?`, req.user.id);
+  const myMap = Object.fromEntries(mine.map((m) => [m.raid_id, m]));
+  for (const r of upcoming) r.my_signup = myMap[r.id] || null;
+  const stats = {
+    members: get("SELECT COUNT(*) c FROM users WHERE role != 'pending'").c,
+    characters: get('SELECT COUNT(*) c FROM characters').c,
+    upcoming: upcoming.length,
+    raids_total: get('SELECT COUNT(*) c FROM raids').c,
+  };
+  const classMix = all(`SELECT cl.name, cl.color, COUNT(c.id) n FROM classes cl LEFT JOIN characters c ON c.class_id = cl.id GROUP BY cl.id ORDER BY cl.sort`);
+  res.json({ upcoming, stats, class_mix: classMix, my_characters: svc.listCharacters({ userId: req.user.id }) });
+});
+
+router.get('/activity', (req, res) => {
+  const rows = all(`SELECT a.*, u.display_name, r.title AS raid_title FROM audit_log a
+    LEFT JOIN users u ON u.id = a.user_id LEFT JOIN raids r ON r.id = a.raid_id
+    ORDER BY a.id DESC LIMIT ?`, Math.min(int(req.query.limit) || 30, 200));
+  res.json(rows);
+});
+
+// ================= Armory =================
+router.get('/armory/lookup', wrap(async (req, res) => {
+  const p = armory.parseCharacterInput(req.query.q);
+  const region = p.region || (req.query.region === 'eu' ? 'eu' : req.query.region === 'us' ? 'us' : getSettings().region);
+  if (!p.name) throw new HttpError(400, 'Type a character name.');
+  const base = { name: p.name, surname: p.surname, region, armory_url: armory.armoryUrl(p.name, p.surname, region) };
+  const existing = get('SELECT c.id, c.user_id, u.display_name AS owner FROM characters c LEFT JOIN users u ON u.id = c.user_id WHERE c.name = ? COLLATE NOCASE AND c.surname = ? COLLATE NOCASE AND c.region = ?', p.name, p.surname, region);
+  if (!armory.enabled()) return res.json({ ...base, found: null, configured: false, existing });
+  try {
+    const d = await armory.lookup(p.name, p.surname, region);
+    res.json({ ...d, found: true, configured: true, existing });
+  } catch (e) {
+    res.json({ ...base, found: false, configured: true, error: e.message, existing });
+  }
+}));
+
+// ================= Characters =================
+router.get('/characters', (req, res) => {
+  const scope = req.query.scope === 'all' ? 'all' : 'mine';
+  res.json(scope === 'all' ? svc.listCharacters() : svc.listCharacters({ userId: req.user.id }));
+});
+
+router.post('/characters', requireRole('member'), wrap(async (req, res) => {
+  const b = req.body;
+  let ownerId = req.user.id;
+  if (b.user_id !== undefined && int(b.user_id) !== req.user.id) {
+    if (!hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Only raid leaders can add characters for others.');
+    ownerId = int(b.user_id); // may be null => unclaimed
+  }
+  const c = await svc.createCharacter({
+    ownerId, input: b.input, name: b.name, surname: b.surname, region: b.region || getSettings().region,
+    class_id: int(b.class_id), main_spec_id: int(b.main_spec_id), off_spec_id: int(b.off_spec_id),
+    notes: str(b.notes, 500), is_main: !!b.is_main, lookup: b.lookup !== false, actorId: req.user.id,
+  });
+  res.status(201).json(c);
+}));
+
+function loadOwnChar(req) {
+  const c = get('SELECT * FROM characters WHERE id = ?', int(req.params.id));
+  if (!c) throw new HttpError(404, 'Character not found.');
+  if (c.user_id !== req.user.id && !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'That character is not yours.');
+  return c;
+}
+
+router.patch('/characters/:id', wrap(async (req, res) => {
+  const c = loadOwnChar(req);
+  const b = req.body;
+  const classId = b.class_id !== undefined ? int(b.class_id) : c.class_id;
+  const classChanged = classId !== c.class_id;
+  const main = b.main_spec_id !== undefined ? svc.validSpec(int(b.main_spec_id), classId) : classChanged ? null : c.main_spec_id;
+  const off = b.off_spec_id !== undefined ? svc.validSpec(int(b.off_spec_id), classId) : classChanged ? null : c.off_spec_id;
+  let ownerId = c.user_id;
+  if (b.user_id !== undefined && hasRole(req.user, 'raid_leader')) ownerId = int(b.user_id);
+  tx(() => {
+    run('UPDATE characters SET class_id = ?, main_spec_id = ?, off_spec_id = ?, notes = ?, user_id = ? WHERE id = ?',
+      classId, main, off, b.notes !== undefined ? str(b.notes, 500) : c.notes, ownerId, c.id);
+    if (b.is_main && ownerId) {
+      run('UPDATE characters SET is_main = 0 WHERE user_id = ?', ownerId);
+      run('UPDATE characters SET is_main = 1 WHERE id = ?', c.id);
+    }
+    // Keep open signups' spec in sync if it is no longer valid for the class
+    if (classChanged) run('UPDATE signups SET spec_id = ? WHERE character_id = ?', main, c.id);
+  });
+  res.json(svc.getCharacter(c.id));
+}));
+
+router.post('/characters/:id/sync', wrap(async (req, res) => {
+  loadOwnChar(req);
+  res.json(await svc.syncCharacter(int(req.params.id)));
+}));
+
+router.delete('/characters/:id', (req, res) => {
+  const c = loadOwnChar(req);
+  run('DELETE FROM characters WHERE id = ?', c.id);
+  audit(req.user.id, 'character.delete', `${c.name} ${c.surname}`.trim());
+  res.json({ ok: true });
+});
+
+// ================= Users (admin) =================
+router.get('/users', requireRole('member'), (req, res) => {
+  const users = all(`SELECT u.*, (SELECT COUNT(*) FROM characters c WHERE c.user_id = u.id) AS char_count FROM users u ORDER BY
+    CASE u.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'raid_leader' THEN 2 WHEN 'member' THEN 3 ELSE 4 END, u.display_name`);
+  res.json(users.map((u) => ({ ...publicUser(u), char_count: u.char_count })));
+});
+
+router.patch('/users/:id', requireRole('admin'), wrap(async (req, res) => {
+  const target = get('SELECT * FROM users WHERE id = ?', int(req.params.id));
+  if (!target) throw new HttpError(404, 'User not found.');
+  const me = req.user;
+  const isOwner = me.role === 'owner';
+  if (req.body.role !== undefined) {
+    const role = String(req.body.role);
+    if (!auth.ROLES.includes(role)) throw new HttpError(400, 'Unknown role.');
+    if (target.id === me.id) throw new HttpError(400, 'You cannot change your own role.');
+    // Admins can manage pending/member/raid_leader; only the owner can grant or revoke admin/owner.
+    if (!isOwner && (auth.RANK[target.role] >= auth.RANK.admin || auth.RANK[role] >= auth.RANK.admin)) {
+      throw new HttpError(403, 'Only the guild owner can grant or change admin roles.');
+    }
+    tx(() => {
+      if (role === 'owner') run("UPDATE users SET role = 'admin' WHERE id = ?", me.id); // transfer ownership
+      run('UPDATE users SET role = ? WHERE id = ?', role, target.id);
+    });
+    audit(me.id, 'user.role', `${target.display_name}: ${target.role} → ${role}`);
+  }
+  if (req.body.display_name) run('UPDATE users SET display_name = ? WHERE id = ?', str(req.body.display_name, 48), target.id);
+  if (req.body.reset_password) {
+    if (!isOwner && auth.RANK[target.role] >= auth.RANK.admin) throw new HttpError(403, 'Only the owner can reset an admin password.');
+    if (String(req.body.reset_password).length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
+    run('UPDATE users SET password_hash = ? WHERE id = ?', auth.hashPassword(String(req.body.reset_password)), target.id);
+    run('DELETE FROM sessions WHERE user_id = ?', target.id);
+  }
+  res.json(publicUser(get('SELECT * FROM users WHERE id = ?', target.id)));
+}));
+
+router.delete('/users/:id', requireRole('admin'), (req, res) => {
+  const target = get('SELECT * FROM users WHERE id = ?', int(req.params.id));
+  if (!target) throw new HttpError(404, 'User not found.');
+  if (target.id === req.user.id) throw new HttpError(400, 'You cannot remove yourself.');
+  if (target.role === 'owner' || (target.role === 'admin' && req.user.role !== 'owner')) throw new HttpError(403, 'You cannot remove that account.');
+  run('DELETE FROM users WHERE id = ?', target.id);
+  audit(req.user.id, 'user.delete', target.display_name);
+  res.json({ ok: true });
+});
+
+// ================= Raids =================
+router.get('/raids', (req, res) => {
+  const when = ['upcoming', 'past', 'all'].includes(req.query.when) ? req.query.when : 'upcoming';
+  const raids = svc.listRaids({ when, limit: 200 });
+  const mine = Object.fromEntries(all('SELECT raid_id, status, roster_state FROM signups WHERE user_id = ?', req.user.id).map((m) => [m.raid_id, m]));
+  raids.forEach((r) => { r.my_signup = mine[r.id] || null; });
+  res.json(raids);
+});
+
+function raidFields(b, raid = {}) {
+  const inst = b.instance_id !== undefined ? get('SELECT * FROM instances WHERE id = ?', int(b.instance_id)) : null;
+  const size = int(b.size) ?? raid.size ?? inst?.size ?? 40;
+  const f = {
+    title: str(b.title, 100) ?? raid.title ?? inst?.name,
+    instance_id: b.instance_id !== undefined ? int(b.instance_id) : raid.instance_id ?? null,
+    starts_at: b.starts_at ? new Date(b.starts_at).toISOString() : raid.starts_at,
+    duration_min: int(b.duration_min) ?? raid.duration_min ?? 180,
+    size: Math.min(Math.max(size, 5), 40),
+    target_tanks: int(b.target_tanks) ?? raid.target_tanks ?? (size >= 40 ? 4 : size >= 20 ? 3 : 2),
+    target_healers: int(b.target_healers) ?? raid.target_healers ?? (size >= 40 ? 10 : size >= 20 ? 5 : 3),
+    target_dps: int(b.target_dps) ?? raid.target_dps ?? null,
+    description: b.description !== undefined ? str(b.description, 4000) : raid.description ?? null,
+    signups_close_min: int(b.signups_close_min) ?? raid.signups_close_min ?? 0,
+    discord_channel_id: b.discord_channel_id !== undefined ? (str(b.discord_channel_id, 32) || null) : raid.discord_channel_id ?? null,
+  };
+  if (f.target_dps == null) f.target_dps = Math.max(0, f.size - f.target_tanks - f.target_healers);
+  if (!f.title) throw new HttpError(400, 'Give the raid a title.');
+  if (!f.starts_at || Number.isNaN(new Date(f.starts_at).getTime())) throw new HttpError(400, 'Pick a valid start time.');
+  if (f.discord_channel_id && !/^\d{5,25}$/.test(f.discord_channel_id)) throw new HttpError(400, 'Discord channel ID should be a number (right-click the channel → Copy Channel ID).');
+  return f;
+}
+
+router.post('/raids', requireRole('raid_leader'), (req, res) => {
+  const f = raidFields(req.body);
+  const repeat = Math.min(Math.max(int(req.body.repeat_weeks) || 1, 1), 12);
+  const post = req.body.post_to_discord ? 1 : 0;
+  const ids = tx(() => {
+    const out = [];
+    for (let w = 0; w < repeat; w++) {
+      const start = new Date(new Date(f.starts_at).getTime() + w * 7 * 864e5).toISOString();
+      const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, discord_post, created_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, f.title, f.instance_id, start, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps,
+        f.description, f.signups_close_min, f.discord_channel_id, post, req.user.id);
+      out.push(Number(r.lastInsertRowid));
+      audit(req.user.id, 'raid.create', f.title, out[out.length - 1]);
+    }
+    return out;
+  });
+  res.status(201).json({ ids, raid: svc.getRaid(ids[0]) });
+});
+
+router.get('/raids/:id', (req, res) => {
+  const raid = svc.getRaid(int(req.params.id));
+  if (!raid) throw new HttpError(404, 'Raid not found.');
+  raid.can_manage = isRaidManager(req.user, raid);
+  raid.signups_open = svc.signupsOpen(raid);
+  res.json(raid);
+});
+
+router.patch('/raids/:id', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const f = raidFields(req.body, raid);
+  const status = req.body.status && ['open', 'locked', 'completed', 'cancelled'].includes(req.body.status) ? req.body.status : raid.status;
+  run(`UPDATE raids SET title=?, instance_id=?, starts_at=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, description=?, signups_close_min=?, discord_channel_id=?, status=? WHERE id = ?`,
+    f.title, f.instance_id, f.starts_at, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps, f.description, f.signups_close_min, f.discord_channel_id, status, raid.id);
+  bumpRaid(raid.id);
+  audit(req.user.id, status !== raid.status ? `raid.${status}` : 'raid.update', f.title, raid.id);
+  res.json(svc.getRaid(raid.id));
+});
+
+router.delete('/raids/:id', (req, res) => {
+  const raid = loadRaid(req);
+  if (!(hasRole(req.user, 'raid_leader') || raid.created_by === req.user.id)) throw new HttpError(403, 'Only raid leaders can delete raids.');
+  run('DELETE FROM raids WHERE id = ?', raid.id);
+  const channel = raid.discord_channel_id || getSettings().discord_channel_id;
+  if (raid.discord_message_id && channel) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', channel, raid.discord_message_id);
+  audit(req.user.id, 'raid.delete', raid.title);
+  res.json({ ok: true, discord_message_id: raid.discord_message_id });
+});
+
+router.post('/raids/:id/duplicate', requireRole('raid_leader'), (req, res) => {
+  const raid = loadRaid(req);
+  const start = new Date(new Date(raid.starts_at).getTime() + 7 * 864e5).toISOString();
+  const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, created_by)
+    SELECT title, instance_id, ?, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, ? FROM raids WHERE id = ?`, start, req.user.id, raid.id);
+  res.status(201).json(svc.getRaid(Number(r.lastInsertRowid)));
+});
+
+// Raid co-managers: lets admins/raid leaders authorise any member to manage a single raid
+router.post('/raids/:id/managers', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const u = get('SELECT * FROM users WHERE id = ?', int(req.body.user_id));
+  if (!u) throw new HttpError(404, 'User not found.');
+  run('INSERT OR IGNORE INTO raid_managers (raid_id, user_id) VALUES (?,?)', raid.id, u.id);
+  audit(req.user.id, 'raid.manager.add', u.display_name, raid.id);
+  res.json(svc.getRaid(raid.id).managers);
+});
+router.delete('/raids/:id/managers/:userId', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  run('DELETE FROM raid_managers WHERE raid_id = ? AND user_id = ?', raid.id, int(req.params.userId));
+  res.json(svc.getRaid(raid.id).managers);
+});
+
+// Signups
+router.post('/raids/:id/signup', requireRole('member'), (req, res) => {
+  const raid = loadRaid(req);
+  res.json(svc.signUp({
+    raidId: raid.id, user: req.user, characterId: int(req.body.character_id), specId: int(req.body.spec_id),
+    status: req.body.status || 'signed', note: str(req.body.note, 200), source: 'web',
+  }));
+});
+router.delete('/raids/:id/signup', (req, res) => {
+  const raid = loadRaid(req);
+  res.json(svc.withdraw({ raidId: raid.id, userId: req.user.id }));
+});
+// Manager adds any character
+router.post('/raids/:id/signups', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const c = get('SELECT * FROM characters WHERE id = ?', int(req.body.character_id));
+  if (!c) throw new HttpError(404, 'Character not found.');
+  const owner = c.user_id ? get('SELECT * FROM users WHERE id = ?', c.user_id) : req.user;
+  res.json(svc.signUp({ raidId: raid.id, user: owner, characterId: c.id, specId: int(req.body.spec_id), status: req.body.status || 'signed', source: 'manager', asManager: true }));
+});
+
+router.patch('/signups/:id', (req, res) => {
+  const s = get('SELECT * FROM signups WHERE id = ?', int(req.params.id));
+  if (!s) throw new HttpError(404, 'Signup not found.');
+  const raid = get('SELECT * FROM raids WHERE id = ?', s.raid_id);
+  const manager = isRaidManager(req.user, raid);
+  const own = s.user_id === req.user.id;
+  if (!manager && !own) throw new HttpError(403, 'Not allowed.');
+  const b = req.body;
+  const upd = {};
+  if (b.status !== undefined) {
+    if (!svc.STATUSES.includes(b.status)) throw new HttpError(400, 'Invalid status.');
+    upd.status = b.status;
+  }
+  if (b.spec_id !== undefined) {
+    const char = get('SELECT * FROM characters WHERE id = ?', s.character_id);
+    upd.spec_id = svc.validSpec(int(b.spec_id), char.class_id);
+  }
+  if (b.note !== undefined) upd.note = str(b.note, 200);
+  if (manager) {
+    if (b.roster_state !== undefined) {
+      if (!['pending', 'roster', 'bench'].includes(b.roster_state)) throw new HttpError(400, 'Invalid roster state.');
+      upd.roster_state = b.roster_state;
+      if (b.roster_state !== 'roster') { upd.group_no = null; upd.position = null; }
+    }
+    if (b.group_no !== undefined && (upd.roster_state ?? s.roster_state) === 'roster') upd.group_no = int(b.group_no);
+    if (b.position !== undefined && (upd.roster_state ?? s.roster_state) === 'roster') upd.position = int(b.position);
+  } else if (!svc.signupsOpen(raid)) throw new HttpError(409, 'Signups are closed; ask a raid manager to change it.');
+  const keys = Object.keys(upd);
+  if (keys.length) {
+    run(`UPDATE signups SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`, ...keys.map((k) => upd[k]), s.id);
+    bumpRaid(s.raid_id);
+  }
+  res.json(svc.getRaid(s.raid_id));
+});
+
+// Bulk roster layout save: [{id, roster_state, group_no, position}]
+router.put('/raids/:id/roster', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const items = Array.isArray(req.body.items) ? req.body.items : [];
+  tx(() => {
+    const st = 'UPDATE signups SET roster_state = ?, group_no = ?, position = ? WHERE id = ? AND raid_id = ?';
+    for (const it of items) {
+      const state = ['pending', 'roster', 'bench'].includes(it.roster_state) ? it.roster_state : 'pending';
+      run(st, state, state === 'roster' ? int(it.group_no) : null, state === 'roster' ? int(it.position) : null, int(it.id), raid.id);
+    }
+    bumpRaid(raid.id);
+  });
+  res.json(svc.getRaid(raid.id));
+});
+
+router.delete('/signups/:id', (req, res) => {
+  const s = get('SELECT * FROM signups WHERE id = ?', int(req.params.id));
+  if (!s) throw new HttpError(404, 'Signup not found.');
+  const raid = get('SELECT * FROM raids WHERE id = ?', s.raid_id);
+  if (!isRaidManager(req.user, raid) && s.user_id !== req.user.id) throw new HttpError(403, 'Not allowed.');
+  run('DELETE FROM signups WHERE id = ?', s.id);
+  bumpRaid(s.raid_id);
+  res.json(svc.getRaid(s.raid_id));
+});
+
+router.post('/raids/:id/autofill', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  audit(req.user.id, 'roster.autofill', null, raid.id);
+  res.json(svc.autofill(raid.id));
+});
+router.post('/raids/:id/roster/clear', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  run("UPDATE signups SET roster_state = 'pending', group_no = NULL, position = NULL WHERE raid_id = ?", raid.id);
+  bumpRaid(raid.id);
+  res.json(svc.getRaid(raid.id));
+});
+router.post('/raids/:id/discord', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  if (!process.env.BOT_API_TOKEN) throw new HttpError(400, 'The Discord bot is not configured on this server.');
+  const channel = raid.discord_channel_id || getSettings().discord_channel_id;
+  if (!channel) throw new HttpError(400, 'Set a Discord channel on the raid or a default channel in Settings first.');
+  run('UPDATE raids SET discord_post = 1 WHERE id = ?', raid.id);
+  if (req.body.repost) run('UPDATE raids SET discord_message_id = NULL WHERE id = ?', raid.id);
+  bumpRaid(raid.id);
+  res.json({ ok: true });
+});
+
+// ================= Admin: settings, classes, specs, instances =================
+router.put('/settings', requireRole('admin'), (req, res) => {
+  const allowed = ['guild_name', 'region', 'registration', 'discord_channel_id'];
+  for (const k of allowed) if (req.body[k] !== undefined) {
+    let v = str(req.body[k], 100);
+    if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');
+    if (k === 'registration' && !['open', 'approval', 'closed'].includes(v)) throw new HttpError(400, 'Invalid registration mode.');
+    setSetting(k, v);
+  }
+  audit(req.user.id, 'settings.update', null);
+  res.json(getSettings());
+});
+
+router.post('/classes', requireRole('admin'), (req, res) => {
+  const name = str(req.body.name, 40);
+  if (!name) throw new HttpError(400, 'Name required.');
+  const r = run('INSERT INTO classes (name, color, sort) VALUES (?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM classes))', name, str(req.body.color, 9) || '#cccccc');
+  res.status(201).json(get('SELECT * FROM classes WHERE id = ?', r.lastInsertRowid));
+});
+router.patch('/classes/:id', requireRole('admin'), (req, res) => {
+  const c = get('SELECT * FROM classes WHERE id = ?', int(req.params.id));
+  if (!c) throw new HttpError(404, 'Class not found.');
+  run('UPDATE classes SET name = ?, color = ? WHERE id = ?', str(req.body.name, 40) || c.name, str(req.body.color, 9) || c.color, c.id);
+  res.json(get('SELECT * FROM classes WHERE id = ?', c.id));
+});
+router.delete('/classes/:id', requireRole('admin'), (req, res) => {
+  run('DELETE FROM classes WHERE id = ?', int(req.params.id));
+  res.json({ ok: true });
+});
+const ROLES4 = ['tank', 'healer', 'melee', 'ranged'];
+router.post('/specs', requireRole('admin'), (req, res) => {
+  const name = str(req.body.name, 40);
+  if (!name || !ROLES4.includes(req.body.role)) throw new HttpError(400, 'Spec needs a name and a role.');
+  if (!get('SELECT 1 FROM classes WHERE id = ?', int(req.body.class_id))) throw new HttpError(400, 'Unknown class.');
+  const r = run('INSERT INTO specs (class_id, name, role) VALUES (?,?,?)', int(req.body.class_id), name, req.body.role);
+  res.status(201).json(get('SELECT * FROM specs WHERE id = ?', r.lastInsertRowid));
+});
+router.patch('/specs/:id', requireRole('admin'), (req, res) => {
+  const s = get('SELECT * FROM specs WHERE id = ?', int(req.params.id));
+  if (!s) throw new HttpError(404, 'Spec not found.');
+  const role = req.body.role && ROLES4.includes(req.body.role) ? req.body.role : s.role;
+  run('UPDATE specs SET name = ?, role = ? WHERE id = ?', str(req.body.name, 40) || s.name, role, s.id);
+  res.json(get('SELECT * FROM specs WHERE id = ?', s.id));
+});
+router.delete('/specs/:id', requireRole('admin'), (req, res) => {
+  run('DELETE FROM specs WHERE id = ?', int(req.params.id));
+  res.json({ ok: true });
+});
+router.post('/instances', requireRole('admin'), (req, res) => {
+  const name = str(req.body.name, 60);
+  if (!name) throw new HttpError(400, 'Name required.');
+  const r = run('INSERT INTO instances (name, short, size, sort) VALUES (?,?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM instances))', name, str(req.body.short, 10), Math.min(Math.max(int(req.body.size) || 40, 5), 40));
+  res.status(201).json(get('SELECT * FROM instances WHERE id = ?', r.lastInsertRowid));
+});
+router.patch('/instances/:id', requireRole('admin'), (req, res) => {
+  const i = get('SELECT * FROM instances WHERE id = ?', int(req.params.id));
+  if (!i) throw new HttpError(404, 'Instance not found.');
+  run('UPDATE instances SET name = ?, short = ?, size = ? WHERE id = ?', str(req.body.name, 60) || i.name, str(req.body.short, 10) ?? i.short, int(req.body.size) || i.size, i.id);
+  res.json(get('SELECT * FROM instances WHERE id = ?', i.id));
+});
+router.delete('/instances/:id', requireRole('admin'), (req, res) => {
+  run('DELETE FROM instances WHERE id = ?', int(req.params.id));
+  res.json({ ok: true });
+});
+
+module.exports = router;

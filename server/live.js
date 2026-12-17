@@ -1,0 +1,418 @@
+'use strict';
+// Live strategy boards: real-time shared maps (Server-Sent Events), saved strategies and backdrop images.
+//
+// Anyone (signed in or not) can list and watch live boards. Viewers can ask to draw; the board owner
+// approves or denies. Each browser tab identifies itself with a random "client key" it keeps for the tab.
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const express = require('express');
+const { all, get, run, DATA_DIR } = require('./db');
+const { hasRole } = require('./auth');
+
+const router = express.Router();
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+class HttpError extends Error { constructor(s, m) { super(m); this.status = s; } }
+const int = (v) => (v === undefined || v === null || v === '' ? null : Number.parseInt(v, 10));
+const str = (v, max = 200) => (v == null ? '' : String(v).slice(0, max).trim());
+const rid = () => crypto.randomBytes(6).toString('hex');
+const hashKey = (k) => crypto.createHash('sha256').update(String(k)).digest('hex').slice(0, 12);
+
+const BUILTIN = [
+  { key: 'builtin:onyxia', name: "Onyxia's Lair (stylised)", match: 'ony' },
+  { key: 'builtin:barrow', name: 'Barrow Deeps (stylised)', match: 'barrow' },
+  { key: 'builtin:hyjal', name: 'Hyjal Summit (stylised)', match: 'hyjal' },
+  { key: 'builtin:arena', name: 'Open arena', match: '' },
+  { key: 'builtin:grid', name: 'Blank grid', match: '' },
+];
+const TOKEN_TYPES = new Set(['boss', 'add', 'tank', 'healer', 'melee', 'ranged', 'skull', 'cross', 'square', 'moon', 'triangle', 'diamond', 'circle', 'star', 'text']);
+const COLORS = /^#[0-9a-f]{6}$/i;
+const LIMITS = { tokens: 300, strokes: 1500, points: 3000 };
+
+function backdropUrl(key) {
+  if (!key) return '/img/maps/arena.svg';
+  if (key.startsWith('builtin:')) return `/img/maps/${key.slice(8).replace(/[^a-z]/g, '')}.svg`;
+  if (key.startsWith('upload:')) {
+    const b = get('SELECT filename FROM backdrops WHERE id = ?', int(key.slice(7)));
+    return b ? `/uploads/${b.filename}` : '/img/maps/arena.svg';
+  }
+  return '/img/maps/arena.svg';
+}
+
+// ---------- Sanitising board data ----------
+const clamp = (n) => Math.min(1.2, Math.max(-0.2, Math.round(Number(n) * 10000) / 10000 || 0));
+function cleanToken(t) {
+  if (!t || !TOKEN_TYPES.has(t.type)) throw new HttpError(400, 'Bad token.');
+  return { id: str(t.id, 24) || rid(), type: t.type, x: clamp(t.x), y: clamp(t.y), label: str(t.label, 40), size: Math.min(3, Math.max(0.5, Number(t.size) || 1)) };
+}
+function cleanStroke(s) {
+  if (!s || !Array.isArray(s.points) || s.points.length < 1) throw new HttpError(400, 'Bad stroke.');
+  return {
+    id: str(s.id, 24) || rid(),
+    color: COLORS.test(s.color) ? s.color : '#ff4d4d',
+    width: Math.min(24, Math.max(1, Number(s.width) || 4)),
+    arrow: !!s.arrow,
+    points: s.points.slice(0, LIMITS.points).map((p) => [clamp(p[0]), clamp(p[1])]),
+  };
+}
+function cleanData(d) {
+  const tokens = (Array.isArray(d?.tokens) ? d.tokens : []).slice(0, LIMITS.tokens).map(cleanToken);
+  const strokes = (Array.isArray(d?.strokes) ? d.strokes : []).slice(0, LIMITS.strokes).map(cleanStroke);
+  return { tokens, strokes };
+}
+
+// ---------- Live sessions (in memory) ----------
+const boards = new Map(); // id -> board
+let nextId = 1;
+
+function newBoard({ owner, title, instanceId, backdrop, data, strategyId }) {
+  const id = String(nextId++) + rid().slice(0, 4);
+  const inst = instanceId ? get('SELECT * FROM instances WHERE id = ?', instanceId) : null;
+  const b = {
+    id, title: title || (inst ? `${inst.name} plan` : 'Strategy plan'), instance_id: inst?.id || null, instance_name: inst?.name || null,
+    owner_id: owner.id, owner_name: owner.display_name, backdrop: backdrop || 'builtin:arena', strategy_id: strategyId || null,
+    tokens: new Map(), strokes: [], editors: new Map(), // keyHash -> name
+    requests: new Map(), // keyHash -> {name, at}
+    clients: new Set(), history: [], version: 0,
+    created_at: Date.now(), last_activity: Date.now(), owner_seen: Date.now(),
+  };
+  for (const t of data?.tokens || []) b.tokens.set(t.id, t);
+  b.strokes = data?.strokes || [];
+  boards.set(id, b);
+  return b;
+}
+
+function snapshot(b) {
+  return { tokens: [...b.tokens.values()], strokes: b.strokes };
+}
+function publicInfo(b) {
+  const viewers = new Set([...b.clients].map((c) => c.keyHash)).size;
+  return {
+    id: b.id, title: b.title, instance_id: b.instance_id, instance_name: b.instance_name, owner_id: b.owner_id, owner_name: b.owner_name,
+    backdrop: b.backdrop, backdrop_url: backdropUrl(b.backdrop), strategy_id: b.strategy_id, viewers,
+    editors: [...b.editors.entries()].map(([k, name]) => ({ id: k, name })),
+    requests: [...b.requests.entries()].map(([k, r]) => ({ id: k, name: r.name })),
+    owner_online: [...b.clients].some((c) => c.isOwner), created_at: new Date(b.created_at).toISOString(),
+    token_count: b.tokens.size, stroke_count: b.strokes.length,
+  };
+}
+
+function send(client, event, data) {
+  try { client.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* closed */ }
+}
+function broadcast(b, event, data) { for (const c of b.clients) send(c, event, data); }
+function broadcastMeta(b) {
+  const info = publicInfo(b);
+  for (const c of b.clients) send(c, 'meta', { ...info, you: roleFor(b, c.keyHash, c.isOwner) });
+}
+function roleFor(b, keyHash, isOwner) {
+  if (isOwner) return 'owner';
+  if (b.editors.has(keyHash)) return 'editor';
+  if (b.requests.has(keyHash)) return 'requested';
+  return 'viewer';
+}
+
+function getBoard(id) {
+  const b = boards.get(String(id));
+  if (!b) throw new HttpError(404, 'That live board has ended.');
+  return b;
+}
+const isOwner = (req, b) => !!req.user && (req.user.id === b.owner_id || hasRole(req.user, 'admin'));
+
+// Apply one op; returns list of events to broadcast and pushes undo info into history.
+function applyOp(b, op, authorHash, authorName) {
+  const out = [];
+  const record = (undo) => { b.history.push({ author: authorHash, undo }); if (b.history.length > 400) b.history.shift(); };
+  switch (op.t) {
+    case 'token.upsert': {
+      const t = cleanToken(op.token);
+      const prev = b.tokens.get(t.id);
+      if (!prev && b.tokens.size >= LIMITS.tokens) throw new HttpError(400, 'Too many tokens on this board.');
+      b.tokens.set(t.id, t);
+      out.push({ t: 'token.upsert', token: t });
+      if (!prev) record([{ t: 'token.remove', id: t.id }]);
+      else if (op.final && op.from) record([{ t: 'token.upsert', token: { ...prev, x: clamp(op.from.x), y: clamp(op.from.y) } }]);
+      else if (op.final && (prev.label !== t.label || prev.size !== t.size)) record([{ t: 'token.upsert', token: prev }]);
+      break;
+    }
+    case 'token.remove': {
+      const prev = b.tokens.get(String(op.id));
+      if (!prev) break;
+      b.tokens.delete(prev.id);
+      out.push({ t: 'token.remove', id: prev.id });
+      record([{ t: 'token.upsert', token: prev }]);
+      break;
+    }
+    case 'stroke.add': {
+      if (b.strokes.length >= LIMITS.strokes) throw new HttpError(400, 'Too many drawings. Clear some first.');
+      const s = cleanStroke(op.stroke);
+      b.strokes = b.strokes.filter((x) => x.id !== s.id).concat(s);
+      out.push({ t: 'stroke.add', stroke: s });
+      record([{ t: 'stroke.remove', id: s.id }]);
+      break;
+    }
+    case 'stroke.remove': {
+      const prev = b.strokes.find((x) => x.id === String(op.id));
+      if (!prev) break;
+      b.strokes = b.strokes.filter((x) => x.id !== prev.id);
+      out.push({ t: 'stroke.remove', id: prev.id });
+      record([{ t: 'stroke.add', stroke: prev }]);
+      break;
+    }
+    case 'clear': {
+      const prev = snapshot(b);
+      b.strokes = [];
+      if (op.what === 'all') b.tokens.clear();
+      out.push({ t: 'reset', state: snapshot(b) });
+      record([{ t: 'reset', state: prev }]);
+      break;
+    }
+    case 'background': {
+      const key = str(op.backdrop, 40);
+      if (!/^(builtin:[a-z]+|upload:\d+)$/.test(key)) throw new HttpError(400, 'Bad backdrop.');
+      const prev = b.backdrop;
+      b.backdrop = key;
+      out.push({ t: 'background', backdrop: key, url: backdropUrl(key) });
+      record([{ t: 'background', backdrop: prev }]);
+      break;
+    }
+    case 'reset': {
+      const d = cleanData(op.state);
+      b.tokens = new Map(d.tokens.map((t) => [t.id, t]));
+      b.strokes = d.strokes;
+      out.push({ t: 'reset', state: snapshot(b) });
+      break;
+    }
+    case 'undo': {
+      let idx = -1;
+      for (let i = b.history.length - 1; i >= 0; i--) if (b.history[i].author === authorHash) { idx = i; break; }
+      if (idx < 0) break;
+      const [h] = b.history.splice(idx, 1);
+      for (const u of h.undo) {
+        // apply the inverse without recording it in history
+        const len = b.history.length;
+        out.push(...applyOp(b, u, authorHash, authorName));
+        b.history.length = len;
+      }
+      break;
+    }
+    default: throw new HttpError(400, 'Unknown action.');
+  }
+  return out;
+}
+
+// Housekeeping: end boards that nobody has used for a while
+setInterval(() => {
+  const now = Date.now();
+  for (const b of boards.values()) {
+    const ownerOnline = [...b.clients].some((c) => c.isOwner);
+    if (ownerOnline) b.owner_seen = now;
+    if (now - b.owner_seen > 20 * 60e3 || now - b.last_activity > 6 * 3600e3) endBoard(b, 'The owner left, so this board has ended.');
+  }
+}, 60e3).unref();
+// Keep SSE connections alive through proxies
+setInterval(() => { for (const b of boards.values()) for (const c of b.clients) { try { c.res.write(': ping\n\n'); } catch { /* */ } } }, 25e3).unref();
+
+function endBoard(b, reason = 'The owner ended this board.') {
+  broadcast(b, 'end', { reason });
+  for (const c of b.clients) { try { c.res.end(); } catch { /* */ } }
+  boards.delete(b.id);
+}
+
+// ================= Routes: live boards =================
+router.get('/live', (req, res) => {
+  res.json([...boards.values()].sort((a, b) => b.created_at - a.created_at).map(publicInfo));
+});
+
+router.post('/live', (req, res) => {
+  if (!req.user || !hasRole(req.user, 'member')) throw new HttpError(401, 'Sign in to start a board.');
+  const mine = [...boards.values()].filter((b) => b.owner_id === req.user.id);
+  if (mine.length >= 3) throw new HttpError(409, 'You already have 3 live boards open. End one first.');
+  let data = { tokens: [], strokes: [] };
+  let backdrop = str(req.body.backdrop, 40) || null;
+  let instanceId = int(req.body.instance_id);
+  let title = str(req.body.title, 80);
+  let strategyId = null;
+  if (req.body.strategy_id) {
+    const s = get('SELECT * FROM strategies WHERE id = ?', int(req.body.strategy_id));
+    if (!s) throw new HttpError(404, 'Strategy not found.');
+    data = cleanData(JSON.parse(s.data));
+    backdrop = s.backdrop; instanceId = s.instance_id; title = title || s.name; strategyId = s.id;
+  }
+  if (!backdrop) {
+    const inst = instanceId ? get('SELECT * FROM instances WHERE id = ?', instanceId) : null;
+    const n = `${inst?.short || ''} ${inst?.name || ''}`.toLowerCase();
+    backdrop = (BUILTIN.find((x) => x.match && n.includes(x.match)) || BUILTIN[3]).key;
+  }
+  const b = newBoard({ owner: req.user, title, instanceId, backdrop, data, strategyId });
+  if (req.body.key) b.ownerKeyHash = hashKey(req.body.key);
+  res.status(201).json(publicInfo(b));
+});
+
+router.get('/live/:id', (req, res) => {
+  const b = getBoard(req.params.id);
+  res.json({ ...publicInfo(b), state: snapshot(b) });
+});
+
+router.get('/live/:id/stream', (req, res) => {
+  const b = getBoard(req.params.id);
+  const key = str(req.query.k, 80);
+  if (key.length < 16) throw new HttpError(400, 'Missing client key.');
+  const client = { res, keyHash: hashKey(key), isOwner: isOwner(req, b), name: req.user?.display_name || str(req.query.n, 24) || 'Guest' };
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write('retry: 3000\n\n');
+  b.clients.add(client);
+  send(client, 'state', { ...publicInfo(b), you: roleFor(b, client.keyHash, client.isOwner), state: snapshot(b) });
+  broadcastMeta(b);
+  req.on('close', () => { b.clients.delete(client); if (boards.has(b.id)) broadcastMeta(b); });
+});
+
+router.post('/live/:id/request', (req, res) => {
+  const b = getBoard(req.params.id);
+  const key = str(req.body.key, 80);
+  if (key.length < 16) throw new HttpError(400, 'Missing client key.');
+  const name = req.user?.display_name || str(req.body.name, 24);
+  if (!name) throw new HttpError(400, 'Enter a name so the owner knows who is asking.');
+  const kh = hashKey(key);
+  if (!b.editors.has(kh)) b.requests.set(kh, { name: req.user ? name : `${name} (guest)`, at: Date.now() });
+  broadcastMeta(b);
+  res.json({ ok: true });
+});
+
+router.post('/live/:id/approve', (req, res) => {
+  const b = getBoard(req.params.id);
+  if (!isOwner(req, b)) throw new HttpError(403, 'Only the board owner can approve.');
+  const r = b.requests.get(String(req.body.id));
+  if (r) { b.editors.set(String(req.body.id), r.name); b.requests.delete(String(req.body.id)); }
+  broadcastMeta(b);
+  res.json({ ok: true });
+});
+router.post('/live/:id/deny', (req, res) => {
+  const b = getBoard(req.params.id);
+  if (!isOwner(req, b)) throw new HttpError(403, 'Only the board owner can do that.');
+  b.requests.delete(String(req.body.id));
+  b.editors.delete(String(req.body.id));
+  broadcastMeta(b);
+  res.json({ ok: true });
+});
+
+router.post('/live/:id/ops', (req, res) => {
+  const b = getBoard(req.params.id);
+  const key = str(req.body.key, 80);
+  const kh = hashKey(key);
+  const owner = isOwner(req, b);
+  if (!owner && !b.editors.has(kh)) throw new HttpError(403, 'Ask the owner for permission to draw.');
+  const name = owner ? (req.user.display_name) : b.editors.get(kh);
+  const ops = Array.isArray(req.body.ops) ? req.body.ops.slice(0, 50) : [];
+  const events = [];
+  for (const op of ops) events.push(...applyOp(b, op, kh, name));
+  if (events.length) {
+    b.version++;
+    b.last_activity = Date.now();
+    broadcast(b, 'ops', { by: kh, name, ops: events, v: b.version });
+  }
+  res.json({ ok: true, v: b.version });
+});
+
+router.patch('/live/:id', (req, res) => {
+  const b = getBoard(req.params.id);
+  if (!isOwner(req, b)) throw new HttpError(403, 'Only the board owner can do that.');
+  if (req.body.title) b.title = str(req.body.title, 80);
+  broadcastMeta(b);
+  res.json(publicInfo(b));
+});
+
+router.delete('/live/:id', (req, res) => {
+  const b = getBoard(req.params.id);
+  if (!isOwner(req, b)) throw new HttpError(403, 'Only the board owner can end it.');
+  endBoard(b);
+  res.json({ ok: true });
+});
+
+// Save the live board as a strategy (new, or overwrite the one it was loaded from)
+router.post('/live/:id/save', (req, res) => {
+  const b = getBoard(req.params.id);
+  if (!req.user || !hasRole(req.user, 'member')) throw new HttpError(401, 'Sign in to save strategies.');
+  if (!isOwner(req, b) && !b.editors.has(hashKey(req.body.key))) throw new HttpError(403, 'Only the owner or approved drawers can save.');
+  const name = str(req.body.name, 80) || b.title;
+  const data = JSON.stringify(snapshot(b));
+  let id = int(req.body.overwrite) ? b.strategy_id : null;
+  if (id) {
+    const s = get('SELECT * FROM strategies WHERE id = ?', id);
+    if (!s || (s.created_by !== req.user.id && !hasRole(req.user, 'raid_leader'))) id = null;
+  }
+  if (id) run("UPDATE strategies SET name = ?, instance_id = ?, backdrop = ?, data = ?, updated_at = datetime('now') WHERE id = ?", name, b.instance_id, b.backdrop, data, id);
+  else id = Number(run('INSERT INTO strategies (name, instance_id, backdrop, data, created_by) VALUES (?,?,?,?,?)', name, b.instance_id, b.backdrop, data, req.user.id).lastInsertRowid);
+  b.strategy_id = id; b.title = name;
+  broadcastMeta(b);
+  res.json({ id, name });
+});
+
+// ================= Saved strategies =================
+router.get('/strategies', (req, res) => {
+  const rows = all(`SELECT s.id, s.name, s.instance_id, s.backdrop, s.created_by, s.updated_at, s.data, i.name AS instance_name, u.display_name AS author
+    FROM strategies s LEFT JOIN instances i ON i.id = s.instance_id LEFT JOIN users u ON u.id = s.created_by ORDER BY i.sort, s.updated_at DESC`);
+  res.json(rows.map((r) => {
+    const d = JSON.parse(r.data);
+    delete r.data;
+    return { ...r, backdrop_url: backdropUrl(r.backdrop), token_count: d.tokens.length, stroke_count: d.strokes.length };
+  }));
+});
+router.get('/strategies/:id', (req, res) => {
+  const s = get('SELECT * FROM strategies WHERE id = ?', int(req.params.id));
+  if (!s) throw new HttpError(404, 'Strategy not found.');
+  res.json({ ...s, data: JSON.parse(s.data), backdrop_url: backdropUrl(s.backdrop) });
+});
+router.patch('/strategies/:id', (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Please sign in.');
+  const s = get('SELECT * FROM strategies WHERE id = ?', int(req.params.id));
+  if (!s) throw new HttpError(404, 'Strategy not found.');
+  if (s.created_by !== req.user.id && !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Not your strategy.');
+  run("UPDATE strategies SET name = ?, instance_id = ?, updated_at = datetime('now') WHERE id = ?", str(req.body.name, 80) || s.name, req.body.instance_id !== undefined ? int(req.body.instance_id) : s.instance_id, s.id);
+  res.json({ ok: true });
+});
+router.delete('/strategies/:id', (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Please sign in.');
+  const s = get('SELECT * FROM strategies WHERE id = ?', int(req.params.id));
+  if (!s) throw new HttpError(404, 'Strategy not found.');
+  if (s.created_by !== req.user.id && !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Not your strategy.');
+  run('DELETE FROM strategies WHERE id = ?', s.id);
+  res.json({ ok: true });
+});
+
+// ================= Backdrops =================
+router.get('/backdrops', (req, res) => {
+  const uploads = all('SELECT b.*, i.name AS instance_name FROM backdrops b LEFT JOIN instances i ON i.id = b.instance_id ORDER BY b.id DESC')
+    .map((b) => ({ key: `upload:${b.id}`, id: b.id, name: b.name, instance_id: b.instance_id, instance_name: b.instance_name, url: `/uploads/${b.filename}`, uploaded: true }));
+  res.json([...uploads, ...BUILTIN.map((b) => ({ key: b.key, name: b.name, url: backdropUrl(b.key), uploaded: false }))]);
+});
+
+// Upload: JSON { name, instance_id, data: "data:image/png;base64,..." }  (max ~6 MB)
+router.post('/backdrops', express.json({ limit: '9mb' }), (req, res) => {
+  if (!req.user || !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Raid leaders can upload map images.');
+  const m = String(req.body.data || '').match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) throw new HttpError(400, 'Upload a PNG, JPG or WebP image.');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > 6 * 1024 * 1024) throw new HttpError(413, 'Image is too large (max 6 MB).');
+  // Check magic bytes so only real images are stored
+  const ok = (m[1] === 'png' && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    || (m[1] === 'jpeg' && buf[0] === 0xff && buf[1] === 0xd8)
+    || (m[1] === 'webp' && buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP');
+  if (!ok) throw new HttpError(400, 'That file is not a valid image.');
+  const filename = `${crypto.randomBytes(12).toString('hex')}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, filename), buf);
+  const r = run('INSERT INTO backdrops (name, instance_id, filename, created_by) VALUES (?,?,?,?)', str(req.body.name, 60) || 'Map image', int(req.body.instance_id), filename, req.user.id);
+  res.status(201).json({ key: `upload:${r.lastInsertRowid}`, url: `/uploads/${filename}` });
+});
+router.delete('/backdrops/:id', (req, res) => {
+  if (!req.user || !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Not allowed.');
+  const b = get('SELECT * FROM backdrops WHERE id = ?', int(req.params.id));
+  if (!b) throw new HttpError(404, 'Not found.');
+  run('DELETE FROM backdrops WHERE id = ?', b.id);
+  fs.rm(path.join(UPLOAD_DIR, b.filename), () => {});
+  res.json({ ok: true });
+});
+
+module.exports = { router, UPLOAD_DIR };

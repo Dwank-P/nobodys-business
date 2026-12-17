@@ -1,0 +1,110 @@
+'use strict';
+// WoW: Forever armory integration.
+// Forever is realmless: characters are "Firstname Surname", addressed as {name}-{surname}.
+// Profile API namespace: profile-forever-{region}.
+const { get } = require('./db');
+
+const CLIENT_ID = process.env.BLIZZARD_CLIENT_ID;
+const CLIENT_SECRET = process.env.BLIZZARD_CLIENT_SECRET;
+const NAMESPACE_TMPL = process.env.BLIZZARD_NAMESPACE || 'profile-forever-{region}';
+
+let tokenCache = { token: null, exp: 0 };
+
+const enabled = () => !!(CLIENT_ID && CLIENT_SECRET);
+
+function slug(name, surname) {
+  const s = [name, surname].filter(Boolean).join('-');
+  return s.normalize('NFC').toLowerCase().replace(/\s+/g, '-');
+}
+
+function armoryUrl(name, surname, region = 'us') {
+  const r = region === 'eu' ? 'eu' : 'us';
+  const locale = r === 'eu' ? 'en-gb' : 'en-us';
+  return `https://worldofwarcraft.blizzard.com/${locale}/forever/${r}/armory/character/${encodeURIComponent(slug(name, surname))}`;
+}
+
+// Accepts "Name Surname", "Name-Surname", or an armory URL
+function parseCharacterInput(input) {
+  const raw = String(input || '').trim();
+  const m = raw.match(/armory\/character\/([^/?#]+)/i);
+  let parts;
+  if (m) parts = decodeURIComponent(m[1]).split('-');
+  else parts = raw.split(/[\s-]+/);
+  parts = parts.filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase());
+  const regionMatch = raw.match(/\/forever\/(us|eu)\//i);
+  return { name: parts[0] || '', surname: parts.slice(1).join(' '), region: regionMatch ? regionMatch[1].toLowerCase() : null };
+}
+
+async function getToken(region) {
+  if (tokenCache.token && Date.now() < tokenCache.exp - 60e3) return tokenCache.token;
+  const host = region === 'eu' ? 'https://eu.battle.net' : 'https://oauth.battle.net';
+  const res = await fetch(`${host}/token`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Basic ' + Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64'),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+  });
+  if (!res.ok) throw new Error(`Battle.net auth failed (${res.status})`);
+  const j = await res.json();
+  tokenCache = { token: j.access_token, exp: Date.now() + j.expires_in * 1000 };
+  return tokenCache.token;
+}
+
+async function apiGet(region, pathPart) {
+  const r = region === 'eu' ? 'eu' : 'us';
+  const token = await getToken(r);
+  const ns = NAMESPACE_TMPL.replace('{region}', r);
+  const locale = r === 'eu' ? 'en_GB' : 'en_US';
+  const url = `https://${r}.api.blizzard.com${pathPart}${pathPart.includes('?') ? '&' : '?'}namespace=${ns}&locale=${locale}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 404) { const e = new Error('Character not found on the armory. Forever characters appear from level 10, after logging out.'); e.status = 404; throw e; }
+  if (!res.ok) throw new Error(`Armory request failed (${res.status})`);
+  return res.json();
+}
+
+const pickName = (v) => (v && typeof v === 'object' ? (v.name ?? v.type ?? null) : v ?? null);
+
+async function lookup(name, surname, region = 'us') {
+  if (!enabled()) {
+    const e = new Error('Armory lookup is not configured (set BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET).');
+    e.status = 501; throw e;
+  }
+  const s = encodeURIComponent(slug(name, surname));
+  const profile = await apiGet(region, `/profile/wow/character/${s}`);
+  let avatar = null;
+  try {
+    const media = await apiGet(region, `/profile/wow/character/${s}/character-media`);
+    const assets = media.assets || [];
+    avatar = (assets.find((a) => a.key === 'avatar') || assets.find((a) => a.key === 'inset') || assets[0] || {}).value || media.avatar_url || null;
+  } catch { /* media optional */ }
+
+  const className = pickName(profile.character_class);
+  const cls = className ? get('SELECT id FROM classes WHERE name = ? COLLATE NOCASE', className) : null;
+  const specName = pickName(profile.active_spec);
+  let specId = null;
+  if (cls && specName) {
+    const sp = get('SELECT id FROM specs WHERE class_id = ? AND name LIKE ?', cls.id, `${specName}%`);
+    specId = sp ? sp.id : null;
+  }
+  return {
+    name: profile.name || name,
+    surname: profile.surname || surname,
+    region,
+    class_name: className,
+    class_id: cls ? cls.id : null,
+    spec_name: specName,
+    spec_id: specId,
+    level: profile.level ?? null,
+    race: pickName(profile.race),
+    faction: pickName(profile.faction),
+    gender: pickName(profile.gender),
+    guild: pickName(profile.guild),
+    item_level: profile.equipped_item_level ?? profile.average_item_level ?? null,
+    avatar_url: avatar,
+    armory_url: armoryUrl(profile.name || name, profile.surname || surname, region),
+  };
+}
+
+module.exports = { enabled, lookup, armoryUrl, parseCharacterInput, slug };

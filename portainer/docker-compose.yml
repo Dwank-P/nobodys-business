@@ -1,0 +1,51 @@
+# Nobody's Business: Portainer stack
+# Portainer → Stacks → Add stack → Web editor: paste this file.
+# Then add the variables from portainer/stack.env under "Environment variables"
+# (or use "Load variables from .env file").
+
+services:
+  web:
+    image: ghcr.io/dwank-p/nobodys-business:latest
+    container_name: nobodys-business-web
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    volumes:
+      - raid-data:/data
+    environment:
+      DATA_DIR: /data
+      PORT: "3000"
+      TZ: ${TZ:-UTC}
+      GUILD_NAME: ${GUILD_NAME:-Nobody's Business}
+      SITE_URL: ${SITE_URL:-https://raid.example.com}
+      DEFAULT_REGION: ${DEFAULT_REGION:-us}
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      BLIZZARD_CLIENT_ID: ${BLIZZARD_CLIENT_ID:-}
+      BLIZZARD_CLIENT_SECRET: ${BLIZZARD_CLIENT_SECRET:-}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      DISCORD_DEFAULT_CHANNEL_ID: ${DISCORD_DEFAULT_CHANNEL_ID:-}
+      BOT_API_TOKEN: ${BOT_API_TOKEN:-}
+
+  bot:
+    image: ghcr.io/dwank-p/nobodys-business:latest
+    container_name: nobodys-business-bot
+    restart: unless-stopped
+    command: ["node", "--no-warnings=ExperimentalWarning", "bot/index.js"]
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      API_URL: http://web:3000
+      TZ: ${TZ:-UTC}
+      SITE_URL: ${SITE_URL:-https://raid.example.com}
+      BOT_API_TOKEN: ${BOT_API_TOKEN:-}
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+
+volumes:
+  raid-data:

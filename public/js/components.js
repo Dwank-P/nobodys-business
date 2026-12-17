@@ -1,0 +1,226 @@
+import { state, api, can, classById } from './store.js';
+import { html, raw, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, modal, formData, busy, toast, toLocalInput, initials } from './ui.js';
+
+// ---------- Raid card ----------
+export function raidCard(r) {
+  const s = r.summary;
+  const signed = s.counts.signed + s.counts.late;
+  const date = new Date(r.starts_at);
+  const statusBadge = r.status === 'cancelled' ? html`<span class="badge red">Cancelled</span>`
+    : r.status === 'locked' ? html`<span class="badge amber">${icon('lock')}Roster locked</span>`
+      : r.status === 'completed' ? html`<span class="badge">Completed</span>` : '';
+  const mine = r.my_signup ? html`<span class="badge ${STATUS_META[r.my_signup.status].badge}"><span class="dot"></span>${r.my_signup.roster_state === 'roster' ? 'In roster' : STATUS_META[r.my_signup.status].label}</span>` : '';
+  return html`
+    <a class="card raid-card ${instanceBanner(r.instance_short, r.instance_name || r.title)}" href="/raids/${r.id}" data-link>
+      <div class="raid-banner">
+        <div class="tag">${statusBadge}</div>
+        <div class="inst">${r.instance_name || 'Raid'} · ${r.size}-man</div>
+        <h3>${r.title}</h3>
+      </div>
+      <div class="body">
+        <div class="when">
+          <div class="datebox"><div class="m">${date.toLocaleString(undefined, { month: 'short' })}</div><div class="d">${date.getDate()}</div></div>
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:600">${date.toLocaleString(undefined, { weekday: 'long' })} · ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</div>
+            <div class="small muted">${signed} signed · ${s.counts.tentative} tentative · ${s.counts.roster}/${r.size} rostered</div>
+          </div>
+          ${mine}
+        </div>
+        ${compBar(s.roles, r)}
+      </div>
+    </a>`;
+}
+
+export function compBar(roles, r) {
+  const targets = { tank: r.target_tanks, healer: r.target_healers, melee: null, ranged: null };
+  const dpsTarget = r.target_dps;
+  return html`<div class="comp">${['tank', 'healer', 'melee', 'ranged'].map((role) => {
+    const n = roles[role] || 0;
+    const t = targets[role];
+    return html`<div class="c"><div class="top">${roleIcon(role)}${ROLE_META[role].plural}</div>
+      <div class="n">${n}${t != null ? html`<small> / ${t}</small>` : ''}</div></div>`;
+  })}</div>
+  <div class="small dim" style="margin-top:-4px">DPS ${roles.melee + roles.ranged} / ${dpsTarget}</div>`;
+}
+
+// ---------- Class / spec helpers ----------
+export const classColor = (c) => c?.class_color || classById(c?.class_id)?.color || '#9aa0b0';
+
+export function specOptions(classId, selected, { allowEmpty = true } = {}) {
+  const cls = classById(Number(classId));
+  const specs = cls?.specs || [];
+  return raw((allowEmpty ? '<option value="">—</option>' : '') + specs.map((s) =>
+    `<option value="${s.id}" ${Number(selected) === s.id ? 'selected' : ''}>${esc(s.name)} (${ROLE_META[s.role].label})</option>`).join(''));
+}
+export function classOptions(selected) {
+  return raw('<option value="">Choose class…</option>' + state.meta.classes.map((c) =>
+    `<option value="${c.id}" ${Number(selected) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join(''));
+}
+
+export function portrait(c, size = '') {
+  const cc = classColor(c);
+  return html`<div class="char-portrait" style="--cc:${cc};${size}">${c.avatar_url ? html`<img src="${c.avatar_url}" alt="" loading="lazy" />` : initials(c.full_name || c.name)}</div>`;
+}
+
+// ---------- Character modal (add / edit, with armory lookup) ----------
+export function characterModal({ char = null, onSaved, forUserId, users } = {}) {
+  const editing = !!char;
+  const region = char?.region || state.meta.settings.region;
+  const body = html`
+    <form id="cf" class="stack" style="gap:16px">
+      ${editing ? '' : html`
+        <div class="stack" style="gap:8px">
+          <label class="field">Character name
+            <div class="row">
+              <div class="search" style="flex:1">${icon('search')}<input name="input" placeholder="First name and surname, e.g. Bank Meoff, or paste an armory link" autocomplete="off" required /></div>
+              <select name="region" style="width:90px"><option value="us" ${region === 'us' ? 'selected' : ''}>US</option><option value="eu" ${region === 'eu' ? 'selected' : ''}>EU</option></select>
+              <button type="button" class="btn" id="lookup">${icon('search')}Look up</button>
+            </div>
+          </label>
+          <div class="hint">${state.meta.armory_enabled ? 'Look up pulls class, spec, level and guild from the Forever armory. Characters show up there from level 10, after logging out.' : 'Armory lookups are off on this server, so pick the class and spec yourself. The armory link still works.'}</div>
+          <div id="preview"></div>
+        </div>`}
+      <div class="form-grid">
+        <label class="field">Class<select name="class_id" id="cls">${classOptions(char?.class_id)}</select></label>
+        <label class="field">Main spec<select name="main_spec_id" id="ms">${specOptions(char?.class_id, char?.main_spec_id)}</select></label>
+        <label class="field">Off spec<select name="off_spec_id" id="os">${specOptions(char?.class_id, char?.off_spec_id)}</select></label>
+        ${users ? html`<label class="field">Owner<select name="user_id">
+            <option value="">Unclaimed</option>
+            ${users.filter((u) => u.role !== 'pending').map((u) => html`<option value="${u.id}" ${(char ? char.user_id : forUserId ?? state.me.id) === u.id ? 'selected' : ''}>${u.display_name}</option>`)}
+          </select></label>` : html`<div></div>`}
+        <label class="field full">Notes<input name="notes" value="${char?.notes || ''}" placeholder="Attunements, consumables, professions…" maxlength="500" /></label>
+        <label class="check full"><input type="checkbox" name="is_main" ${char?.is_main ? 'checked' : ''} /> This is the main character</label>
+      </div>
+    </form>`;
+  const { el, close } = modal({
+    title: editing ? `Edit ${char.full_name}` : 'Add character',
+    body,
+    footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="save">${editing ? 'Save changes' : 'Add character'}</button>`,
+  });
+  const f = el.querySelector('#cf');
+  const cls = el.querySelector('#cls');
+  cls.addEventListener('change', () => {
+    el.querySelector('#ms').innerHTML = specOptions(cls.value).s;
+    el.querySelector('#os').innerHTML = specOptions(cls.value).s;
+  });
+
+  const lookupBtn = el.querySelector('#lookup');
+  if (lookupBtn) {
+    const doLookup = async () => {
+      const q = f.input.value.trim();
+      if (!q) return;
+      busy(lookupBtn);
+      try {
+        const d = await api(`/armory/lookup?q=${encodeURIComponent(q)}&region=${f.region.value}`);
+        const box = el.querySelector('#preview');
+        if (d.region) f.region.value = d.region;
+        const owned = d.existing && d.existing.user_id && d.existing.user_id !== state.me.id
+          ? html`<div class="badge red" style="margin-top:6px">Already claimed by ${d.existing.owner}</div>` : '';
+        if (d.found) {
+          if (d.class_id) { cls.value = d.class_id; cls.dispatchEvent(new Event('change')); }
+          if (d.spec_id) el.querySelector('#ms').value = d.spec_id;
+          const cc = classById(d.class_id)?.color || '#999';
+          box.innerHTML = html`<div class="lookup-preview">${portrait({ ...d, class_color: cc, full_name: `${d.name} ${d.surname}` })}
+            <div style="flex:1"><div style="font-weight:700;color:${cc}">${d.name} ${d.surname}</div>
+            <div class="small muted">Level ${d.level ?? '?'} ${d.race || ''} ${d.class_name || ''}${d.spec_name ? ` · ${d.spec_name}` : ''}</div>
+            <div class="small dim">${d.guild ? `<${d.guild}>` : 'No guild'} · ${d.faction || ''}${d.item_level ? ` · ilvl ${d.item_level}` : ''}</div>${owned}</div>
+            <a class="btn sm" href="${d.armory_url}" target="_blank" rel="noopener">${icon('external')}Armory</a></div>`.s;
+        } else {
+          box.innerHTML = html`<div class="lookup-preview"><div style="flex:1"><div style="font-weight:600">${d.name} ${d.surname}</div>
+            <div class="small muted">${d.configured === false ? 'Armory lookup is not configured. Pick the class and spec below.' : d.error || 'Not found on the armory.'}</div>${owned}</div>
+            <a class="btn sm" href="${d.armory_url}" target="_blank" rel="noopener">${icon('external')}Open armory</a></div>`.s;
+        }
+      } catch (e) { toast(e.message, 'err'); }
+      busy(lookupBtn, false);
+    };
+    lookupBtn.addEventListener('click', doLookup);
+    f.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doLookup(); } });
+  }
+
+  el.querySelector('#save').addEventListener('click', async (e) => {
+    if (!f.reportValidity()) return;
+    const d = formData(f);
+    const body = { class_id: d.class_id || null, main_spec_id: d.main_spec_id || null, off_spec_id: d.off_spec_id || null, notes: d.notes, is_main: d.is_main };
+    if ('user_id' in d) body.user_id = d.user_id ? Number(d.user_id) : null;
+    if (!editing) { body.input = d.input; body.region = d.region; }
+    busy(e.currentTarget);
+    try {
+      const saved = await api(editing ? `/characters/${char.id}` : '/characters', { method: editing ? 'PATCH' : 'POST', body });
+      toast(editing ? 'Character updated' : `${saved.full_name} added`);
+      close();
+      onSaved?.(saved);
+    } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  });
+}
+
+// ---------- Raid create / edit modal ----------
+export function raidModal({ raid = null, onSaved } = {}) {
+  const editing = !!raid;
+  const inst = state.meta.instances;
+  const def = new Date(); def.setDate(def.getDate() + ((3 - def.getDay() + 7) % 7 || 7)); def.setHours(20, 0, 0, 0);
+  const sz = inst[0]?.size || 40;
+  const tt = sz >= 40 ? 4 : sz >= 20 ? 3 : 2;
+  const th = sz >= 40 ? 10 : sz >= 20 ? 5 : 3;
+  const r = raid || { instance_id: inst[0]?.id, size: sz, starts_at: def.toISOString(), duration_min: 180, target_tanks: tt, target_healers: th, target_dps: sz - tt - th, signups_close_min: 0 };
+  const body = html`
+    <form id="rf" class="form-grid">
+      <label class="field">Instance<select name="instance_id" id="inst">
+        <option value="">Custom / other</option>
+        ${inst.map((i) => html`<option value="${i.id}" data-size="${i.size}" ${r.instance_id === i.id ? 'selected' : ''}>${i.name} (${i.size})</option>`)}
+      </select></label>
+      <label class="field">Title<input name="title" id="title" value="${r.title || inst[0]?.name || ''}" required maxlength="100" /></label>
+      <label class="field">Start (your local time)<input type="datetime-local" name="starts_at" value="${toLocalInput(r.starts_at)}" required /></label>
+      <label class="field">Duration (minutes)<input type="number" name="duration_min" min="30" max="720" step="15" value="${r.duration_min}" /></label>
+      <label class="field">Raid size<input type="number" name="size" id="size" min="5" max="40" value="${r.size}" /></label>
+      <label class="field">Close signups before start<select name="signups_close_min">
+        ${[[0, 'Never (until locked)'], [30, '30 minutes'], [60, '1 hour'], [180, '3 hours'], [720, '12 hours'], [1440, '1 day']].map(([v, l]) => html`<option value="${v}" ${Number(r.signups_close_min) === v ? 'selected' : ''}>${l}</option>`)}
+      </select></label>
+      <div class="full"><div class="small muted" style="margin-bottom:6px">Target composition</div>
+        <div class="row">
+          <label class="field" style="flex:1"><span class="row" style="gap:6px">${roleIcon('tank')}Tanks</span><input type="number" name="target_tanks" id="tt" min="0" max="40" value="${r.target_tanks}" /></label>
+          <label class="field" style="flex:1"><span class="row" style="gap:6px">${roleIcon('healer')}Healers</span><input type="number" name="target_healers" id="th" min="0" max="40" value="${r.target_healers}" /></label>
+          <label class="field" style="flex:1"><span class="row" style="gap:6px">${roleIcon('melee')}${roleIcon('ranged')}DPS</span><input type="number" name="target_dps" id="td" min="0" max="40" value="${r.target_dps}" /></label>
+        </div></div>
+      <label class="field full">Description / notes<textarea name="description" placeholder="Consumables, strategy, loot rules, meeting point…">${r.description || ''}</textarea></label>
+      ${state.meta.bot_enabled ? html`
+        <label class="field">Discord channel ID <span class="dim">(optional)</span><input name="discord_channel_id" value="${r.discord_channel_id || ''}" placeholder="Uses the default channel if empty" inputmode="numeric" /></label>
+        ${editing ? html`<div></div>` : html`<label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="post_to_discord" checked /> Post signup message to Discord</label>`}` : ''}
+      ${editing ? html`<label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>`
+        : html`<label class="field">Repeat weekly<select name="repeat_weeks">${[1, 2, 3, 4, 6, 8].map((n) => html`<option value="${n}">${n === 1 ? 'Just once' : `${n} weeks`}</option>`)}</select></label>`}
+    </form>`;
+  const { el, close } = modal({
+    title: editing ? 'Edit raid' : 'Schedule a raid',
+    wide: true,
+    body,
+    footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="save">${editing ? 'Save raid' : 'Create raid'}</button>`,
+  });
+  const f = el.querySelector('#rf');
+  const sync = () => { f.target_dps.value = Math.max(0, Number(f.size.value) - Number(f.target_tanks.value) - Number(f.target_healers.value)); };
+  el.querySelector('#inst').addEventListener('change', (e) => {
+    const opt = e.target.selectedOptions[0];
+    if (opt.dataset.size) {
+      const size = Number(opt.dataset.size);
+      f.size.value = size;
+      f.target_tanks.value = size >= 40 ? 4 : size >= 20 ? 3 : 2;
+      f.target_healers.value = size >= 40 ? 10 : size >= 20 ? 5 : 3;
+      if (!editing || !f.title.value) f.title.value = opt.textContent.replace(/\s*\(\d+\)$/, '');
+      sync();
+    }
+  });
+  ['size', 'target_tanks', 'target_healers'].forEach((n) => f[n].addEventListener('input', sync));
+  el.querySelector('#save').addEventListener('click', async (e) => {
+    if (!f.reportValidity()) return;
+    const d = formData(f);
+    d.starts_at = new Date(d.starts_at).toISOString();
+    d.instance_id = d.instance_id || null;
+    busy(e.currentTarget);
+    try {
+      const res = await api(editing ? `/raids/${raid.id}` : '/raids', { method: editing ? 'PATCH' : 'POST', body: d });
+      toast(editing ? 'Raid saved' : res.ids.length > 1 ? `${res.ids.length} raids scheduled` : 'Raid scheduled');
+      close();
+      onSaved?.(editing ? res : res.raid);
+    } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  });
+}
+
+export { can };

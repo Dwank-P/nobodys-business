@@ -1,0 +1,235 @@
+'use strict';
+const path = require('node:path');
+const fs = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'nobodys-business.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT,
+  role TEXT NOT NULL DEFAULT 'member',
+  discord_id TEXT UNIQUE,
+  discord_name TEXT,
+  is_shadow INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS link_codes (
+  code TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS classes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  color TEXT NOT NULL DEFAULT '#cccccc',
+  sort INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS specs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('tank','healer','melee','ranged')),
+  UNIQUE(class_id, name)
+);
+CREATE TABLE IF NOT EXISTS characters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  surname TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT 'us',
+  class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+  main_spec_id INTEGER REFERENCES specs(id) ON DELETE SET NULL,
+  off_spec_id INTEGER REFERENCES specs(id) ON DELETE SET NULL,
+  level INTEGER,
+  race TEXT,
+  faction TEXT,
+  gender TEXT,
+  guild TEXT,
+  item_level INTEGER,
+  avatar_url TEXT,
+  armory_spec TEXT,
+  is_main INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  last_synced TEXT,
+  sync_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(name, surname, region)
+);
+CREATE TABLE IF NOT EXISTS instances (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  short TEXT,
+  size INTEGER NOT NULL DEFAULT 40,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS raids (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  instance_id INTEGER REFERENCES instances(id) ON DELETE SET NULL,
+  starts_at TEXT NOT NULL,
+  duration_min INTEGER NOT NULL DEFAULT 180,
+  size INTEGER NOT NULL DEFAULT 40,
+  target_tanks INTEGER NOT NULL DEFAULT 4,
+  target_healers INTEGER NOT NULL DEFAULT 10,
+  target_dps INTEGER NOT NULL DEFAULT 26,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','locked','completed','cancelled')),
+  signups_close_min INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  discord_channel_id TEXT,
+  discord_message_id TEXT,
+  discord_post INTEGER NOT NULL DEFAULT 0,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS raid_managers (
+  raid_id INTEGER NOT NULL REFERENCES raids(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (raid_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS signups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  raid_id INTEGER NOT NULL REFERENCES raids(id) ON DELETE CASCADE,
+  character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  spec_id INTEGER REFERENCES specs(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'signed' CHECK (status IN ('signed','tentative','late','absent')),
+  roster_state TEXT NOT NULL DEFAULT 'pending' CHECK (roster_state IN ('pending','roster','bench')),
+  group_no INTEGER,
+  position INTEGER,
+  note TEXT,
+  source TEXT NOT NULL DEFAULT 'web',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(raid_id, character_id)
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  raid_id INTEGER REFERENCES raids(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS discord_deletions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id TEXT NOT NULL,
+  message_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS backdrops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  instance_id INTEGER REFERENCES instances(id) ON DELETE SET NULL,
+  filename TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS strategies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  instance_id INTEGER REFERENCES instances(id) ON DELETE SET NULL,
+  backdrop TEXT NOT NULL DEFAULT 'builtin:arena',
+  data TEXT NOT NULL DEFAULT '{"tokens":[],"strokes":[]}',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_signups_raid ON signups(raid_id);
+CREATE INDEX IF NOT EXISTS idx_chars_user ON characters(user_id);
+CREATE INDEX IF NOT EXISTS idx_raids_start ON raids(starts_at);
+`);
+
+// ---------- Seed data ----------
+const SEED_CLASSES = [
+  ['Warrior', '#C69B6D', [['Protection', 'tank'], ['Arms', 'melee'], ['Fury', 'melee']]],
+  ['Paladin', '#F48CBA', [['Holy', 'healer'], ['Protection', 'tank'], ['Retribution', 'melee']]],
+  ['Hunter', '#AAD372', [['Beast Mastery', 'ranged'], ['Marksmanship', 'ranged'], ['Survival', 'ranged']]],
+  ['Rogue', '#FFF468', [['Assassination', 'melee'], ['Combat', 'melee'], ['Subtlety', 'melee']]],
+  ['Priest', '#FFFFFF', [['Discipline', 'healer'], ['Holy', 'healer'], ['Shadow', 'ranged']]],
+  ['Shaman', '#0070DD', [['Elemental', 'ranged'], ['Enhancement', 'melee'], ['Restoration', 'healer']]],
+  ['Mage', '#3FC7EB', [['Arcane', 'ranged'], ['Fire', 'ranged'], ['Frost', 'ranged']]],
+  ['Warlock', '#8788EE', [['Affliction', 'ranged'], ['Demonology', 'ranged'], ['Destruction', 'ranged']]],
+  ['Druid', '#FF7C0A', [['Balance', 'ranged'], ['Feral (Bear)', 'tank'], ['Feral (Cat)', 'melee'], ['Restoration', 'healer']]],
+];
+// Current WoW: Forever raids
+const SEED_INSTANCES = [
+  ['Onyxia\'s Lair', 'Ony', 40], ['Barrow Deeps', 'Barrow', 10], ['Hyjal Summit', 'Hyjal', 20],
+];
+const OLD_VANILLA = ['Molten Core', 'Blackwing Lair', 'Zul\'Gurub', 'Ruins of Ahn\'Qiraj', 'Temple of Ahn\'Qiraj', 'Naxxramas'];
+
+function seed() {
+  const hasClasses = db.prepare('SELECT COUNT(*) c FROM classes').get().c > 0;
+  if (!hasClasses) {
+    const ic = db.prepare('INSERT INTO classes (name, color, sort) VALUES (?,?,?)');
+    const is = db.prepare('INSERT INTO specs (class_id, name, role) VALUES (?,?,?)');
+    SEED_CLASSES.forEach(([name, color, specs], i) => {
+      const { lastInsertRowid } = ic.run(name, color, i);
+      specs.forEach(([s, r]) => is.run(lastInsertRowid, s, r));
+    });
+  }
+  // Make sure the Forever raids exist, and (once) drop the old vanilla placeholders that no raid uses.
+  const ii = db.prepare('INSERT OR IGNORE INTO instances (name, short, size, sort) VALUES (?,?,?,?)');
+  SEED_INSTANCES.forEach(([n, s, z], i) => ii.run(n, s, z, i));
+  const migrated = db.prepare("SELECT value FROM settings WHERE key = 'instances_forever_v1'").get();
+  if (!migrated) {
+    const del = db.prepare('DELETE FROM instances WHERE name = ? AND id NOT IN (SELECT instance_id FROM raids WHERE instance_id IS NOT NULL)');
+    OLD_VANILLA.forEach((n) => del.run(n));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('instances_forever_v1', '1')").run();
+  }
+  const defaults = {
+    guild_name: process.env.GUILD_NAME || "Nobody's Business",
+    region: (process.env.DEFAULT_REGION || 'us').toLowerCase(),
+    registration: 'open', // open | approval | closed
+    discord_channel_id: process.env.DISCORD_DEFAULT_CHANNEL_ID || '',
+    timezone: process.env.TZ || 'UTC',
+  };
+  const ins = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  for (const [k, v] of Object.entries(defaults)) ins.run(k, v);
+}
+seed();
+
+// ---------- helpers ----------
+function tx(fn) {
+  db.exec('BEGIN');
+  try { const r = fn(); db.exec('COMMIT'); return r; }
+  catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+const all = (sql, ...p) => db.prepare(sql).all(...p);
+const get = (sql, ...p) => db.prepare(sql).get(...p);
+const run = (sql, ...p) => db.prepare(sql).run(...p);
+
+function getSettings() {
+  const o = {};
+  for (const r of all('SELECT key, value FROM settings')) o[r.key] = r.value;
+  return o;
+}
+function setSetting(k, v) {
+  run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, String(v ?? ''));
+}
+function audit(userId, action, details, raidId = null) {
+  run('INSERT INTO audit_log (user_id, raid_id, action, details) VALUES (?,?,?,?)', userId ?? null, raidId, action, details ?? null);
+}
+function bumpRaid(raidId) {
+  run("UPDATE raids SET version = version + 1, updated_at = datetime('now') WHERE id = ?", raidId);
+}
+
+module.exports = { db, tx, all, get, run, getSettings, setSetting, audit, bumpRaid, DATA_DIR };

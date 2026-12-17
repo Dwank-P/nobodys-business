@@ -1,0 +1,114 @@
+'use strict';
+// Internal API used by the Discord bot container. Authenticated with BOT_API_TOKEN.
+const crypto = require('node:crypto');
+const express = require('express');
+const { all, get, run, getSettings } = require('./db');
+const svc = require('./service');
+const armory = require('./armory');
+
+const router = express.Router();
+const { HttpError } = svc;
+const int = (v) => (v === undefined || v === null || v === '' ? null : Number.parseInt(v, 10));
+
+router.use((req, res, next) => {
+  const expected = process.env.BOT_API_TOKEN;
+  const got = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!expected || !got || got.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected))) {
+    return res.status(401).json({ error: 'Bad bot token.' });
+  }
+  next();
+});
+
+const charLabel = (c) => [c.name, c.surname].filter(Boolean).join(' ');
+
+router.get('/settings', (req, res) => {
+  const s = getSettings();
+  res.json({ guild_name: s.guild_name, region: s.region, discord_channel_id: s.discord_channel_id, site_url: process.env.SITE_URL || '' });
+});
+
+// Raids the bot should post or keep updated
+router.get('/raids/active', (req, res) => {
+  const since = new Date(Date.now() - 12 * 3600e3).toISOString();
+  const defaultChannel = getSettings().discord_channel_id;
+  const raids = all(`SELECT id FROM raids WHERE (discord_post = 1 OR discord_message_id IS NOT NULL) AND (starts_at >= ? OR updated_at >= datetime('now','-1 hour'))`, since);
+  res.json(raids.map(({ id }) => {
+    const r = svc.getRaid(id);
+    r.channel_id = r.discord_channel_id || defaultChannel || null;
+    r.signups_open = svc.signupsOpen(r);
+    return r;
+  }));
+});
+
+router.get('/raids/upcoming', (req, res) => {
+  res.json(svc.listRaids({ when: 'upcoming', limit: 15 }));
+});
+
+router.post('/raids/:id/message', (req, res) => {
+  run('UPDATE raids SET discord_message_id = ?, discord_channel_id = COALESCE(discord_channel_id, ?), discord_post = 1 WHERE id = ?',
+    req.body.message_id || null, req.body.channel_id || null, int(req.params.id));
+  res.json({ ok: true });
+});
+
+router.get('/deletions', (req, res) => res.json(all('SELECT * FROM discord_deletions LIMIT 50')));
+router.delete('/deletions/:id', (req, res) => { run('DELETE FROM discord_deletions WHERE id = ?', int(req.params.id)); res.json({ ok: true }); });
+
+router.post('/link', (req, res) => {
+  const u = svc.linkDiscord({ code: req.body.code, discordId: String(req.body.discord_id), discordName: req.body.discord_name });
+  res.json({ ok: true, display_name: u.display_name });
+});
+
+router.get('/users/:discordId/characters', (req, res) => {
+  const u = svc.userForDiscord(req.params.discordId, req.query.name);
+  if (!u) return res.json({ linked: false, characters: [] });
+  const chars = svc.listCharacters({ userId: u.id });
+  const specs = all('SELECT * FROM specs');
+  for (const c of chars) c.available_specs = specs.filter((s) => s.class_id === c.class_id);
+  res.json({ linked: !u.is_shadow, user: { id: u.id, display_name: u.display_name, role: u.role }, characters: chars });
+});
+
+router.post('/characters', async (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id), req.body.discord_name, { create: true });
+  if (u.role === 'pending') throw new HttpError(403, 'Your account is awaiting approval from an officer.');
+  const input = [req.body.name, req.body.surname].filter(Boolean).join(' ');
+  const spec = req.body.spec ? get('SELECT s.*, c.name AS class_name FROM specs s JOIN classes c ON c.id = s.class_id WHERE s.id = ?', int(req.body.spec)) : null;
+  const c = await svc.createCharacter({
+    ownerId: u.id, input, region: req.body.region || getSettings().region,
+    class_id: spec?.class_id || null, main_spec_id: spec?.id || null, lookup: true,
+  });
+  res.json(c);
+});
+
+router.get('/specs', (req, res) => {
+  res.json(all('SELECT s.id, s.name, s.role, c.name AS class_name FROM specs s JOIN classes c ON c.id = s.class_id ORDER BY c.sort, s.name'));
+});
+
+router.post('/signup', (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id), req.body.discord_name);
+  if (!u) throw new HttpError(400, 'Add a character first with /character add, or link your website account with /link.');
+  if (u.role === 'pending') throw new HttpError(403, 'Your account is awaiting approval from an officer.');
+  const raid = svc.signUp({
+    raidId: int(req.body.raid_id), user: u, characterId: int(req.body.character_id), specId: int(req.body.spec_id),
+    status: req.body.status || 'signed', note: req.body.note || null, source: 'discord',
+  });
+  const mine = raid.signups.find((s) => s.user_id === u.id);
+  res.json({ ok: true, character: mine ? mine.full_name : null, spec: mine?.spec_name, status: mine?.status, raid_title: raid.title });
+});
+
+router.post('/withdraw', (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id));
+  if (!u) throw new HttpError(400, 'You are not signed up.');
+  svc.withdraw({ raidId: int(req.body.raid_id), userId: u.id });
+  res.json({ ok: true });
+});
+
+router.get('/armory', async (req, res) => {
+  const p = armory.parseCharacterInput(req.query.q);
+  const region = p.region || getSettings().region;
+  const out = { name: p.name, surname: p.surname, region, armory_url: armory.armoryUrl(p.name, p.surname, region) };
+  if (!armory.enabled()) return res.json(out);
+  try { res.json({ ...out, ...(await armory.lookup(p.name, p.surname, region)), found: true }); }
+  catch (e) { res.json({ ...out, found: false, error: e.message }); }
+});
+
+module.exports = router;
+module.exports.charLabel = charLabel;

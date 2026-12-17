@@ -1,0 +1,119 @@
+# Nobody's Business: WoW Forever raid roster manager
+
+A self-hosted raid roster site for **World of Warcraft: Forever**, running in Docker. Schedule raids, take signups from the website or Discord, build 40-man rosters with drag-and-drop, and keep every character's class, spec and armory link in one place.
+
+## Features
+
+- **Raid calendar** with instance banners, composition targets (tanks, healers, DPS), weekly repeats, signup cut-off times and lock/cancel/complete states.
+- **Drag-and-drop roster builder**: groups of 5, bench, swap players, one-click **auto-fill** from your composition targets, and export as a Discord post, `/inv` macro or CSV.
+- **Signups**: signed, tentative, late or absent, with spec choice per raid and notes for the raid leader. Pages refresh live when people sign up from Discord.
+- **Characters and specs**: main and off spec per character, main/alt flags, guild roster with class and role filters. Admins can edit classes, specs, roles and colours to match Forever.
+- **Armory links** for every character (`worldofwarcraft.blizzard.com/.../forever/{region}/armory/character/{name}-{surname}`). Type "Firstname Surname" or paste an armory link to look a character up. With Battle.net API keys, class, spec, level, race, guild, item level and portrait fill in automatically.
+- **Permission levels**:
+  | Role | Can do |
+  |---|---|
+  | Guild Master | Everything, including granting admin and transferring ownership |
+  | Admin | Members, roles, settings, classes/specs, instances, all raids |
+  | Raid Leader | Create and manage every raid, roster and Discord post |
+  | Raid co-manager | Any member authorised on a single raid (raid page, Managers tab) |
+  | Member | Own characters and signups |
+  | Pending | Waiting for approval (when registration is set to "approval") |
+- **Sign in with Discord** (or username/password). Accounts the bot created are upgraded on first login and keep their characters.
+- **Discord bot**: posts each raid with Sign up / Tentative / Late / Absent buttons, a character + spec picker, and an embed that updates as signups and the roster change. Slash commands: `/signup`, `/raids`, `/character add`, `/character list`, `/armory`, `/link`.
+- **Live strategy boards**: a shared boss-room map where you drag boss, add, tank, healer, melee and ranged tokens plus raid markers, and draw with a pen or arrows in 7 colours and 3 widths. Undo (Ctrl+Z), clear drawings, clear all, label tokens with player names. Built-in stylised maps for Onyxia's Lair, Barrow Deeps and Hyjal Summit, and raid leaders can upload real boss room screenshots.
+  - Open boards are listed on the dashboard **and on the sign-in page**, so anyone with the link can watch without an account.
+  - Watchers press **Ask to draw**; the owner sees the request and clicks Allow (or Deny / Remove later).
+  - **Save** a board as a strategy and reopen it live in one click next raid.
+- Raids preloaded for WoW: Forever: **Onyxia's Lair (40)**, **Barrow Deeps (10)**, **Hyjal Summit (20)**. Admins can add more in Admin → Raid instances.
+- Activity log, dark UI with class colours, works on mobile.
+
+## Deploy with Portainer (prebuilt image)
+
+Every push to `main` builds `ghcr.io/dwank-p/nobodys-business:latest` (amd64 and arm64) with GitHub Actions.
+
+1. Portainer → **Stacks → Add stack**, name it `nobodys-business`, choose **Web editor** and paste `portainer/docker-compose.yml`.
+2. Under **Environment variables**, click **Load variables from .env file** and pick a filled-in copy of `portainer/stack.env` (or add them one by one).
+3. **Deploy the stack**. The site listens on port 3000 (change `HOST_PORT` if that's taken).
+4. Point `raid.example.com` at it through your reverse proxy with HTTPS (see below).
+5. To update later: open the stack → **Pull and redeploy** (tick *Re-pull image*).
+
+## Quick start (build locally)
+
+```bash
+cp .env.example .env        # then edit .env
+docker compose up -d --build
+```
+
+Open http://localhost:3000. The first account you register becomes **Guild Master** (or set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` to create it on startup).
+
+Data lives in the `raid-data` Docker volume (a single SQLite file). Back it up with:
+
+```bash
+docker compose cp web:/data/nobodys-business.db ./backup.db
+```
+
+### Try it with demo data
+
+After creating a raid or two on the site:
+
+```bash
+docker compose exec -e SITE=http://localhost:3000 web node scripts/demo-seed.js
+```
+
+This adds 38 characters (from fake Discord users) and signs them up, so you can try auto-fill and drag-and-drop.
+
+## Armory lookups (optional, free)
+
+1. Go to https://develop.battle.net/access/clients and create a client (any redirect URL).
+2. Put the ID and secret in `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`.
+3. `docker compose up -d`
+
+Lookups use the Forever profile namespace (`profile-forever-us` / `profile-forever-eu`). Forever characters show up on the armory from level 10, after they log out. Without keys, armory links still work; members pick class and spec themselves.
+
+## Discord setup (optional)
+
+One Discord application handles both login and the bot.
+
+1. Create an application at https://discord.com/developers/applications.
+2. **OAuth2** page: copy the Client ID and Client Secret into `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. Add a redirect: `<SITE_URL>/api/auth/discord/callback` (e.g. `https://raids.example.com/api/auth/discord/callback`).
+3. **Bot** page: reset and copy the token into `DISCORD_TOKEN`.
+4. Invite the bot: OAuth2 → URL Generator → scopes `bot` and `applications.commands`, permissions **View Channels, Send Messages, Embed Links, Read Message History**. Open the URL and pick your server.
+5. Set `BOT_API_TOKEN` to a random secret (`openssl rand -hex 32`), `DISCORD_GUILD_ID` to your server ID, and a default raid channel in `DISCORD_DEFAULT_CHANNEL_ID` (or later in Admin → Settings).
+6. `docker compose up -d`
+
+Then on any raid page, raid managers click **Post to Discord**. Members either sign in with Discord, or add characters straight from Discord with `/character add`, and sign up with the buttons. Members with a password account can link Discord from their profile page.
+
+To copy IDs in Discord: User Settings → Advanced → Developer Mode, then right-click a server or channel → Copy ID.
+
+## Strategy boards: good to know
+
+- Live boards run in memory. Restarting the container ends open boards, so **save** anything you want to keep. A board also ends 20 minutes after its owner leaves.
+- Board keyboard shortcuts: `V` move, `P` pen, `A` arrow, `E` eraser, `1`–`7` colours, `Ctrl+Z` undo, `Delete` removes the hovered token. Double-click (or double-tap) a token to label or resize it.
+- Uploaded map images are stored in the data volume under `/data/uploads`.
+- Live updates use Server-Sent Events. If you use Nginx as a reverse proxy, turn off buffering for `/api/live/` (`proxy_buffering off;`).
+
+## Running behind HTTPS
+
+Put a reverse proxy (Caddy, Nginx Proxy Manager, Traefik, Cloudflare Tunnel) in front of port 3000. With Nginx Proxy Manager: add a Proxy Host for `raid.example.com` → `http://<docker-host-ip>:3000`, tick *Websockets Support* and *Block Common Exploits*, request a Let's Encrypt certificate on the SSL tab with *Force SSL*, and in **Advanced** add `proxy_buffering off;` so live strategy boards update instantly. The Portainer stack already sets:
+
+```
+SITE_URL=https://raids.example.com
+COOKIE_SECURE=true
+TRUST_PROXY=true
+```
+
+## Configuration reference
+
+See `.env.example`. All settings are optional except what each integration needs.
+
+## Development
+
+Needs Node 22.13 or newer (uses the built-in `node:sqlite`).
+
+```bash
+npm install
+npm start          # web on :3000
+npm run bot        # bot (needs the Discord variables)
+```
+
+Layout: `server/` (Express API, SQLite schema, auth, armory, bot API), `bot/` (discord.js bot), `public/` (no-build vanilla JS front end), `scripts/` (demo data).

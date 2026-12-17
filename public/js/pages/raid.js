@@ -1,0 +1,522 @@
+import { state, api, can, classById } from '../store.js';
+import { html, render, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, toast, modal, confirmDialog, busy, copyText, relTime } from '../ui.js';
+import { raidModal, characterModal, classColor, compBar } from '../components.js';
+import { navigate } from '../app.js';
+import { activityRow } from './dashboard.js';
+import { newBoardModal } from './strategies.js';
+
+const ROLES = ['tank', 'healer', 'melee', 'ranged'];
+
+export async function raidPage(view, id) {
+  let raid;
+  let myChars = [];
+  let tab = new URLSearchParams(location.search).get('tab') || 'roster';
+  let dragging = null;
+  let poll;
+
+  async function load() {
+    [raid, myChars] = await Promise.all([api(`/raids/${id}`), api('/characters')]);
+  }
+
+  function draw() {
+    const r = raid;
+    const mgr = r.can_manage;
+    const mine = r.signups.find((s) => s.user_id === state.me.id);
+    const start = new Date(r.starts_at);
+    const end = new Date(start.getTime() + r.duration_min * 60e3);
+    render(view, html`
+      <div class="raid-hero ${instanceBanner(r.instance_short, r.instance_name || r.title)}">
+        <div class="inner">
+          <div style="min-width:0">
+            <div class="row small" style="gap:8px;color:rgba(255,255,255,.75);letter-spacing:.12em;text-transform:uppercase;font-weight:600">
+              <a href="/raids" data-link style="color:inherit">Raids</a> / ${r.instance_name || 'Custom raid'}
+            </div>
+            <h1 style="margin-top:6px">${r.title}</h1>
+            <div class="meta">
+              <span>${icon('calendar')}${start.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+              <span>${icon('clock')}${start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} – ${end.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} (${relTime(r.starts_at)})</span>
+              <span>${icon('users')}${r.size}-man</span>
+              <span>${icon('crown')}Led by ${r.creator_name || 'unknown'}${r.managers.length ? ` + ${r.managers.map((m) => m.display_name).join(', ')}` : ''}</span>
+              ${statusBadge(r)}
+              ${r.discord_message_id ? html`<span class="badge blue">${icon('discord')}Posted to Discord</span>` : r.discord_post ? html`<span class="badge">${icon('discord')}Posting…</span>` : ''}
+            </div>
+          </div>
+          ${can('member') ? html`<div class="actions" style="margin-left:auto">
+            <a class="btn sm" href="/strategies?instance=${r.instance_id || ''}" data-link>${icon('map')}Strategies</a>
+            <button class="btn sm" id="plan">${icon('pen')}Plan on map</button></div>` : ''}
+          ${mgr ? html`<div class="actions" style="margin-left:0">
+            <button class="btn sm" id="edit">${icon('edit')}Edit</button>
+            ${r.status === 'open' ? html`<button class="btn sm" data-status="locked">${icon('lock')}Lock signups</button>` : r.status === 'locked' ? html`<button class="btn sm" data-status="open">${icon('unlock')}Reopen</button>` : ''}
+            ${state.meta.bot_enabled ? html`<button class="btn sm" id="discord">${icon('discord')}${r.discord_message_id ? 'Repost' : 'Post'} to Discord</button>` : ''}
+            ${can('raid_leader') ? html`<button class="btn sm" id="dup" title="Copy to next week">${icon('copy')}Next week</button>` : ''}
+            <button class="btn sm danger icon" id="del" title="Delete raid">${icon('trash')}</button>
+          </div>` : ''}
+        </div>
+      </div>
+
+      ${r.description ? html`<div class="card card-b" style="margin-bottom:18px;white-space:pre-wrap">${r.description}</div>` : ''}
+
+      <div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);margin-bottom:18px" id="top-grid">
+        ${mySignupCard(r, mine)}
+        <div class="card card-b">${compBar(r.summary.roles, r)}
+          <div class="row small muted" style="margin-top:10px;gap:14px;flex-wrap:wrap">
+            ${Object.entries(STATUS_META).map(([k, v]) => html`<span class="row" style="gap:6px"><span class="st st-${k}"></span>${r.summary.counts[k]} ${v.label.toLowerCase()}</span>`)}
+          </div>
+          <div class="progress" style="margin-top:12px" title="Rostered"><span style="width:${Math.min(100, (r.summary.counts.roster / r.size) * 100)}%"></span></div>
+          <div class="small dim" style="margin-top:6px">${r.summary.counts.roster} of ${r.size} rostered · ${r.summary.counts.bench} on bench</div>
+        </div>
+      </div>
+
+      <div class="tabs">
+        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
+          html`<a href="?tab=${k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`)}
+      </div>
+      <div id="tab"></div>`);
+
+    view.querySelectorAll('[data-tab]').forEach((a) => a.onclick = (e) => { e.preventDefault(); tab = a.dataset.tab; history.replaceState({}, '', `?tab=${tab}`); draw(); });
+    bindHero();
+    bindMySignup(mine);
+    const t = view.querySelector('#tab');
+    if (tab === 'roster') drawRoster(t);
+    else if (tab === 'signups') drawSignups(t);
+    else if (tab === 'comp') drawComp(t);
+    else if (tab === 'managers') drawManagers(t);
+    if (window.innerWidth < 1000) view.querySelector('#top-grid').style.gridTemplateColumns = '1fr';
+  }
+
+  // ---------------- Hero actions ----------------
+  function bindHero() {
+    const q = (s) => view.querySelector(s);
+    q('#plan')?.addEventListener('click', () => newBoardModal({ instance_id: raid.instance_id }));
+    q('#edit')?.addEventListener('click', () => raidModal({ raid, onSaved: async () => { await refresh(); } }));
+    view.querySelectorAll('[data-status]').forEach((b) => b.onclick = async () => {
+      try { raid = { ...(await api(`/raids/${id}`, { method: 'PATCH', body: { status: b.dataset.status } })), can_manage: true }; await refresh(); toast(b.dataset.status === 'locked' ? 'Signups locked' : 'Signups reopened'); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+    q('#discord')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { await api(`/raids/${id}/discord`, { method: 'POST', body: { repost: !!raid.discord_message_id } }); toast('The bot will post this raid within a few seconds'); await refresh(); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    });
+    q('#dup')?.addEventListener('click', async () => {
+      try { const n = await api(`/raids/${id}/duplicate`, { method: 'POST', body: {} }); toast('Copied to next week'); navigate(`/raids/${n.id}`); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+    q('#del')?.addEventListener('click', async () => {
+      if (!(await confirmDialog('Delete raid?', `“${raid.title}” and all ${raid.signups.length} signups will be removed. This cannot be undone.`, { ok: 'Delete raid' }))) return;
+      try { await api(`/raids/${id}`, { method: 'DELETE' }); toast('Raid deleted'); navigate('/raids'); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+  }
+
+  // ---------------- My signup ----------------
+  function mySignupCard(r, mine) {
+    if (state.me.role === 'pending') return html`<div class="card card-b muted">Your account is awaiting approval before you can sign up.</div>`;
+    if (!myChars.length) return html`<div class="card my-signup"><div style="flex:1"><b>Want in?</b><div class="small muted">Add a character to sign up for this raid.</div></div><button class="btn primary" id="addchar">${icon('plus')}Add character</button></div>`;
+    const sel = mine ? myChars.find((c) => c.id === mine.character_id) : myChars.find((c) => c.is_main) || myChars[0];
+    const specs = classById(sel?.class_id)?.specs || [];
+    const curSpec = mine?.spec_id || sel?.main_spec_id;
+    const closed = !r.signups_open && !r.can_manage;
+    return html`<div class="card">
+      <div class="card-h"><h3 class="grow">Your signup</h3>
+        ${mine ? html`<span class="badge ${STATUS_META[mine.status].badge}"><span class="dot"></span>${STATUS_META[mine.status].label}</span>
+          ${mine.roster_state === 'roster' ? html`<span class="badge gold">${icon('check')}Group ${mine.group_no}</span>` : mine.roster_state === 'bench' ? html`<span class="badge">Bench</span>` : ''}` : html`<span class="badge">Not signed up</span>`}
+      </div>
+      <div class="card-b stack" style="gap:12px">
+        ${closed ? html`<div class="small muted">${icon('lock', 'role-ic')} Signups are closed for this raid.</div>` : ''}
+        <div class="row wrap">
+          <select id="my-char" style="flex:1;min-width:170px" ${closed ? 'disabled' : ''}>${myChars.map((c) => html`<option value="${c.id}" ${sel?.id === c.id ? 'selected' : ''}>${c.full_name}${c.class_name ? ` · ${c.class_name}` : ''}</option>`)}</select>
+          <select id="my-spec" style="flex:1;min-width:150px" ${closed ? 'disabled' : ''}>${specs.length ? specs.map((s) => html`<option value="${s.id}" ${curSpec === s.id ? 'selected' : ''}>${s.name} · ${ROLE_META[s.role].label}${s.id === sel.main_spec_id ? ' (main)' : s.id === sel.off_spec_id ? ' (off)' : ''}</option>`) : html`<option value="">Set a class first</option>`}</select>
+        </div>
+        <input id="my-note" placeholder="Note for the raid leader (optional)" maxlength="200" value="${mine?.note || ''}" ${closed ? 'disabled' : ''} />
+        <div class="row wrap">
+          <div class="btn-group status-pick">${Object.entries(STATUS_META).map(([k, v]) => html`<button class="btn sm ${k} ${mine?.status === k ? 'on' : ''}" data-signup="${k}" ${closed ? 'disabled' : ''}>${v.label}</button>`)}</div>
+          ${mine && !closed ? html`<button class="btn sm ghost right" id="withdraw">${icon('x')}Withdraw</button>` : ''}
+        </div>
+      </div></div>`;
+  }
+  function bindMySignup(mine) {
+    view.querySelector('#addchar')?.addEventListener('click', () => characterModal({ onSaved: refresh }));
+    const cs = view.querySelector('#my-char');
+    cs?.addEventListener('change', () => {
+      const c = myChars.find((x) => x.id === Number(cs.value));
+      const specs = classById(c?.class_id)?.specs || [];
+      view.querySelector('#my-spec').innerHTML = specs.map((s) => `<option value="${s.id}" ${s.id === c.main_spec_id ? 'selected' : ''}>${esc(s.name)} · ${ROLE_META[s.role].label}${s.id === c.main_spec_id ? ' (main)' : s.id === c.off_spec_id ? ' (off)' : ''}</option>`).join('') || '<option value="">Set a class first</option>';
+    });
+    view.querySelectorAll('[data-signup]').forEach((b) => b.onclick = async () => {
+      busy(b);
+      try {
+        raid = { ...(await api(`/raids/${id}/signup`, { method: 'POST', body: { character_id: Number(cs.value), spec_id: Number(view.querySelector('#my-spec').value) || null, status: b.dataset.signup, note: view.querySelector('#my-note').value } })), can_manage: raid.can_manage, signups_open: raid.signups_open };
+        toast(b.dataset.signup === 'absent' ? 'Marked absent' : 'Signup saved');
+        draw();
+      } catch (e) { toast(e.message, 'err'); busy(b, false); }
+    });
+    view.querySelector('#withdraw')?.addEventListener('click', async () => {
+      try { raid = { ...(await api(`/raids/${id}/signup`, { method: 'DELETE' })), can_manage: raid.can_manage, signups_open: raid.signups_open }; toast('Signup withdrawn'); draw(); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+  }
+
+  // ---------------- Roster ----------------
+  const chip = (s, { draggable = false, tools = false } = {}) => html`
+    <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
+      ${roleIcon(s.role)}
+      <div class="info"><span class="nm">${s.full_name}</span><span class="sp">${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
+      <span class="st st-${s.status}" title="${STATUS_META[s.status].label}"></span>
+      ${tools ? html`<div class="tools">
+        ${s.roster_state !== 'bench' ? html`<button data-act="bench" title="Move to bench">${icon('bench')}</button>` : ''}
+        ${s.roster_state !== 'pending' ? html`<button data-act="unassign" title="Back to signups">${icon('x')}</button>` : html`<button data-act="add" title="Add to roster">${icon('plus')}</button>`}
+        <button data-act="menu" title="More">${icon('edit')}</button>
+      </div>` : ''}
+    </div>`;
+
+  function drawRoster(t) {
+    const r = raid;
+    const mgr = r.can_manage;
+    const nGroups = Math.ceil(r.size / 5);
+    const groups = Array.from({ length: nGroups }, (_, i) => r.signups.filter((s) => s.roster_state === 'roster' && s.group_no === i + 1).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
+    const pool = r.signups.filter((s) => s.roster_state === 'pending' && s.status !== 'absent');
+    const bench = r.signups.filter((s) => s.roster_state === 'bench');
+    const absent = r.signups.filter((s) => s.status === 'absent' && s.roster_state === 'pending');
+    const orphan = r.signups.filter((s) => s.roster_state === 'roster' && (!s.group_no || s.group_no > nGroups));
+
+    const groupsHtml = html`<div class="groups">${groups.map((g, i) => {
+      const roles = ROLES.map((ro) => g.filter((s) => s.role === ro).length);
+      return html`<div class="group" data-group="${i + 1}">
+        <div class="gh"><span>Group ${i + 1}</span><span class="row" style="gap:6px">${ROLES.map((ro, k) => roles[k] ? html`<span class="row" style="gap:2px">${roleIcon(ro)}${roles[k]}</span>` : '')}<span class="dim">${g.length}/5</span></span></div>
+        <div class="slots">${g.map((s) => chip(s, { draggable: mgr, tools: mgr }))}${Array.from({ length: Math.max(0, 5 - g.length) }, () => html`<div class="slot-empty"></div>`)}</div>
+      </div>`;
+    })}</div>`;
+
+    if (!mgr) {
+      render(t, html`
+        ${r.summary.counts.roster ? groupsHtml : html`<div class="card empty">${icon('users')}<h3>Roster not posted yet</h3><p>The raid leader will assign groups closer to raid time. Check the Signups tab to see who is coming.</p></div>`}
+        ${bench.length ? html`<h3 class="mt" style="margin-bottom:10px">Bench</h3><div class="dropzone">${bench.map((s) => chip(s))}</div>` : ''}`);
+      return;
+    }
+
+    const poolByRole = ROLES.map((ro) => [ro, pool.filter((s) => s.role === ro)]).filter(([, l]) => l.length);
+    render(t, html`
+      <div class="row wrap" style="margin-bottom:14px">
+        <button class="btn primary sm" id="autofill">${icon('wand')}Auto-fill roster</button>
+        <button class="btn sm" id="addsignup">${icon('plus')}Add a character</button>
+        <button class="btn sm" id="export">${icon('download')}Export</button>
+        <button class="btn sm ghost" id="clear">${icon('refresh')}Clear roster</button>
+        <span class="small dim right">Drag characters between signups, groups and the bench. Changes save instantly.</span>
+      </div>
+      <div class="roster-layout">
+        <div class="card pool">
+          <div class="card-h"><h3 class="grow">Signups</h3><span class="badge">${pool.length} unassigned</span></div>
+          <div class="list dropzone-pool" data-zone="pending">
+            ${poolByRole.length ? poolByRole.map(([ro, l]) => html`<div class="pool-section">${roleIcon(ro)}${ROLE_META[ro].plural} · ${l.length}</div>${l.map((s) => chip(s, { draggable: true, tools: true }))}`)
+              : html`<div class="small muted" style="padding:14px;text-align:center">Everyone is placed. 🎉</div>`}
+            ${orphan.map((s) => chip(s, { draggable: true, tools: true }))}
+            ${absent.length ? html`<div class="pool-section">${icon('x', 'role-ic')}Absent · ${absent.length}</div>${absent.map((s) => chip(s, { tools: true }))}` : ''}
+          </div>
+        </div>
+        <div class="stack" style="gap:16px">
+          ${groupsHtml}
+          <div><div class="row" style="margin-bottom:8px"><h3>Bench</h3><span class="small dim">${bench.length}</span></div>
+            <div class="dropzone" data-zone="bench">${bench.length ? bench.map((s) => chip(s, { draggable: true, tools: true })) : html`<span class="small dim" style="padding:8px">Drop here to bench</span>`}</div></div>
+        </div>
+      </div>`);
+
+    // Buttons
+    t.querySelector('#autofill').onclick = async () => {
+      if (r.summary.counts.roster && !(await confirmDialog('Auto-fill the roster?', 'This rebuilds every group from the signups, using your composition targets. Manual placements will be replaced.', { danger: false, ok: 'Auto-fill' }))) return;
+      raid = { ...(await api(`/raids/${id}/autofill`, { method: 'POST', body: {} })), can_manage: true, signups_open: raid.signups_open };
+      toast('Roster filled'); draw();
+    };
+    t.querySelector('#clear').onclick = async () => {
+      if (!(await confirmDialog('Clear roster?', 'Everyone goes back to the signup list. Signups are kept.', { ok: 'Clear' }))) return;
+      raid = { ...(await api(`/raids/${id}/roster/clear`, { method: 'POST', body: {} })), can_manage: true, signups_open: raid.signups_open };
+      draw();
+    };
+    t.querySelector('#export').onclick = exportRoster;
+    t.querySelector('#addsignup').onclick = addSignupModal;
+
+    // Chip tools
+    t.querySelectorAll('.pchip .tools button').forEach((b) => b.onclick = async (e) => {
+      e.stopPropagation();
+      const sid = Number(b.closest('.pchip').dataset.sid);
+      const s = raid.signups.find((x) => x.id === sid);
+      if (b.dataset.act === 'menu') return signupMenu(s);
+      if (b.dataset.act === 'add') {
+        const target = groupsWithRoom()[0];
+        if (!target) return toast('All groups are full', 'err');
+        return move(sid, { zone: 'roster', group: target, index: 99 });
+      }
+      move(sid, { zone: b.dataset.act === 'bench' ? 'bench' : 'pending' });
+    });
+
+    // Drag and drop
+    t.querySelectorAll('.pchip[draggable=true]').forEach((el) => {
+      el.addEventListener('dragstart', (e) => { dragging = Number(el.dataset.sid); el.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragging)); });
+      el.addEventListener('dragend', () => { el.classList.remove('dragging'); dragging = null; t.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
+    });
+    const zones = [...t.querySelectorAll('.group, [data-zone]')];
+    zones.forEach((z) => {
+      z.addEventListener('dragover', (e) => { if (dragging == null) return; e.preventDefault(); z.classList.add('over'); });
+      z.addEventListener('dragleave', (e) => { if (!z.contains(e.relatedTarget)) z.classList.remove('over'); });
+      z.addEventListener('drop', (e) => {
+        e.preventDefault(); z.classList.remove('over');
+        const sid = Number(e.dataTransfer.getData('text/plain')) || dragging;
+        dragging = null;
+        if (!sid) return;
+        if (z.dataset.group) {
+          const overChip = e.target.closest('.pchip');
+          const chips = [...z.querySelectorAll('.pchip')];
+          const index = overChip ? chips.indexOf(overChip) : chips.length;
+          move(sid, { zone: 'roster', group: Number(z.dataset.group), index, swapWith: overChip ? Number(overChip.dataset.sid) : null });
+        } else move(sid, { zone: z.dataset.zone });
+      });
+    });
+  }
+
+  function groupsWithRoom() {
+    const n = Math.ceil(raid.size / 5);
+    const out = [];
+    for (let g = 1; g <= n; g++) if (raid.signups.filter((s) => s.roster_state === 'roster' && s.group_no === g).length < 5) out.push(g);
+    return out;
+  }
+
+  // Compute and persist a new layout
+  async function move(sid, { zone, group, index = 99, swapWith = null }) {
+    const S = raid.signups.map((s) => ({ ...s }));
+    const me = S.find((s) => s.id === sid);
+    if (!me) return;
+    const groupList = (g) => S.filter((s) => s.roster_state === 'roster' && s.group_no === g && s.id !== sid).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const from = { state: me.roster_state, group: me.group_no, pos: me.position };
+    let swapped = false;
+
+    if (zone === 'roster') {
+      const list = groupList(group);
+      if (list.length >= 5) {
+        const other = swapWith && S.find((s) => s.id === swapWith);
+        if (!other || other.id === sid) return toast(`Group ${group} is full. Drop onto a player to swap.`, 'err');
+        // Swap: the other player takes my old spot, I take theirs
+        const otherPos = other.position;
+        if (from.state === 'roster') { other.group_no = from.group; other.position = from.pos; }
+        else { other.roster_state = from.state; other.group_no = null; other.position = null; }
+        me.roster_state = 'roster'; me.group_no = group; me.position = otherPos;
+        swapped = true;
+      } else {
+        me.roster_state = 'roster'; me.group_no = group;
+        list.splice(Math.min(index, list.length), 0, me);
+        list.forEach((s, i) => { s.position = i; });
+      }
+    } else {
+      me.roster_state = zone; me.group_no = null; me.position = null;
+    }
+    // Re-index the group we left
+    if (from.state === 'roster' && from.group && !swapped) groupList(from.group).forEach((s, i) => { if (s.roster_state === 'roster' && s.group_no === from.group) s.position = i; });
+    const total = S.filter((s) => s.roster_state === 'roster').length;
+    if (total > raid.size) toast(`Roster is over the ${raid.size}-man limit`, 'err');
+    if (me.status === 'absent' && zone === 'roster') toast(`${me.full_name} marked themselves absent`, 'err');
+
+    // optimistic update
+    raid.signups = S;
+    recount();
+    draw();
+    try {
+      const fresh = await api(`/raids/${id}/roster`, { method: 'PUT', body: { items: S.map((s) => ({ id: s.id, roster_state: s.roster_state, group_no: s.group_no, position: s.position })) } });
+      raid = { ...fresh, can_manage: true, signups_open: raid.signups_open };
+      draw();
+    } catch (e) { toast(e.message, 'err'); await refresh(); }
+  }
+
+  function recount() {
+    const c = { signed: 0, tentative: 0, late: 0, absent: 0, roster: 0, bench: 0 };
+    for (const s of raid.signups) { c[s.status]++; if (s.roster_state === 'roster') c.roster++; if (s.roster_state === 'bench') c.bench++; }
+    raid.summary.counts = c;
+  }
+
+  function signupMenu(s) {
+    const cls = classById(s.class_id);
+    const { el, close } = modal({
+      title: s.full_name,
+      body: html`<div class="stack" style="gap:14px">
+        <div class="row"><span class="cls" style="color:${classColor(s)}">${s.class_name || 'Unknown class'}</span><span class="dim">· played by ${s.player_name || 'unclaimed'}${s.discord_name ? ` (@${s.discord_name})` : ''}</span>
+          <a class="btn sm right" href="${s.armory_url}" target="_blank" rel="noopener">${icon('external')}Armory</a></div>
+        ${s.note ? html`<div class="card card-b small">“${s.note}”</div>` : ''}
+        <div class="form-grid">
+          <label class="field">Spec for this raid<select id="m-spec">${(cls?.specs || []).map((sp) => html`<option value="${sp.id}" ${sp.id === s.spec_id ? 'selected' : ''}>${sp.name} · ${ROLE_META[sp.role].label}</option>`)}</select></label>
+          <label class="field">Status<select id="m-status">${Object.entries(STATUS_META).map(([k, v]) => html`<option value="${k}" ${k === s.status ? 'selected' : ''}>${v.label}</option>`)}</select></label>
+        </div>
+        <div class="small dim">Signed up ${relTime(s.created_at)} via ${s.source}.</div>
+      </div>`,
+      footer: html`<button class="btn danger" id="m-del">${icon('trash')}Remove signup</button><span style="flex:1"></span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="m-save">Save</button>`,
+    });
+    el.querySelector('#m-save').onclick = async () => {
+      try {
+        raid = { ...(await api(`/signups/${s.id}`, { method: 'PATCH', body: { spec_id: Number(el.querySelector('#m-spec').value) || null, status: el.querySelector('#m-status').value } })), can_manage: true, signups_open: raid.signups_open };
+        close(); draw();
+      } catch (e) { toast(e.message, 'err'); }
+    };
+    el.querySelector('#m-del').onclick = async () => {
+      try { raid = { ...(await api(`/signups/${s.id}`, { method: 'DELETE' })), can_manage: true, signups_open: raid.signups_open }; close(); toast('Signup removed'); draw(); }
+      catch (e) { toast(e.message, 'err'); }
+    };
+  }
+
+  async function addSignupModal() {
+    const chars = await api('/characters?scope=all');
+    const taken = new Set(raid.signups.map((s) => s.character_id));
+    const avail = chars.filter((c) => !taken.has(c.id));
+    const { el, close } = modal({
+      title: 'Add a character to this raid',
+      body: html`<div class="stack">
+        <div class="search">${icon('search')}<input id="q" placeholder="Search characters or players…" /></div>
+        <div id="res" class="stack" style="gap:6px;max-height:50vh;overflow:auto"></div>
+        <div class="small dim">Not listed? <a href="#" id="newc">Create a character</a> first.</div></div>`,
+    });
+    const res = el.querySelector('#res');
+    const show = (term = '') => {
+      const tq = term.toLowerCase();
+      const list = avail.filter((c) => !tq || c.full_name.toLowerCase().includes(tq) || (c.owner_name || '').toLowerCase().includes(tq)).slice(0, 60);
+      res.innerHTML = list.length ? list.map((c) => html`<button class="pchip" style="--cc:${classColor(c)};cursor:pointer;text-align:left" data-cid="${c.id}">
+          ${c.main_role ? roleIcon(c.main_role) : ''}<div class="info"><span class="nm">${c.full_name}</span><span class="sp">${c.main_spec_name || ''} ${c.class_name || ''} · ${c.owner_name || 'unclaimed'}</span></div></button>`.s).join('')
+        : '<div class="small muted">No matching characters.</div>';
+      res.querySelectorAll('[data-cid]').forEach((b) => b.onclick = async () => {
+        try { raid = { ...(await api(`/raids/${id}/signups`, { method: 'POST', body: { character_id: Number(b.dataset.cid) } })), can_manage: true, signups_open: raid.signups_open }; close(); toast('Added to signups'); draw(); }
+        catch (e) { toast(e.message, 'err'); }
+      });
+    };
+    el.querySelector('#q').addEventListener('input', (e) => show(e.target.value));
+    el.querySelector('#newc').onclick = async (e) => {
+      e.preventDefault(); close();
+      const users = can('raid_leader') ? await api('/users') : null;
+      characterModal({ users, forUserId: null, onSaved: addSignupModal });
+    };
+    show();
+  }
+
+  function exportRoster() {
+    const n = Math.ceil(raid.size / 5);
+    const lines = [`${raid.title} — ${fmtDate(raid.starts_at)}`, ''];
+    for (let g = 1; g <= n; g++) {
+      const l = raid.signups.filter((s) => s.roster_state === 'roster' && s.group_no === g).sort((a, b) => a.position - b.position);
+      if (!l.length) continue;
+      lines.push(`Group ${g}: ${l.map((s) => `${s.full_name} (${s.spec_name || s.class_name || '?'})`).join(', ')}`);
+    }
+    const bench = raid.signups.filter((s) => s.roster_state === 'bench');
+    if (bench.length) lines.push('', `Bench: ${bench.map((s) => s.full_name).join(', ')}`);
+    const text = lines.join('\n');
+    const invites = raid.signups.filter((s) => s.roster_state === 'roster').map((s) => `/inv ${s.full_name}`).join('\n');
+    const csv = ['group,name,class,spec,role,status,player'].concat(raid.signups.filter((s) => s.roster_state !== 'pending').map((s) =>
+      [s.roster_state === 'bench' ? 'bench' : s.group_no, s.full_name, s.class_name, s.spec_name, s.role, s.status, s.player_name].map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))).join('\n');
+    const { el } = modal({
+      title: 'Export roster', wide: true,
+      body: html`<div class="tabs" style="margin-bottom:12px"><a href="#" class="on" data-x="text">Discord post</a><a href="#" data-x="inv">Invite macro</a><a href="#" data-x="csv">CSV</a></div>
+        <textarea id="out" style="min-height:280px;font-family:ui-monospace,monospace;font-size:12.5px" readonly>${text}</textarea>`,
+      footer: html`<button class="btn" id="dl">${icon('download')}Download CSV</button><button class="btn primary" id="cp">${icon('copy')}Copy</button>`,
+    });
+    const out = el.querySelector('#out');
+    const data = { text, inv: invites, csv };
+    el.querySelectorAll('[data-x]').forEach((a) => a.onclick = (e) => { e.preventDefault(); el.querySelectorAll('[data-x]').forEach((x) => x.classList.toggle('on', x === a)); out.value = data[a.dataset.x]; });
+    el.querySelector('#cp').onclick = () => copyText(out.value);
+    el.querySelector('#dl').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = `${raid.title.replace(/[^\w]+/g, '_')}_roster.csv`;
+      a.click();
+    };
+  }
+
+  // ---------------- Signups table ----------------
+  function drawSignups(t) {
+    const r = raid;
+    const mgr = r.can_manage;
+    const sorted = [...r.signups].sort((a, b) => ['signed', 'late', 'tentative', 'absent'].indexOf(a.status) - ['signed', 'late', 'tentative', 'absent'].indexOf(b.status) || ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
+    render(t, sorted.length ? html`<div class="card table-wrap"><table class="table signup-table">
+      <thead><tr><th>Character</th><th>Spec</th><th>Status</th><th>Roster</th><th>Player</th><th>Note</th><th>Signed</th><th></th></tr></thead>
+      <tbody>${sorted.map((s) => html`<tr>
+        <td><span class="row" style="gap:8px"><span class="cls-dot" style="background:${classColor(s)}"></span><span class="cname" style="color:${classColor(s)}">${s.full_name}</span></span></td>
+        <td><span class="row" style="gap:6px">${roleIcon(s.role)}${s.spec_name || '—'}</span></td>
+        <td><span class="badge ${STATUS_META[s.status].badge}"><span class="dot"></span>${STATUS_META[s.status].label}</span></td>
+        <td>${s.roster_state === 'roster' ? html`<span class="badge gold">Group ${s.group_no}</span>` : s.roster_state === 'bench' ? html`<span class="badge">Bench</span>` : html`<span class="dim">—</span>`}</td>
+        <td>${s.player_name || html`<span class="dim">unclaimed</span>`}${s.source === 'discord' ? html` <span class="discord" title="Signed up via Discord">${icon('discord', 'role-ic')}</span>` : ''}</td>
+        <td class="small muted" style="max-width:220px">${s.note || ''}</td>
+        <td class="small dim nowrap">${relTime(s.created_at)}</td>
+        <td class="nowrap"><a class="btn sm icon ghost" href="${s.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a>${mgr ? html`<button class="btn sm icon ghost" data-menu="${s.id}" title="Edit">${icon('edit')}</button>` : ''}</td>
+      </tr>`)}</tbody></table></div>`
+      : html`<div class="card empty">${icon('users')}<h3>No signups yet</h3><p>Be the first, or share the Discord post with the guild.</p></div>`);
+    t.querySelectorAll('[data-menu]').forEach((b) => b.onclick = () => signupMenu(raid.signups.find((s) => s.id === Number(b.dataset.menu))));
+  }
+
+  // ---------------- Composition ----------------
+  function drawComp(t) {
+    const r = raid;
+    const scope = (s) => (r.summary.counts.roster ? s.roster_state === 'roster' : s.status !== 'absent');
+    const list = r.signups.filter(scope);
+    const byClass = state.meta.classes.map((c) => ({ c, list: list.filter((s) => s.class_id === c.id) })).filter((x) => x.list.length);
+    const max = Math.max(1, ...byClass.map((x) => x.list.length));
+    render(t, html`<div class="grid g-2">
+      <div class="card"><div class="card-h"><h3 class="grow">Classes</h3><span class="small dim">${r.summary.counts.roster ? 'Rostered players' : 'All active signups'}</span></div>
+        <div class="card-b class-mix">${byClass.length ? byClass.map(({ c, list: l }) => html`<div class="r"><span class="cls" style="color:${c.color}">${c.name}</span>
+          <div class="bar"><span style="width:${(l.length / max) * 100}%;background:${c.color}"></span></div><span class="dim" style="text-align:right">${l.length}</span></div>`) : html`<span class="muted small">Nobody yet.</span>`}</div></div>
+      <div class="card"><div class="card-h"><h3 class="grow">Specs by role</h3></div>
+        <div class="card-b stack">${ROLES.map((ro) => {
+          const l = list.filter((s) => s.role === ro);
+          const specs = {};
+          l.forEach((s) => { const k = `${s.spec_name || '?'} ${s.class_name || ''}`; specs[k] = specs[k] || { n: 0, color: classColor(s) }; specs[k].n++; });
+          return html`<div><div class="row" style="gap:6px;font-weight:600;margin-bottom:6px">${roleIcon(ro)}${ROLE_META[ro].plural} <span class="dim">${l.length}</span></div>
+            <div class="chips">${Object.entries(specs).map(([k, v]) => html`<span class="chip on" style="border-color:${v.color}55;color:${v.color}">${k} × ${v.n}</span>`)}${!l.length ? html`<span class="small dim">None</span>` : ''}</div></div>`;
+        })}</div></div>
+    </div>`);
+  }
+
+  // ---------------- Managers ----------------
+  async function drawManagers(t) {
+    const users = await api('/users');
+    const ids = new Set(raid.managers.map((m) => m.id));
+    const eligible = users.filter((u) => !ids.has(u.id) && u.role !== 'pending' && !['raid_leader', 'admin', 'owner'].includes(u.role) && u.id !== raid.created_by);
+    const activity = (await api('/activity?limit=200')).filter((a) => a.raid_id === raid.id).slice(0, 15);
+    render(t, html`<div class="grid g-2">
+      <div class="card"><div class="card-h"><h3 class="grow">Raid managers</h3></div>
+        <div class="card-b stack">
+          <div class="small muted">Raid leaders, admins and the guild master can manage every raid. Add members here to let them manage <b>this raid only</b>: signups, roster and Discord post.</div>
+          <div class="row"><span class="badge gold">${icon('crown')}Creator</span> ${raid.creator_name}</div>
+          ${raid.managers.map((m) => html`<div class="row"><span class="badge blue">Co-manager</span> ${m.display_name}<button class="btn sm ghost right" data-rm="${m.id}">${icon('x')}Remove</button></div>`)}
+          <div class="row"><select id="mgr" style="flex:1"><option value="">Choose a member…</option>${eligible.map((u) => html`<option value="${u.id}">${u.display_name}</option>`)}</select><button class="btn" id="addmgr">${icon('plus')}Add</button></div>
+        </div></div>
+      <div class="card"><div class="card-h"><h3 class="grow">Raid history</h3></div><div class="card-b stack" style="gap:10px">${activity.length ? activity.map(activityRow) : html`<span class="small muted">No activity yet.</span>`}</div></div>
+    </div>`);
+    t.querySelector('#addmgr').onclick = async () => {
+      const uid = Number(t.querySelector('#mgr').value);
+      if (!uid) return;
+      try { raid.managers = await api(`/raids/${id}/managers`, { method: 'POST', body: { user_id: uid } }); toast('Manager added'); draw(); }
+      catch (e) { toast(e.message, 'err'); }
+    };
+    t.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
+      try { raid.managers = await api(`/raids/${id}/managers/${b.dataset.rm}`, { method: 'DELETE' }); draw(); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+  }
+
+  function statusBadge(r) {
+    if (r.status === 'cancelled') return html`<span class="badge red">Cancelled</span>`;
+    if (r.status === 'completed') return html`<span class="badge">Completed</span>`;
+    if (r.status === 'locked') return html`<span class="badge amber">${icon('lock')}Signups locked</span>`;
+    if (!r.signups_open) return html`<span class="badge amber">Signups closed</span>`;
+    return html`<span class="badge green"><span class="dot"></span>Signups open</span>`;
+  }
+
+  async function refresh() { await load(); draw(); }
+
+  await load();
+  draw();
+  // Live updates (e.g. Discord signups) every 15s, paused while dragging or a modal is open
+  poll = setInterval(async () => {
+    if (dragging || document.querySelector('.modal-bg') || document.hidden) return;
+    try {
+      const fresh = await api(`/raids/${id}`);
+      if (fresh.version !== raid.version) {
+        raid = fresh;
+        const focused = document.activeElement?.id;
+        if (!['my-note', 'my-char', 'my-spec'].includes(focused)) draw();
+      }
+    } catch { /* ignore */ }
+  }, 15000);
+  return () => clearInterval(poll);
+}

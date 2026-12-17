@@ -1,0 +1,16 @@
+{
+  "name": "nobodys-business",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Raid roster manager for World of Warcraft: Forever, with Discord signups",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning server/index.js",
+    "bot": "node --no-warnings=ExperimentalWarning bot/index.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "express": "^5.1.0"
+  }
+}

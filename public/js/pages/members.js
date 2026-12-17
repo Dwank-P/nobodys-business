@@ -1,0 +1,93 @@
+import { state, api, can } from '../store.js';
+import { html, render, icon, USER_ROLES, relTime, toast, confirmDialog, modal, initials } from '../ui.js';
+
+const ROLE_HELP = {
+  owner: 'Full control, including granting admin. Only one per site.',
+  admin: 'Manages members, roles, settings, classes, specs and every raid.',
+  raid_leader: 'Creates and manages all raids, rosters and Discord posts.',
+  member: 'Adds characters and signs up for raids.',
+  pending: 'Awaiting approval. Can look around but not sign up.',
+};
+
+export async function membersPage(view) {
+  let users = await api('/users');
+  let q = '';
+
+  function assignable(target) {
+    if (!can('admin') || target.id === state.me.id) return [];
+    const isOwner = state.me.role === 'owner';
+    if (!isOwner && ['admin', 'owner'].includes(target.role)) return [];
+    return isOwner ? ['pending', 'member', 'raid_leader', 'admin', 'owner'] : ['pending', 'member', 'raid_leader'];
+  }
+
+  function draw() {
+    const list = users.filter((u) => !q || `${u.display_name} ${u.username || ''} ${u.discord_name || ''}`.toLowerCase().includes(q.toLowerCase()));
+    const pending = users.filter((u) => u.role === 'pending');
+    render(view, html`
+      <div class="page-head"><div><h1>Members</h1><div class="sub">${users.length} members. ${can('admin') ? 'Change roles to authorise raid leaders and admins.' : ''}</div></div></div>
+
+      ${can('admin') && pending.length ? html`<div class="card" style="margin-bottom:18px;border-color:rgba(240,173,78,.35)">
+        <div class="card-h"><h3 class="grow">Waiting for approval</h3><span class="badge amber">${pending.length}</span></div>
+        <div class="card-b stack">${pending.map((u) => html`<div class="row"><div class="avatar">${initials(u.display_name)}</div><div style="flex:1"><b>${u.display_name}</b> <span class="dim small">@${u.username} · joined ${relTime(u.created_at)}</span></div>
+          <button class="btn sm primary" data-approve="${u.id}">${icon('check')}Approve</button><button class="btn sm danger" data-del="${u.id}">Reject</button></div>`)}</div></div>` : ''}
+
+      <div class="grid g-4" style="margin-bottom:18px">${['owner', 'admin', 'raid_leader', 'member'].map((r) => html`
+        <div class="card card-b"><div class="row" style="gap:8px"><span class="badge ${USER_ROLES[r].badge}">${icon(USER_ROLES[r].icon, 'role-ic')}${USER_ROLES[r].label}</span><b class="right">${users.filter((u) => u.role === r).length}</b></div>
+        <div class="small dim" style="margin-top:8px">${ROLE_HELP[r]}</div></div>`)}</div>
+
+      <div class="card">
+        <div class="card-h"><div class="search grow">${icon('search')}<input id="q" placeholder="Search members" value="${q}" /></div></div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Member</th><th>Role</th><th>Discord</th><th>Characters</th><th>Last seen</th><th></th></tr></thead>
+          <tbody>${list.map((u) => {
+            const opts = assignable(u);
+            return html`<tr>
+              <td><span class="row"><span class="avatar">${initials(u.display_name)}</span><span><b>${u.display_name}</b><br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
+              <td>${opts.length ? html`<select data-role="${u.id}" style="width:auto;padding:6px 10px">${opts.map((r) => html`<option value="${r}" ${u.role === r ? 'selected' : ''}>${USER_ROLES[r].label}</option>`)}</select>`
+                : html`<span class="badge ${USER_ROLES[u.role].badge}">${icon(USER_ROLES[u.role].icon, 'role-ic')}${USER_ROLES[u.role].label}</span>`}</td>
+              <td>${u.discord_name ? html`<span class="discord">${icon('discord', 'role-ic')} @${u.discord_name}</span>` : html`<span class="dim">Not linked</span>`}</td>
+              <td>${u.char_count}</td>
+              <td class="small dim">${u.last_seen ? relTime(u.last_seen) : '—'}</td>
+              <td class="nowrap">${opts.length ? html`<button class="btn sm icon ghost" data-pw="${u.id}" title="Reset password">${icon('lock')}</button><button class="btn sm icon ghost" data-del="${u.id}" title="Remove">${icon('trash')}</button>` : ''}</td>
+            </tr>`;
+          })}</tbody></table></div></div>`);
+
+    const qi = view.querySelector('#q');
+    qi.oninput = () => { q = qi.value; draw(); const n = view.querySelector('#q'); n.focus(); n.setSelectionRange(q.length, q.length); };
+    view.querySelectorAll('[data-role]').forEach((s) => s.onchange = async () => {
+      const u = users.find((x) => x.id === Number(s.dataset.role));
+      if (s.value === 'owner' && !(await confirmDialog('Transfer guild ownership?', `${u.display_name} becomes Guild Master and you become an admin.`, { ok: 'Transfer' }))) { s.value = u.role; return; }
+      await setRole(u, s.value);
+    });
+    view.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => setRole(users.find((x) => x.id === Number(b.dataset.approve)), 'member'));
+    view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+      const u = users.find((x) => x.id === Number(b.dataset.del));
+      if (!(await confirmDialog(`Remove ${u.display_name}?`, 'Their account is deleted. Their characters stay on the guild roster as unclaimed.', { ok: 'Remove' }))) return;
+      try { await api(`/users/${u.id}`, { method: 'DELETE' }); users = await api('/users'); toast('Member removed'); draw(); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+    view.querySelectorAll('[data-pw]').forEach((b) => b.onclick = () => {
+      const u = users.find((x) => x.id === Number(b.dataset.pw));
+      const { el, close } = modal({
+        title: `Reset password for ${u.display_name}`,
+        body: html`<label class="field">New password<input id="np" type="text" minlength="8" placeholder="At least 8 characters" /></label><div class="hint" style="margin-top:8px">They will be signed out everywhere. Share the new password privately.</div>`,
+        footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="ok">Reset password</button>`,
+      });
+      el.querySelector('#ok').onclick = async () => {
+        try { await api(`/users/${u.id}`, { method: 'PATCH', body: { reset_password: el.querySelector('#np').value } }); toast('Password reset'); close(); }
+        catch (e) { toast(e.message, 'err'); }
+      };
+    });
+  }
+
+  async function setRole(u, role) {
+    try {
+      await api(`/users/${u.id}`, { method: 'PATCH', body: { role } });
+      toast(`${u.display_name} is now ${USER_ROLES[role].label}`);
+      if (role === 'owner') location.reload();
+      users = await api('/users'); draw();
+    } catch (e) { toast(e.message, 'err'); users = await api('/users'); draw(); }
+  }
+
+  draw();
+}

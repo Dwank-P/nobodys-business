@@ -1,0 +1,28 @@
+services:
+  web:
+    build: .
+    image: nobodys-business:latest
+    container_name: nobodys-business-web
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    volumes:
+      - raid-data:/data
+
+  bot:
+    image: nobodys-business:latest
+    container_name: nobodys-business-bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      API_URL: http://web:3000
+    command: ["node", "--no-warnings=ExperimentalWarning", "bot/index.js"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  raid-data:
