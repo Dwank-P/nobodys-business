@@ -34,12 +34,59 @@ function gearFromArmory(equipped) {
   return items;
 }
 
-function encodeGearLink(items) {
+const strField = (num, s) => (s ? msgField(num, Buffer.from(s, 'utf8')) : Buffer.alloc(0));
+
+// ---------- Talents ----------
+// WoWSims' talent trees (ui/sim/talents/trees/<class>.json) list each tree's talents in talent-string order,
+// and give each one's Blizzard talent id as definitionId, so the armory's talents map straight across.
+const TREES_URL = (cls) => `https://raw.githubusercontent.com/wowsims/forever/master/ui/sim/talents/trees/${cls}.json`;
+const treeCache = new Map(); // class -> { at, trees }
+async function talentTrees(className) {
+  const cls = String(className || '').toLowerCase().replace(/[^a-z]/g, '');
+  const hit = treeCache.get(cls);
+  if (hit && Date.now() - hit.at < 12 * 3600e3) return hit.trees;
+  try {
+    const res = await fetch(TREES_URL(cls), { signal: AbortSignal.timeout(15e3) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const trees = await res.json();
+    treeCache.set(cls, { at: Date.now(), trees });
+    return trees;
+  } catch (e) {
+    if (hit) return hit.trees; // keep using the last copy if GitHub is unreachable
+    throw new Error(`Couldn't load the sim's ${className} talent trees (${e.message}).`);
+  }
+}
+
+// armorySpecs: the armory's /specializations response. Returns { string, points } in Wowhead format.
+function talentsString(trees, armorySpecs) {
+  const groups = armorySpecs?.specialization_groups;
+  const active = Array.isArray(groups) && groups.length ? (groups.find((g) => g.is_active) || groups[0]) : armorySpecs;
+  const picked = [];
+  for (const sp of active?.specializations || []) {
+    for (const t of sp.talents || []) {
+      picked.push({ id: t.talent?.id ?? t.id, spell: t.spell_tooltip?.spell?.id, name: (t.spell_tooltip?.spell?.name || t.talent?.name || '').toLowerCase(), rank: Number(t.talent_rank ?? t.rank ?? 1) });
+    }
+  }
+  let points = 0;
+  const parts = trees.map((tree) => {
+    const digits = tree.talents.map((tal) => {
+      const m = picked.find((p) => p.id === tal.definitionId) || picked.find((p) => p.spell && p.spell === tal.spellId)
+        || picked.find((p) => p.name && p.name === String(tal.fancyName).toLowerCase());
+      const r = m ? Math.min(Math.max(m.rank, 0), tal.maxPoints || 5) : 0;
+      points += r;
+      return String(r);
+    });
+    return digits.join('').replace(/0+$/, '');
+  });
+  return { string: parts.join('-').replace(/-+$/, ''), points };
+}
+
+function encodeGearLink(items, talents = '') {
   const itemSpecs = items.map((i) => msgField(1, Buffer.concat([intField(1, i.id), intField(3, i.enchant)])));
   const equipment = Buffer.concat(itemSpecs);
-  const player = Buffer.concat([msgField(3, equipment), intField(54, PROTO_VERSION)]);
+  const player = Buffer.concat([msgField(3, equipment), strField(39, talents), intField(54, PROTO_VERSION)]);
   const settings = Buffer.concat([msgField(3, player), intField(15, PROTO_VERSION)]);
   return zlib.deflateSync(settings).toString('base64');
 }
 
-module.exports = { gearFromArmory, encodeGearLink, SLOTS };
+module.exports = { gearFromArmory, encodeGearLink, talentTrees, talentsString, SLOTS };

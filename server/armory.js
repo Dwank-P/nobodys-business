@@ -163,4 +163,10 @@ async function guildRoster(href, region = 'us') {
   }).filter((m) => m.name);
 }
 
-module.exports = { enabled, lookup, equipment, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };
+// Talents as the armory reports them (classic-style specializations)
+async function talents(name, surname, region = 'us') {
+  if (!enabled()) { const e = new Error('Armory lookups are not set up on this server (Blizzard API keys).'); e.status = 501; throw e; }
+  return apiGet(region, `/profile/wow/character/${encodeURIComponent(slug(name, surname))}/specializations`);
+}
+
+module.exports = { enabled, lookup, equipment, talents, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };

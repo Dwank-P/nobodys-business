@@ -453,13 +453,22 @@ router.get('/characters/:id/sim-link', wrap(async (req, res) => {
   if (!c) throw new HttpError(404, 'Character not found.');
   const spec = String(req.query.spec || '');
   if (!/^[a-z]+\/[a-z]+$/.test(spec)) throw new HttpError(400, 'Unknown sim spec.');
-  const { gearFromArmory, encodeGearLink } = require('./simlink');
+  const { gearFromArmory, encodeGearLink, talentTrees, talentsString } = require('./simlink');
   const items = gearFromArmory(await armory.equipment(c.name, c.surname, c.region));
   const filled = items.filter((i) => i.id).length;
   if (!filled) throw new HttpError(404, `No gear found on the armory for ${c.name}. Log out in game so the armory updates, then try again.`);
+  // talents too, when the armory and the sim's talent trees can both be read; gear still works without them
+  let talents = ''; let talentPoints = 0; let talentError = null;
+  const cls = c.class_id ? get('SELECT name FROM classes WHERE id = ?', c.class_id)?.name : null;
+  try {
+    if (!cls) throw new Error('Set the character\'s class to import talents.');
+    const t = talentsString(await talentTrees(cls), await armory.talents(c.name, c.surname, c.region));
+    talents = t.string; talentPoints = t.points;
+    if (!talentPoints) talentError = 'The armory shows no talents for this character.';
+  } catch (e) { talentError = e.message; }
   const builtin = require('./sims').mode() === 'builtin';
-  const url = `${builtin ? '' : 'https://wowsims.com'}/forever/${spec}/?i=g#${encodeGearLink(items)}`;
-  res.json({ url, items: filled, builtin });
+  const url = `${builtin ? '' : 'https://wowsims.com'}/forever/${spec}/?i=${talents ? 'gt' : 'g'}#${encodeGearLink(items, talents)}`;
+  res.json({ url, items: filled, talents, talent_points: talentPoints, talent_error: talentError, builtin });
 }));
 
 router.post('/characters/:id/sync', wrap(async (req, res) => {

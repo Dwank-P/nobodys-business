@@ -52,7 +52,9 @@ export async function simsPage(view) {
     try {
       const r = await api(`/characters/${charId}/sim-link?spec=${encodeURIComponent(m.p)}`);
       loadedChar = m.c;
-      if (r.builtin) { frameUrl = r.url; draw(); toast(`Loaded ${r.items} items from ${m.c.full_name}'s armory. Click Import in the sim.`); }
+      const what = r.talents ? `${r.items} items and ${r.talent_points} talent points` : `${r.items} items`;
+      if (r.talent_error) toast(`Talents not loaded: ${r.talent_error}`, 'err');
+      if (r.builtin) { frameUrl = r.url; draw(); toast(`Loaded ${what} from ${m.c.full_name}'s armory. Click Import in the sim.`); }
       else { window.open(r.url, '_blank', 'noopener'); draw(); }
     } catch (e) { toast(e.message, 'err'); frameUrl = null; draw(); }
   }
@@ -61,7 +63,7 @@ export async function simsPage(view) {
     const builtin = st.mode === 'builtin';
     const ready = builtin && st.state === 'running';
     const picker = html`<div class="sim-picker">
-      ${mine.length ? html`<div class="row wrap" style="gap:6px"><span class="small dim">${armoryOn ? 'Load your gear from the armory:' : 'Your characters:'}</span>
+      ${mine.length ? html`<div class="row wrap" style="gap:6px"><span class="small dim">${armoryOn ? 'Load your gear and talents from the armory:' : 'Your characters:'}</span>
         ${mine.map(({ c, p }) => html`<button class="chip ${loadedChar?.id === c.id ? 'on' : ''}" ${armoryOn ? html`data-char="${c.id}"` : html`data-spec="${p}"`} style="border-color:${classColor(c)}66" title="${armoryOn ? 'Opens the sim with this character’s current armory gear' : ''}"><span class="cls-dot" style="background:${classColor(c)}"></span>${c.full_name}${armoryOn ? html` ${icon('download', 'role-ic')}` : ''}</button>`)}</div>` : ''}
       <div class="row wrap" style="gap:6px">${Object.keys(SIM_LABELS).map((p) => html`<button class="chip ${selected === p ? 'on' : ''}" data-spec="${p}"><span class="cls-dot" style="background:${colorOf(p)}"></span>${SIM_LABELS[p]}</button>`)}</div>
     </div>`;

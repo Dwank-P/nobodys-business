@@ -97,7 +97,7 @@ function raidMessage(r) {
   const targets = { tank: r.target_tanks, healer: r.target_healers };
   for (const role of ['tank', 'healer', 'melee', 'ranged']) {
     const list = active.filter((s) => s.role === role);
-    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${CLASS_EMOJI[s.class_name] || '▫️'} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · G${s.group_no}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
+    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${specIcon(s)} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · G${s.group_no}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
     const count = targets[role] != null ? `${list.length}/${targets[role]}` : `${list.length}`;
     embed.addFields({ name: `${ROLE_EMOJI[role]} ${ROLE_NAME[role]} (${count})`, value: trimList(lines), inline: true });
   }
@@ -123,6 +123,50 @@ function raidMessage(r) {
   return { embeds: [embed], components: rows };
 }
 
+// ---------- Class and spec icons ----------
+// The bot uploads WoW's spec icons as its own application emojis once, then uses them in raid posts.
+// Application emojis belong to the bot, so they work in any server it's in without using server emoji slots.
+const SPEC_ICONS = {
+  'Warrior|Protection': 'ability_warrior_defensivestance', 'Warrior|Arms': 'ability_warrior_savageblow', 'Warrior|Fury': 'ability_warrior_innerrage',
+  'Paladin|Holy': 'spell_holy_holybolt', 'Paladin|Protection': 'spell_holy_devotionaura', 'Paladin|Retribution': 'spell_holy_auraoflight',
+  'Hunter|Beast Mastery': 'ability_hunter_beasttaming', 'Hunter|Marksmanship': 'ability_marksmanship', 'Hunter|Survival': 'ability_hunter_swiftstrike',
+  'Rogue|Assassination': 'ability_rogue_eviscerate', 'Rogue|Combat': 'ability_backstab', 'Rogue|Subtlety': 'ability_stealth',
+  'Priest|Discipline': 'spell_holy_wordfortitude', 'Priest|Holy': 'spell_holy_guardianspirit', 'Priest|Shadow': 'spell_shadow_shadowwordpain',
+  'Shaman|Elemental': 'spell_nature_lightning', 'Shaman|Enhancement': 'spell_nature_lightningshield', 'Shaman|Restoration': 'spell_nature_magicimmunity',
+  'Mage|Arcane': 'spell_holy_magicalsentry', 'Mage|Fire': 'spell_fire_firebolt02', 'Mage|Frost': 'spell_frost_frostbolt02',
+  'Warlock|Affliction': 'spell_shadow_deathcoil', 'Warlock|Demonology': 'spell_shadow_metamorphosis', 'Warlock|Destruction': 'spell_shadow_rainoffire',
+  'Druid|Balance': 'spell_nature_starfall', 'Druid|Feral (Bear)': 'ability_racial_bearform', 'Druid|Feral (Cat)': 'ability_druid_catform', 'Druid|Restoration': 'spell_nature_healingtouch',
+  // class icons, for characters with no spec set
+  Warrior: 'classicon_warrior', Paladin: 'classicon_paladin', Hunter: 'classicon_hunter', Rogue: 'classicon_rogue', Priest: 'classicon_priest',
+  Shaman: 'classicon_shaman', Mage: 'classicon_mage', Warlock: 'classicon_warlock', Druid: 'classicon_druid',
+};
+const iconEmoji = new Map(); // 'Class|Spec' or 'Class' -> '<:name:id>'
+const emojiName = (key) => `nb_${key.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`.slice(0, 32);
+async function ensureEmojis(client) {
+  const mgr = client.application?.emojis;
+  if (!mgr) return false;
+  const existing = await mgr.fetch().catch((e) => { console.warn('[bot] Could not list the bot\'s emojis:', e.message); return null; });
+  if (!existing) return false;
+  let made = 0;
+  for (const [key, icon] of Object.entries(SPEC_ICONS)) {
+    const name = emojiName(key);
+    let e = existing.find((x) => x.name === name);
+    if (!e) {
+      try {
+        const res = await fetch(`https://wow.zamimg.com/images/wow/icons/large/${icon}.jpg`, { signal: AbortSignal.timeout(15e3) });
+        if (!res.ok) throw new Error(`icon download ${res.status}`);
+        e = await mgr.create({ attachment: Buffer.from(await res.arrayBuffer()), name });
+        made++;
+      } catch (err) { console.warn(`[bot] Spec icon ${key}: ${err.message}`); continue; }
+    }
+    iconEmoji.set(key, `<:${e.name}:${e.id}>`);
+  }
+  if (made) console.log(`[bot] Uploaded ${made} class and spec icons as bot emojis`);
+  return iconEmoji.size > 0;
+}
+// spec icon, then class icon, then a coloured square
+const specIcon = (s) => iconEmoji.get(`${s.class_name}|${s.spec_name}`) || iconEmoji.get(s.class_name) || CLASS_EMOJI[s.class_name] || '▫️';
+
 // ---------- Final team message ----------
 function rosterMessage(r) {
   const rostered = r.signups.filter((s) => s.roster_state === 'roster');
@@ -137,7 +181,7 @@ function rosterMessage(r) {
   if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
   for (const [g, list] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
     embed.addFields({ name: g ? `Group ${g}` : 'Unassigned', inline: true,
-      value: trimList(list.map((s) => `${ROLE_EMOJI[s.role] || ''} ${CLASS_EMOJI[s.class_name] || '▫️'} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}`)) });
+      value: trimList(list.map((s) => `${ROLE_EMOJI[s.role] || ''} ${specIcon(s)} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}`)) });
   }
   if (bench.length) embed.addFields({ name: `Bench (${bench.length})`, value: trimList(bench.map((s) => s.full_name), 700), inline: false });
   // mention the players who are in, so they get a ping when it's first posted
@@ -365,6 +409,8 @@ function createBot(cfg = {}) {
     await reportChannels(client);
     timers.push(setInterval(() => reportChannels(client), 2 * 60e3)); // also refreshed on channel/role events and on demand
     sync(client);
+    // icons upload in the background; once ready, redraw posts so they show them
+    ensureEmojis(client).then((ok) => { if (ok) { seen.clear(); seenRoster.clear(); } }).catch(() => {});
     timers.push(setInterval(() => sync(client), POLL_MS));
   });
   client.on(Events.GuildCreate, async (g) => {
@@ -456,4 +502,4 @@ function startFromEnv() {
 if (require.main === module) startFromEnv();
 // for tests: point the sync loop at a site without logging in to Discord
 function configure(cfg) { BOT_API_TOKEN = cfg.apiToken; API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, ''); }
-module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure };
+module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis };
