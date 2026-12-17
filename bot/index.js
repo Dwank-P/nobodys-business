@@ -168,6 +168,7 @@ async function reportChannels(client) {
     const guilds = GUILD_ID ? [await client.guilds.fetch(GUILD_ID).catch(() => null)].filter(Boolean) : [...client.guilds.cache.values()];
     if (!guilds.length) { await api('POST', '/channels', { channels: [] }); return; }
     const out = [];
+    const roles = [];
     for (const g of guilds) {
       const guild = await g.fetch?.() || g;
       const me = guild.members.me || (await guild.members.fetchMe().catch(() => null));
@@ -178,8 +179,13 @@ async function reportChannels(client) {
         const canPost = !!perms && perms.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory]);
         out.push({ id: c.id, name: guilds.length > 1 ? `${c.name} (${guild.name})` : c.name, category: c.parent?.name || null, position: (c.parent?.rawPosition ?? -1) * 1000 + c.rawPosition, can_post: canPost });
       }
+      const rs = await guild.roles.fetch();
+      for (const r of rs.values()) {
+        if (r.id === guild.id || r.managed) continue; // skip @everyone and bot/integration roles
+        roles.push({ id: r.id, guild_id: guild.id, name: guilds.length > 1 ? `${r.name} (${guild.name})` : r.name, color: r.hexColor, position: r.position });
+      }
     }
-    await api('POST', '/channels', { channels: out });
+    await api('POST', '/channels', { channels: out, roles });
   } catch (e) { console.warn('[bot] channel report failed:', e.message); }
 }
 const reportSoon = (client) => { clearTimeout(channelTimer); channelTimer = setTimeout(() => reportChannels(client), 3000); };
@@ -348,6 +354,20 @@ function createBot(cfg = {}) {
   });
 
   return {
+    // Looks up one member through Discord's REST API (no privileged intents needed).
+    // Returns { inGuild, roles, nick } or null if Discord couldn't be asked.
+    async getMember(guildId, userId) {
+      if (!client.isReady()) return null;
+      const guild = client.guilds.cache.get(guildId);
+      if (!guild) return null;
+      try {
+        const m = await guild.members.fetch({ user: userId, force: true });
+        return { inGuild: true, roles: [...m.roles.cache.keys()].filter((id) => id !== guild.id), nick: m.nickname || null };
+      } catch (e) {
+        if (e.code === 10007 || e.code === 10013) return { inGuild: false, roles: [] }; // Unknown Member / Unknown User
+        return null;
+      }
+    },
     async stop() {
       stopped = true;
       timers.forEach(clearInterval);

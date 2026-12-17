@@ -168,6 +168,13 @@ CREATE TABLE IF NOT EXISTS discord_channels (
   position INTEGER NOT NULL DEFAULT 0,
   can_post INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS discord_roles (
+  id TEXT PRIMARY KEY,
+  guild_id TEXT,
+  name TEXT NOT NULL,
+  color TEXT,
+  position INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -183,6 +190,7 @@ function addColumn(table, col, def) {
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 addColumn('instances', 'discord_channel_id', 'TEXT');
+addColumn('users', 'role_locked', 'INTEGER NOT NULL DEFAULT 0'); // 1 = role set by hand, not synced from Discord
 addColumn('raids', 'discord_posted_channel_id', 'TEXT'); // where the current post actually lives
 db.exec('UPDATE raids SET discord_posted_channel_id = discord_channel_id WHERE discord_message_id IS NOT NULL AND discord_posted_channel_id IS NULL');
 

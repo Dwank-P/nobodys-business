@@ -82,6 +82,12 @@ Everything is done from the site under **Admin → Discord**. No extra container
 
 **Sign in with Discord** (optional): in the app's **OAuth2** page, add the redirect URL shown in Admin → Discord, then paste the **Client Secret** into the same page.
 
+**Who can sign in** (Admin → Discord):
+- *Only members of this Discord server can sign in*: people who aren't in your server are turned away.
+- *Set site roles from Discord roles*: map Discord roles to Admin, Raid Leader and Member (highest wins), and choose what happens to server members with none of them: wait for approval, become Members, or can't sign in.
+- *How people join*: "Discord only" turns off new password accounts and puts Continue with Discord front and centre. Existing password accounts can still sign in.
+- Roles update at every sign-in and every 15 minutes (or *Sync roles now*). Leaving the server or losing the role removes access. The Guild Master is never changed, and a role an admin sets by hand on the Members page sticks until they click *use Discord roles*.
+
 The client ID and server are worked out automatically. Members can also add characters with `/character add` and link their site account with `/link`. Private channels need the bot's role added in Discord before it can post there; the Channels list shows which ones.
 
 **Channel order:** a raid posts to the channel picked on the raid, else its instance's channel, else the default. Changing a raid's channel moves its post.

@@ -18,6 +18,15 @@ export async function authPage(root, mode = 'login', invite = null) {
   }
   if (setup) mode = 'register';
   const isReg = mode === 'register';
+  // Discord-first when Discord sign-in is on (and always once a Guild Master exists in "Discord only" mode)
+  const discordFirst = !setup && state.meta.discord_login;
+  const discordOnly = state.meta.login_mode === 'discord' && !setup;
+  const pwAllowed = !(discordOnly && isReg);
+  const pwOpen = false;
+  const pwFields = html`<label class="field">Username<input name="username" autocomplete="username" required minlength="3" /></label>
+          ${isReg ? html`<label class="field">Display name<input name="display_name" placeholder="How the guild knows you" /></label>` : ''}
+          <label class="field">Password<input name="password" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" required minlength="${isReg ? 8 : 1}" /></label>
+          <button class="btn primary" style="height:42px">${isReg ? 'Create account' : 'Sign in'}</button>`;
   render(root, html`
     <div class="auth-wrap">
       <section class="auth-art">
@@ -39,15 +48,13 @@ export async function authPage(root, mode = 'login', invite = null) {
           <div>
             ${inv ? html`<span class="badge gold" style="margin-bottom:10px">${icon('link', 'role-ic')}You're invited${inv.role === 'raid_leader' ? ' as a Raid Leader' : ''}</span>` : ''}
             <h2>${setup ? 'Create the Guild Master account' : inv ? `Join ${state.meta.settings.guild_name}` : isReg ? 'Join the guild' : 'Welcome back'}</h2>
-            <div class="muted small">${setup ? 'This first account owns the site and can promote admins.' : inv ? 'Create an account, or continue with Discord, to start signing up for raids.' : isReg ? 'Create an account to sign up for raids.' : 'Sign in to manage raids and signups.'}</div>
+            <div class="muted small">${setup ? 'This first account owns the site and can promote admins.' : discordFirst ? 'Sign in with the Discord account you use in the guild server.' : inv ? 'Create an account, or continue with Discord, to start signing up for raids.' : isReg ? 'Create an account to sign up for raids.' : 'Sign in to manage raids and signups.'}</div>
           </div>
-          <label class="field">Username<input name="username" autocomplete="username" required minlength="3" /></label>
-          ${isReg ? html`<label class="field">Display name<input name="display_name" placeholder="How the guild knows you" /></label>` : ''}
-          <label class="field">Password<input name="password" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" required minlength="${isReg ? 8 : 1}" /></label>
-          <button class="btn primary" style="height:42px">${isReg ? 'Create account' : 'Sign in'}</button>
-          ${state.meta.discord_login ? html`<div class="or"><span>or</span></div>
-            <a class="btn discord-btn" href="/api/auth/discord${inv ? `?invite=${invite}` : ''}">${icon('discord')}Continue with Discord</a>` : ''}
-          ${setup || inv ? '' : html`<div class="small muted" style="text-align:center">${isReg
+          ${discordFirst ? html`<a class="btn discord-btn" href="/api/auth/discord${inv ? `?invite=${invite}` : ''}" style="height:46px;font-size:15px">${icon('discord')}Continue with Discord</a>
+            ${pwAllowed ? html`<details class="pw-details" ${pwOpen ? 'open' : ''}><summary class="small muted">${isReg ? 'Or create an account with a password' : 'Sign in with a password instead'}</summary><div class="stack" style="gap:14px;margin-top:12px">${pwFields}</div></details>` : ''}`
+          : html`${pwFields}${state.meta.discord_login ? html`<div class="or"><span>or</span></div>
+            <a class="btn discord-btn" href="/api/auth/discord${inv ? `?invite=${invite}` : ''}">${icon('discord')}Continue with Discord</a>` : ''}`}
+          ${setup || inv || discordOnly ? '' : html`<div class="small muted" style="text-align:center">${isReg
             ? html`Already have an account? <a href="/login" data-link>Sign in</a>`
             : state.meta.settings.registration === 'closed' ? 'Joining is by invite link only. Ask an officer.' : html`New here? <a href="/register" data-link>Create an account</a>`}</div>`}
         </form>

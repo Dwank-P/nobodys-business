@@ -51,7 +51,15 @@ router.post('/raids/:id/message', (req, res) => {
 // The bot reports the server's text channels so the site can offer a channel picker
 router.post('/channels', (req, res) => {
   const list = Array.isArray(req.body.channels) ? req.body.channels.slice(0, 500) : [];
+  const roles = Array.isArray(req.body.roles) ? req.body.roles.slice(0, 500) : null;
   tx(() => {
+    if (roles) {
+      run('DELETE FROM discord_roles');
+      for (const r of roles) {
+        if (!/^\d{5,25}$/.test(String(r.id))) continue;
+        run('INSERT INTO discord_roles (id, guild_id, name, color, position) VALUES (?,?,?,?,?)', String(r.id), String(r.guild_id || ''), String(r.name || '').slice(0, 100), /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null, Number(r.position) || 0);
+      }
+    }
     run('DELETE FROM discord_channels');
     for (const c of list) {
       if (!/^\d{5,25}$/.test(String(c.id))) continue;

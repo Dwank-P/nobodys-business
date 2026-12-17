@@ -206,9 +206,11 @@ async function discordSection(view, head) {
                 <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>`}
           </div>
         </div>
-      </div>`);
+      </div>
+      ${accessCard(d)}`);
 
     const q = (sel) => view.querySelector(sel);
+    bindAccess(view, d, async () => { await loadMeta(); await reload(); });
     const save = async (body, btn, msg) => {
       busy(btn);
       try { d = { ...d, ...(await api('/admin/discord', { method: 'PUT', body })) }; toast(msg); await loadMeta(); await reload(); }
@@ -239,4 +241,74 @@ async function discordSection(view, head) {
     if (['starting', 'reconnecting'].includes(d.status?.state) || (d.status?.state === 'online' && !d.channels.length)) reload();
   }, 3000);
   return () => clearInterval(poll);
+}
+
+// ---------------- Discord: who can sign in ----------------
+const SITE_ROLE_ROWS = [['admin', 'Admin', 'red'], ['raid_leader', 'Raid Leader', 'blue'], ['member', 'Member', '']];
+
+function accessCard(d) {
+  const a = d.access;
+  const ready = d.status?.state === 'online' && d.guilds.length;
+  const roleChip = (siteRole, r) => html`<span class="chip role-chip ${a.role_map[siteRole].includes(r.id) ? 'on' : ''}" data-map="${siteRole}" data-rid="${r.id}" style="--rc:${r.color && r.color !== '#000000' ? r.color : '#9aa0b0'}"><span class="cls-dot" style="background:var(--rc)"></span>${r.name}</span>`;
+  return html`<div class="card mt" id="access">
+    <div class="card-h"><h3 class="grow">Who can sign in</h3>${a.role_sync ? html`<button class="btn sm" id="syncnow">${icon('refresh')}Sync roles now</button>` : ''}</div>
+    <div class="card-b stack" style="gap:16px">
+      ${!ready ? html`<div class="small muted">${icon('alert', 'role-ic')} Connect the bot and add it to your server first. Its roles show up here.</div>` : ''}
+      <div class="form-grid">
+        <label class="field">Your guild's Discord server
+          <select id="ac-guild" ${d.guilds.length ? '' : 'disabled'}>${d.guilds.length ? d.guilds.map((g) => html`<option value="${g.id}" ${a.guild_id === g.id ? 'selected' : ''}>${g.name}</option>`) : html`<option>Bot isn't in a server yet</option>`}</select></label>
+        <label class="field">How people join
+          <select id="ac-mode">
+            <option value="both" ${a.login_mode === 'both' ? 'selected' : ''}>Discord or username + password</option>
+            <option value="discord" ${a.login_mode === 'discord' ? 'selected' : ''}>Discord only (no new password accounts)</option>
+          </select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="ac-req" ${a.require_member ? 'checked' : ''} /> Only members of this Discord server can sign in with Discord</label>
+      <label class="check"><input type="checkbox" id="ac-sync" ${a.role_sync ? 'checked' : ''} /> Set site roles from Discord roles</label>
+      <div id="ac-map" class="stack" style="gap:12px;${a.role_sync ? '' : 'display:none'}">
+        <div class="small muted">Pick which Discord roles give each site role. If someone has several, the highest wins. Your Guild Master account and roles an admin set by hand on the Members page are never changed.</div>
+        ${SITE_ROLE_ROWS.map(([k, label, badge]) => html`<div class="map-row"><span class="badge ${badge}" style="min-width:96px;justify-content:center">${label}</span>
+          <div class="chips">${d.roles.length ? d.roles.map((r) => roleChip(k, r)) : html`<span class="small dim">No roles reported yet</span>`}</div></div>`)}
+        <label class="field" style="max-width:420px">Server members with none of these roles
+          <select id="ac-norole">
+            <option value="pending" ${a.no_role === 'pending' ? 'selected' : ''}>Wait for an admin to approve them</option>
+            <option value="member" ${a.no_role === 'member' ? 'selected' : ''}>Become Members</option>
+            <option value="deny" ${a.no_role === 'deny' ? 'selected' : ''}>Can't sign in</option>
+          </select></label>
+      </div>
+      <div class="row"><button class="btn primary" id="ac-save">${icon('check')}Save sign-in rules</button>
+        <span class="small dim">Roles update when people sign in and every 15 minutes. Anyone who leaves the server loses access.</span></div>
+    </div></div>`;
+}
+
+function bindAccess(view, d, after) {
+  const q = (sel) => view.querySelector(sel);
+  if (!q('#access')) return;
+  const map = JSON.parse(JSON.stringify(d.access.role_map));
+  q('#ac-sync').onchange = (e) => { q('#ac-map').style.display = e.target.checked ? '' : 'none'; };
+  view.querySelectorAll('[data-map]').forEach((c) => c.onclick = () => {
+    const list = map[c.dataset.map];
+    const i = list.indexOf(c.dataset.rid);
+    if (i >= 0) list.splice(i, 1); else list.push(c.dataset.rid);
+    c.classList.toggle('on', i < 0);
+  });
+  q('#ac-save').onclick = async (e) => {
+    const body = {
+      login_mode: q('#ac-mode').value, require_member: q('#ac-req').checked, role_sync: q('#ac-sync').checked,
+      no_role: q('#ac-norole').value, role_map: map,
+    };
+    if (!q('#ac-guild').disabled) body.guild_id = q('#ac-guild').value;
+    if (body.role_sync && !Object.values(map).some((l) => l.length) && body.no_role !== 'member') {
+      if (!(await confirmDialog('No Discord roles picked', body.no_role === 'deny' ? 'Nobody except you would be able to sign in with Discord. Save anyway?' : 'Everyone signing in with Discord will wait for approval. Save anyway?', { danger: false, ok: 'Save' }))) return;
+    }
+    busy(e.currentTarget);
+    try { await api('/admin/discord/access', { method: 'PUT', body }); toast('Sign-in rules saved'); await after(); }
+    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  };
+  q('#syncnow')?.addEventListener('click', async (e) => {
+    busy(e.currentTarget);
+    try { const r = await api('/admin/discord/sync', { method: 'POST', body: {} }); toast(`Checked ${r.synced} Discord member${r.synced === 1 ? '' : 's'}`); }
+    catch (err) { toast(err.message, 'err'); }
+    busy(e.currentTarget, false);
+  });
 }

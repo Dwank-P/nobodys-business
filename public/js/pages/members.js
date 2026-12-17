@@ -28,7 +28,8 @@ export async function membersPage(view) {
     const list = users.filter((u) => !q || `${u.display_name} ${u.username || ''} ${u.discord_name || ''}`.toLowerCase().includes(q.toLowerCase()));
     const pending = users.filter((u) => u.role === 'pending');
     render(view, html`
-      <div class="page-head"><div><h1>Members</h1><div class="sub">${users.length} members. ${can('admin') ? 'Change roles to authorise raid leaders and admins.' : ''}</div></div></div>
+      <div class="page-head"><div><h1>Members</h1><div class="sub">${users.length} members. ${can('admin') ? (state.meta.role_sync ? 'Roles follow Discord roles. Changing one here sets it by hand, which Discord sync then leaves alone.' : 'Change roles to authorise raid leaders and admins.') : ''}</div></div>
+        ${can('admin') ? html`<div class="actions"><a class="btn sm" href="/admin/discord" data-link>${icon('discord')}Sign-in rules</a></div>` : ''}</div>
 
       ${can('admin') && pending.length ? html`<div class="card" style="margin-bottom:18px;border-color:rgba(240,173,78,.35)">
         <div class="card-h"><h3 class="grow">Waiting for approval</h3><span class="badge amber">${pending.length}</span></div>
@@ -70,7 +71,10 @@ export async function membersPage(view) {
             return html`<tr>
               <td><span class="row"><span class="avatar">${initials(u.display_name)}</span><span><b>${u.display_name}</b><br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
               <td>${opts.length ? html`<select data-role="${u.id}" style="width:auto;padding:6px 10px">${opts.map((r) => html`<option value="${r}" ${u.role === r ? 'selected' : ''}>${USER_ROLES[r].label}</option>`)}</select>`
-                : html`<span class="badge ${USER_ROLES[u.role].badge}">${icon(USER_ROLES[u.role].icon, 'role-ic')}${USER_ROLES[u.role].label}</span>`}</td>
+                : html`<span class="badge ${USER_ROLES[u.role].badge}">${icon(USER_ROLES[u.role].icon, 'role-ic')}${USER_ROLES[u.role].label}</span>`}
+                ${state.meta.role_sync && u.discord_id && u.role !== 'owner' ? (u.role_locked
+                  ? html`<div class="small dim" style="margin-top:4px">Set by hand${opts.length ? html` · <a href="#" data-unlock="${u.id}">use Discord roles</a>` : ''}</div>`
+                  : html`<div class="small discord" style="margin-top:4px">${icon('discord', 'role-ic')} from Discord roles</div>`) : ''}</td>
               <td>${u.discord_name ? html`<span class="discord">${icon('discord', 'role-ic')} @${u.discord_name}</span>` : html`<span class="dim">Not linked</span>`}</td>
               <td>${u.char_count}</td>
               <td class="small dim">${u.last_seen ? relTime(u.last_seen) : '—'}</td>
@@ -97,6 +101,11 @@ export async function membersPage(view) {
       const u = users.find((x) => x.id === Number(s.dataset.role));
       if (s.value === 'owner' && !(await confirmDialog('Transfer guild ownership?', `${u.display_name} becomes Guild Master and you become an admin.`, { ok: 'Transfer' }))) { s.value = u.role; return; }
       await setRole(u, s.value);
+    });
+    view.querySelectorAll('[data-unlock]').forEach((a) => a.onclick = async (e) => {
+      e.preventDefault();
+      try { await api(`/users/${a.dataset.unlock}`, { method: 'PATCH', body: { role_from_discord: true } }); toast('Now following Discord roles'); users = await api('/users'); draw(); }
+      catch (err) { toast(err.message, 'err'); }
     });
     view.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => setRole(users.find((x) => x.id === Number(b.dataset.approve)), 'member'));
     view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {

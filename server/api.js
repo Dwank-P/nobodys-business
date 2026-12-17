@@ -72,6 +72,7 @@ router.post('/auth/register', wrap(async (req, res) => {
   const hasOwner = !!get("SELECT 1 FROM users WHERE role = 'owner'");
   const mode = getSettings().registration;
   let role;
+  if (hasOwner && require('./discord').accessSettings().login_mode === 'discord') throw new HttpError(403, 'This guild signs in with Discord. Use "Continue with Discord".');
   if (!hasOwner) role = 'owner';
   else if (req.body.invite) role = claimInvite(req.body.invite).role; // invites skip closed/approval modes
   else if (mode === 'closed') throw new HttpError(403, 'Registration is invite-only. Ask an officer for an invite link.');
@@ -112,7 +113,9 @@ router.get('/auth/discord', (req, res) => {
   const inv = /^[A-Za-z0-9]{6,40}$/.test(String(req.query.invite || '')) ? req.query.invite : '';
   const secure = auth.secureFlag(req);
   res.setHeader('Set-Cookie', `${OAUTH_COOKIE}=${st}.${mode}.${inv}; Path=/api/auth/discord; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
-  const q = new URLSearchParams({ client_id: discord.clientId(), response_type: 'code', scope: 'identify', redirect_uri: discordRedirect(req), state: st, prompt: 'none' });
+  const acc = discord.accessSettings();
+  const scope = acc.guild_id && (acc.require_member || acc.role_sync) ? 'identify guilds.members.read' : 'identify';
+  const q = new URLSearchParams({ client_id: discord.clientId(), response_type: 'code', scope, redirect_uri: discordRedirect(req), state: st, prompt: 'none' });
   res.redirect(`https://discord.com/oauth2/authorize?${q}`);
 });
 
@@ -136,7 +139,19 @@ router.get('/auth/discord/callback', async (req, res) => {
     if (!meRes.ok) return fail('Could not read your Discord profile.');
     const d = await meRes.json();
     const dName = d.username;
-    const display = d.global_name || d.username;
+    let display = d.global_name || d.username;
+
+    // Check membership of the guild's Discord server and its roles
+    let member = null;
+    const acc = discord.accessSettings();
+    if (acc.guild_id && (acc.require_member || acc.role_sync)) {
+      const mr = await fetch(`https://discord.com/api/users/@me/guilds/${acc.guild_id}/member`, { headers: { Authorization: `Bearer ${access_token}` } });
+      if (mr.ok) { const m = await mr.json(); member = { inGuild: true, roles: m.roles || [], nick: m.nick || null }; }
+      else if (mr.status === 404) member = { inGuild: false, roles: [] };
+      else member = await discord.memberFromBot(d.id); // e.g. rate limited: ask the bot instead
+    }
+    const access = discord.resolveAccess(member);
+    if (member?.nick) display = member.nick;
 
     // Linking from the profile page while signed in
     if (mode === 'link' && req.user) {
@@ -151,11 +166,15 @@ router.get('/auth/discord/callback', async (req, res) => {
       }
       run('UPDATE users SET discord_id = ?, discord_name = ? WHERE id = ?', d.id, dName, req.user.id);
       audit(req.user.id, 'discord.link', dName);
+      discord.applyRole(get('SELECT * FROM users WHERE id = ?', req.user.id), access);
       return res.redirect('/profile?linked=1');
     }
 
     let u = get('SELECT * FROM users WHERE discord_id = ?', d.id);
     if (u) {
+      // Owners and hand-set roles are never locked out; everyone else must pass the Discord check
+      if (!access.allowed && u.role !== 'owner' && !u.role_locked) { discord.applyRole(u, access); return fail(access.reason); }
+      discord.applyRole(u, access);
       // Accounts first created by the bot become full accounts on first web login
       run('UPDATE users SET discord_name = ?, is_shadow = 0, display_name = CASE WHEN is_shadow = 1 THEN ? ELSE display_name END WHERE id = ?', dName, display, u.id);
       // A pending member who follows an invite link is let in
@@ -166,12 +185,16 @@ router.get('/auth/discord/callback', async (req, res) => {
       const hasOwner = !!get("SELECT 1 FROM users WHERE role = 'owner'");
       const regMode = getSettings().registration;
       let role;
+      let locked = 0;
+      if (hasOwner && !access.allowed) return fail(access.reason);
       if (!hasOwner) role = 'owner';
+      else if (access.role && access.role !== 'pending') role = access.role; // Discord roles decide
       else if (inviteCode) {
-        try { role = claimInvite(inviteCode).role; } catch (e) { return fail(e.message); }
-      } else if (regMode === 'closed') return fail('Registration is invite-only. Ask an officer for an invite link.');
+        try { role = claimInvite(inviteCode).role; locked = acc.role_sync ? 1 : 0; } catch (e) { return fail(e.message); }
+      } else if (access.role === 'pending') role = 'pending';
+      else if (regMode === 'closed') return fail('Registration is invite-only. Ask an officer for an invite link.');
       else role = regMode === 'approval' ? 'pending' : 'member';
-      const r = run('INSERT INTO users (display_name, discord_id, discord_name, role) VALUES (?,?,?,?)', display, d.id, dName, role);
+      const r = run('INSERT INTO users (display_name, discord_id, discord_name, role, role_locked) VALUES (?,?,?,?,?)', display, d.id, dName, role, locked);
       audit(r.lastInsertRowid, 'user.register', `${role} via Discord`);
     }
     u = get('SELECT * FROM users WHERE discord_id = ?', d.id);
@@ -199,6 +222,8 @@ router.get('/meta', (req, res) => {
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
+    login_mode: discord.accessSettings().login_mode,
+    role_sync: discord.accessSettings().role_sync && !!discord.guildId(),
     needs_setup: !get("SELECT 1 FROM users WHERE role = 'owner'"),
     pending_count: hasRole(req.user, 'admin') ? get("SELECT COUNT(*) c FROM users WHERE role = 'pending'").c : 0,
   });
@@ -277,6 +302,18 @@ router.put('/admin/discord', requireRole('admin'), (req, res) => {
   });
   audit(req.user.id, 'settings.update', 'Discord');
   res.json(discord.adminInfo(reqOrigin(req)));
+});
+router.put('/admin/discord/access', requireRole('admin'), (req, res) => {
+  const b = req.body;
+  if (b.login_mode === 'discord' && !discord.loginEnabled()) throw new HttpError(400, 'Turn on "Sign in with Discord" (client secret) before making it the only way to join.');
+  discord.saveAccess(b);
+  audit(req.user.id, 'settings.update', 'Discord access');
+  res.json(discord.adminInfo(reqOrigin(req)));
+});
+router.post('/admin/discord/sync', requireRole('admin'), async (req, res) => {
+  const r = await discord.syncAllMembers();
+  if (r.skipped) throw new HttpError(400, 'Nothing to sync: connect the bot, pick the server, and turn on a membership or role rule.');
+  res.json(r);
 });
 router.put('/admin/discord/channels', requireRole('admin'), (req, res) => {
   discord.setHiddenChannels(Array.isArray(req.body.hidden) ? req.body.hidden : []);
@@ -369,7 +406,7 @@ router.delete('/characters/:id', (req, res) => {
 router.get('/users', requireRole('member'), (req, res) => {
   const users = all(`SELECT u.*, (SELECT COUNT(*) FROM characters c WHERE c.user_id = u.id) AS char_count FROM users u ORDER BY
     CASE u.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'raid_leader' THEN 2 WHEN 'member' THEN 3 ELSE 4 END, u.display_name`);
-  res.json(users.map((u) => ({ ...publicUser(u), char_count: u.char_count })));
+  res.json(users.map((u) => ({ ...publicUser(u), char_count: u.char_count, role_locked: !!u.role_locked })));
 });
 
 router.patch('/users/:id', requireRole('admin'), wrap(async (req, res) => {
@@ -387,9 +424,17 @@ router.patch('/users/:id', requireRole('admin'), wrap(async (req, res) => {
     }
     tx(() => {
       if (role === 'owner') run("UPDATE users SET role = 'admin' WHERE id = ?", me.id); // transfer ownership
-      run('UPDATE users SET role = ? WHERE id = ?', role, target.id);
+      run('UPDATE users SET role = ?, role_locked = 1 WHERE id = ?', role, target.id); // hand-set: Discord sync leaves it alone
     });
     audit(me.id, 'user.role', `${target.display_name}: ${target.role} → ${role}`);
+  }
+  if (req.body.role_from_discord) {
+    if (!isOwner && auth.RANK[target.role] >= auth.RANK.admin) throw new HttpError(403, 'Only the guild owner can change admin roles.');
+    run('UPDATE users SET role_locked = 0 WHERE id = ?', target.id);
+    if (target.discord_id) {
+      const m = await discord.memberFromBot(target.discord_id);
+      if (m) discord.applyRole(get('SELECT * FROM users WHERE id = ?', target.id), discord.resolveAccess(m), 'Discord roles');
+    }
   }
   if (req.body.display_name) run('UPDATE users SET display_name = ? WHERE id = ?', str(req.body.display_name, 48), target.id);
   if (req.body.reset_password) {
