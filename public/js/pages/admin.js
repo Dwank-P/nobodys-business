@@ -1,7 +1,7 @@
 import { state, api, can, loadMeta } from '../store.js';
 import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText, relTime } from '../ui.js';
 import { activityRow } from './dashboard.js';
-import { loadChannels, channelPicker, channelField, bindChannelRefresh } from '../components.js';
+import { loadChannels, channelPicker, channelField, bindChannelRefresh, postWhenField, bindPostWhen, readPostWhen } from '../components.js';
 import { navigate, rerenderShell } from '../app.js';
 
 export async function adminPage(view, section = 'settings') {
@@ -45,6 +45,8 @@ function settingsSection(view, head, channels) {
             <option value="closed" ${s.registration === 'closed' ? 'selected' : ''}>Invite only: invite links work, open sign-up is off</option></select></label>
           <label class="field full">Default Discord channel${channelField('discord_channel_id', s.discord_channel_id, channels, 'None')}
             <span class="hint">Used when neither the raid nor its instance picks a channel. Set per-raid-type channels under Raid instances.</span></label>
+          <label class="field full">When new raids post their signups${postWhenField(s.post_before_hours ?? null)}
+            <span class="hint">The default for new raids; each raid can change it. Posting later keeps the channel tidy when raids are scheduled weeks ahead.</span></label>
           <div class="full"><button class="btn primary">${icon('check')}Save settings</button></div>
         </div>
       </form>
@@ -101,6 +103,7 @@ function settingsSection(view, head, channels) {
     busy(e.currentTarget, false);
   };
   bindChannelRefresh(view);
+  bindPostWhen(view);
   guildRosterCard(view.querySelector('#guildcard'));
   const setLogo = async (body) => {
     try { await api('/site-logo', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Default logo restored' : 'Logo updated'); rerenderShell(); settingsSection(view, head, channels); }
@@ -120,7 +123,8 @@ function settingsSection(view, head, channels) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const b = f.querySelector('button'); busy(b);
-    try { await api('/settings', { method: 'PUT', body: formData(f) }); await loadMeta(); toast('Settings saved'); rerenderShell(); }
+    const body = formData(f); const pw = readPostWhen(f); body.post_before_hours = pw == null ? '' : String(pw);
+    try { await api('/settings', { method: 'PUT', body }); await loadMeta(); toast('Settings saved'); rerenderShell(); }
     catch (err) { toast(err.message, 'err'); busy(b, false); }
   };
 }

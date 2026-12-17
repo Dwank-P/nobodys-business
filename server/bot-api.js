@@ -29,9 +29,13 @@ router.get('/settings', (req, res) => {
 // Raids the bot should post or keep updated
 router.get('/raids/active', (req, res) => {
   const since = new Date(Date.now() - 12 * 3600e3).toISOString();
-  const raids = all(`SELECT id FROM raids WHERE (discord_post = 1 OR discord_message_id IS NOT NULL) AND (starts_at >= ? OR updated_at >= datetime('now','-1 hour'))`, since);
-  res.json(raids.map(({ id }) => {
-    const r = svc.getRaid(id);
+  const now = Date.now();
+  const raids = all(`SELECT id, starts_at, post_before_hours, discord_message_id, roster_post, roster_message_id FROM raids
+    WHERE (discord_post = 1 OR discord_message_id IS NOT NULL OR roster_post = 1 OR roster_message_id IS NOT NULL) AND (starts_at >= ? OR updated_at >= datetime('now','-1 hour'))`, since);
+  res.json(raids.map((row) => {
+    const r = svc.getRaid(row.id);
+    // a scheduled signup post waits until its time comes (posts already up keep updating)
+    r.signup_post_due = !!(r.discord_post && (row.discord_message_id || row.post_before_hours == null || now >= new Date(row.starts_at).getTime() - row.post_before_hours * 3600e3));
     r.channel_id = raidChannel(r);
     r.signups_open = svc.signupsOpen(r);
     return r;
@@ -42,6 +46,10 @@ router.get('/raids/upcoming', (req, res) => {
   res.json(svc.listRaids({ when: 'upcoming', limit: 15 }));
 });
 
+router.post('/raids/:id/roster-message', (req, res) => {
+  run('UPDATE raids SET roster_message_id = ?, roster_channel_id = ?, roster_post = 0 WHERE id = ?', req.body.message_id || null, req.body.channel_id || null, int(req.params.id));
+  res.json({ ok: true });
+});
 router.post('/raids/:id/message', (req, res) => {
   run('UPDATE raids SET discord_message_id = ?, discord_posted_channel_id = ?, discord_post = 1 WHERE id = ?',
     req.body.message_id || null, req.body.message_id ? (req.body.channel_id || null) : null, int(req.params.id));

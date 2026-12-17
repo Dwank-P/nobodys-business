@@ -218,7 +218,7 @@ router.get('/meta', (req, res) => {
     me: publicUser(req.user),
     classes,
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
-    settings: { guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
+    settings: { post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
@@ -582,6 +582,8 @@ function raidFields(b, raid = {}) {
     description: b.description !== undefined ? str(b.description, 4000) : raid.description ?? null,
     signups_close_min: int(b.signups_close_min) ?? raid.signups_close_min ?? 0,
     discord_channel_id: b.discord_channel_id !== undefined ? (str(b.discord_channel_id, 32) || null) : raid.discord_channel_id ?? null,
+    // hours before the start to put the signup post up (empty = straight away)
+    post_before_hours: b.post_before_hours !== undefined ? (b.post_before_hours === '' || b.post_before_hours === null ? null : Math.min(Math.max(int(b.post_before_hours) ?? 0, 0), 24 * 60)) : raid.post_before_hours ?? null,
   };
   if (f.target_dps == null) f.target_dps = Math.max(0, f.size - f.target_tanks - f.target_healers);
   if (!f.title) throw new HttpError(400, 'Give the raid a title.');
@@ -605,9 +607,9 @@ router.post('/raids', requireRole('raid_leader'), (req, res) => {
     const out = [];
     for (let w = 0; w < repeat; w++) {
       const start = new Date(new Date(f.starts_at).getTime() + w * 7 * 864e5).toISOString();
-      const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, discord_post, created_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, f.title, f.instance_id, start, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps,
-        f.description, f.signups_close_min, f.discord_channel_id, post, req.user.id);
+      const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, discord_post, created_by, post_before_hours)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, f.title, f.instance_id, start, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps,
+        f.description, f.signups_close_min, f.discord_channel_id, post, req.user.id, f.post_before_hours);
       out.push(Number(r.lastInsertRowid));
       audit(req.user.id, 'raid.create', f.title, out[out.length - 1]);
     }
@@ -635,8 +637,8 @@ router.patch('/raids/:id', (req, res) => {
   // a date in a series whose time or notes are changed by hand keeps them when the series is edited
   const custom = raid.series_id && (f.starts_at !== raid.starts_at || (f.description || null) !== (raid.description || null)) ? 1 : raid.series_custom || 0;
   const status = req.body.status && ['open', 'locked', 'completed', 'cancelled'].includes(req.body.status) ? req.body.status : raid.status;
-  run(`UPDATE raids SET title=?, instance_id=?, starts_at=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, description=?, signups_close_min=?, discord_channel_id=?, status=? WHERE id = ?`,
-    f.title, f.instance_id, f.starts_at, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps, f.description, f.signups_close_min, f.discord_channel_id, status, raid.id);
+  run(`UPDATE raids SET title=?, instance_id=?, starts_at=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, description=?, signups_close_min=?, discord_channel_id=?, status=?, post_before_hours=? WHERE id = ?`,
+    f.title, f.instance_id, f.starts_at, f.duration_min, f.size, f.target_tanks, f.target_healers, f.target_dps, f.description, f.signups_close_min, f.discord_channel_id, status, f.post_before_hours, raid.id);
   if (raid.series_id) run('UPDATE raids SET series_custom = ? WHERE id = ?', custom, raid.id);
   bumpRaid(raid.id);
   if (raid.series_id && req.body.apply_to_series) require('./series').updateTemplate(raid.series_id, f);
@@ -673,6 +675,7 @@ function deleteRaidRow(raid) {
   run('DELETE FROM raids WHERE id = ?', raid.id);
   const channel = raid.discord_posted_channel_id || raidChannel(raid);
   if (raid.discord_message_id && channel) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', channel, raid.discord_message_id);
+  if (raid.roster_message_id && raid.roster_channel_id) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', raid.roster_channel_id, raid.roster_message_id);
 }
 // Delete a series: every upcoming date goes and it stops repeating; past raids stay as history
 router.delete('/raid-series/:id', requireRole('raid_leader'), (req, res) => {
@@ -825,19 +828,36 @@ router.post('/raids/:id/discord', (req, res) => {
   if (!discord.configured()) throw new HttpError(400, 'The Discord bot is not set up yet. An admin can add it in Admin → Discord.');
   const channel = raidChannel(raid);
   if (!channel) throw new HttpError(400, 'Pick a Discord channel for this raid (Edit raid), for its instance, or a default in Admin → Settings.');
-  run('UPDATE raids SET discord_post = 1 WHERE id = ?', raid.id);
-  if (req.body.repost) run('UPDATE raids SET discord_message_id = NULL WHERE id = ?', raid.id);
+  // "Post now" overrides any schedule
+  run('UPDATE raids SET discord_post = 1, post_before_hours = NULL WHERE id = ?', raid.id);
+  if (req.body.repost) {
+    if (raid.discord_message_id) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', raid.discord_posted_channel_id || channel, raid.discord_message_id);
+    run('UPDATE raids SET discord_message_id = NULL WHERE id = ?', raid.id);
+  }
   bumpRaid(raid.id);
+  res.json({ ok: true });
+});
+// Post (or refresh) the final team to the raid's channel
+router.post('/raids/:id/discord/roster', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  if (!discord.configured()) throw new HttpError(400, 'The Discord bot is not set up yet. An admin can add it in Admin → Discord.');
+  if (!raidChannel(raid)) throw new HttpError(400, 'Pick a Discord channel for this raid first (Edit raid).');
+  if (!get("SELECT 1 FROM signups WHERE raid_id = ? AND roster_state = 'roster'", raid.id)) throw new HttpError(400, 'Nobody is in the roster yet. Place players in groups first.');
+  run('UPDATE raids SET roster_post = 1 WHERE id = ?', raid.id);
+  bumpRaid(raid.id);
+  audit(req.user.id, 'raid.roster_post', raid.title, raid.id);
   res.json({ ok: true });
 });
 
 // ================= Admin: settings, classes, specs, instances =================
 router.put('/settings', requireRole('admin'), (req, res) => {
-  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id'];
+  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours'];
   for (const k of allowed) if (req.body[k] !== undefined) {
     let v = str(req.body[k], 100);
     if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');
     if (k === 'registration' && !['open', 'approval', 'closed'].includes(v)) throw new HttpError(400, 'Invalid registration mode.');
+    if (k === 'post_before_hours') v = v === '' || v == null ? '' : String(Math.min(Math.max(int(v) || 0, 0), 1440));
     setSetting(k, v);
   }
   audit(req.user.id, 'settings.update', null);

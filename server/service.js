@@ -107,7 +107,7 @@ function raidSignups(raidId) {
     SELECT s.*, c.name, c.surname, c.region, c.level, c.item_level, c.avatar_url, c.class_id, c.user_id AS char_user_id,
            cl.name AS class_name, cl.color AS class_color,
            sp.name AS spec_name, sp.role AS role,
-           u.display_name AS player_name, u.discord_name
+           u.display_name AS player_name, u.discord_name, u.discord_id
     FROM signups s
     JOIN characters c ON c.id = s.character_id
     LEFT JOIN classes cl ON cl.id = c.class_id

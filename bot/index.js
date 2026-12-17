@@ -90,7 +90,7 @@ function raidMessage(r) {
       r.description ? `\n${r.description.slice(0, 600)}` : '',
       r.status === 'locked' ? '\n🔒 **Signups are locked.**' : !r.signups_open && r.status === 'open' ? '\n🔒 **Signups are closed.**' : '',
     ].filter(Boolean).join('\n'))
-    .setFooter({ text: `Led by ${r.creator_name || 'unknown'} · ${active.length} signed up` })
+    .setFooter({ text: `Led by ${r.creator_name || 'unknown'} · ${active.length} signed up for ${r.size} spots${active.length > r.size ? ' (extras go on the bench)' : ''}` })
     .setTimestamp(new Date(r.starts_at));
   if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
 
@@ -123,6 +123,52 @@ function raidMessage(r) {
   return { embeds: [embed], components: rows };
 }
 
+// ---------- Final team message ----------
+function rosterMessage(r) {
+  const rostered = r.signups.filter((s) => s.roster_state === 'roster');
+  const bench = r.signups.filter((s) => s.roster_state === 'bench');
+  const groups = new Map();
+  for (const s of rostered) { const g = s.group_no || 0; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(s); }
+  const embed = new EmbedBuilder()
+    .setColor(0x4fd46b)
+    .setTitle(`Final team: ${r.title}`)
+    .setDescription(`📅 ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')}) · ${rostered.length}/${r.size} players`)
+    .setTimestamp(new Date(r.starts_at));
+  if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
+  for (const [g, list] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+    embed.addFields({ name: g ? `Group ${g}` : 'Unassigned', inline: true,
+      value: trimList(list.map((s) => `${ROLE_EMOJI[s.role] || ''} ${CLASS_EMOJI[s.class_name] || '▫️'} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}`)) });
+  }
+  if (bench.length) embed.addFields({ name: `Bench (${bench.length})`, value: trimList(bench.map((s) => s.full_name), 700), inline: false });
+  // mention the players who are in, so they get a ping when it's first posted
+  const ids = [...new Set(rostered.map((s) => s.discord_id).filter(Boolean))];
+  const content = ids.length ? `You're in for **${r.title}**: ${ids.map((id) => `<@${id}>`).join(' ')}`.slice(0, 1900) : null;
+  const rows = SITE_URL ? [new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Open roster').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/raids/${r.id}`))] : [];
+  return { content, embeds: [embed], components: rows, allowedMentions: { users: ids } };
+}
+const seenRoster = new Map();
+async function syncRoster(client, channel, r) {
+  if (!r.roster_post && !r.roster_message_id) return;
+  if (r.roster_post) {
+    // (re)post: remove the old one so the new post pings and sits at the bottom of the channel
+    if (r.roster_message_id) {
+      const oldCh = await client.channels.fetch(r.roster_channel_id || channel.id).catch(() => null);
+      const old = oldCh && (await oldCh.messages.fetch(r.roster_message_id).catch(() => null));
+      if (old) await old.delete().catch(() => {});
+    }
+    const msg = await channel.send(rosterMessage(r));
+    await api('POST', `/raids/${r.id}/roster-message`, { message_id: msg.id, channel_id: channel.id });
+    seenRoster.set(r.id, r.version);
+    console.log(`[bot] Posted final team for raid ${r.id}`);
+  } else if (seenRoster.get(r.id) !== r.version) {
+    // keep the posted team in step with roster changes (edits don't ping again)
+    const ch = await client.channels.fetch(r.roster_channel_id || channel.id).catch(() => null);
+    const msg = ch && (await ch.messages.fetch(r.roster_message_id).catch(() => null));
+    if (msg) { const m = rosterMessage(r); await msg.edit({ content: m.content, embeds: m.embeds, components: m.components, allowedMentions: { users: [] } }); }
+    seenRoster.set(r.id, r.version);
+  }
+}
+
 // ---------- Sync loop ----------
 const seen = new Map(); // raidId -> version posted
 async function sync(client) {
@@ -152,6 +198,8 @@ async function sync(client) {
       }
       const channel = await client.channels.fetch(r.channel_id).catch(() => null);
       if (!channel || !channel.isTextBased()) { console.warn(`[bot] Cannot access channel ${r.channel_id} for raid ${r.id}`); continue; }
+      await syncRoster(client, channel, r);
+      if (!r.signup_post_due && !r.discord_message_id) continue; // scheduled for later
       if (!r.discord_message_id) {
         const msg = await channel.send(raidMessage(r));
         await api('POST', `/raids/${r.id}/message`, { message_id: msg.id, channel_id: channel.id });
@@ -406,4 +454,6 @@ function startFromEnv() {
 }
 
 if (require.main === module) startFromEnv();
-module.exports = { raidMessage, commands, sync, createBot };
+// for tests: point the sync loop at a site without logging in to Discord
+function configure(cfg) { BOT_API_TOKEN = cfg.apiToken; API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, ''); }
+module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure };

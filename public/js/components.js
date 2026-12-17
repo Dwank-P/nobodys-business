@@ -227,6 +227,29 @@ export function channelPicker(name, selected, channels, emptyLabel) {
   </select>`;
 }
 
+// When the Discord signup post goes up: straight away, or N hours before the raid
+const POST_WHEN = [['', 'Straight away'], [24, '1 day before'], [48, '2 days before'], [72, '3 days before'], [120, '5 days before'], [168, '1 week before']];
+export function postWhenField(value) {
+  const v = value === null || value === undefined || value === '' ? '' : Number(value);
+  const known = POST_WHEN.some(([k]) => k === v);
+  return html`<span class="row" style="gap:8px"><select name="post_before_hours" class="postwhen" style="flex:1">
+      ${POST_WHEN.map(([k, l]) => html`<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`)}
+      <option value="custom" ${known ? '' : 'selected'}>Custom…</option></select>
+    <span class="postcustom" ${known ? 'hidden' : ''}><input type="number" min="1" max="1440" value="${known ? 36 : v}" style="width:80px" data-hours /> hours before</span></span>`;
+}
+// reads the post-when field ("" = straight away)
+function readPostWhen(root) {
+  const sel = root.querySelector('.postwhen');
+  if (!sel) return undefined;
+  if (sel.value === 'custom') return Number(root.querySelector('[data-hours]').value) || 1;
+  return sel.value === '' ? null : Number(sel.value);
+}
+export function bindPostWhen(root) {
+  const sel = root.querySelector('.postwhen');
+  if (sel) sel.onchange = () => { root.querySelector('.postcustom').hidden = sel.value !== 'custom'; };
+}
+export { readPostWhen };
+
 // ---------- Raid create / edit modal ----------
 // series: a repeating raid's parent (from GET /raid-series/:id). Editing it changes every upcoming date.
 export async function raidModal({ raid = null, onSaved, series = null, start = null } = {}) {
@@ -264,7 +287,8 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
       <label class="field full">Description / notes<textarea name="description" placeholder="Consumables, strategy, loot rules, meeting point…">${r.description || ''}</textarea></label>
       ${state.meta.bot_enabled ? html`
         <label class="field">Discord channel${channelField('discord_channel_id', r.discord_channel_id, channels, 'Default for this raid instance')}</label>
-        ${editing ? html`<div></div>` : html`<label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="post_to_discord" checked /> Post signup message to Discord</label>`}` : ''}
+        <div class="field">${editing ? 'Signup post goes up' : html`<label class="check" style="margin:0"><input type="checkbox" name="post_to_discord" id="postdc" checked /> Post signups to Discord</label>`}
+          ${postWhenField(editing || series ? r.post_before_hours : (state.meta.settings.post_before_hours ?? null))}</div>` : ''}
       ${series ? html`<label class="field">Repeats every<span class="row" style="gap:8px"><input type="number" name="every_days" min="1" max="90" value="${series.every_days}" style="width:90px" /> days</span></label>`
         : editing ? html`<label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>`
         : html`<div class="field full repeat-box">
@@ -300,6 +324,7 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
     footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="save">${series ? 'Save all upcoming dates' : editing ? 'Save raid' : 'Create raid'}</button>`,
   });
   bindChannelRefresh(el);
+  bindPostWhen(el);
   const f = el.querySelector('#rf');
   const sync = () => { f.target_dps.value = Math.max(0, Number(f.size.value) - Number(f.target_tanks.value) - Number(f.target_healers.value)); };
   el.querySelector('#inst').addEventListener('change', (e) => {
@@ -352,6 +377,7 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
     const d = formData(f);
     d.starts_at = new Date(d.starts_at).toISOString();
     d.instance_id = d.instance_id || null;
+    if (state.meta.bot_enabled) d.post_before_hours = readPostWhen(el);
     busy(e.currentTarget);
     try {
       const res = await api(series ? `/raid-series/${series.id}` : editing ? `/raids/${raid.id}` : '/raids', { method: editing ? 'PATCH' : 'POST', body: d });

@@ -39,6 +39,8 @@ export async function raidPage(view, id) {
               <span>${icon('crown')}Led by ${r.creator_name || 'unknown'}${r.managers.length ? ` + ${r.managers.map((m) => m.display_name).join(', ')}` : ''}</span>
               ${statusBadge(r)}
               ${r.discord_message_id ? html`<span class="badge blue">${icon('discord')}${r.target_channel_id && r.discord_posted_channel_id && r.target_channel_id !== r.discord_posted_channel_id ? `Moving to #${r.target_channel_name || 'new channel'}…` : `Posted in #${r.posted_channel_name || 'Discord'}`}</span>`
+                : r.discord_post && r.post_before_hours != null && Date.now() < new Date(r.starts_at).getTime() - r.post_before_hours * 3600e3
+                  ? html`<span class="badge" title="Change this in Edit, or post it now">${icon('clock')}Signups post to #${r.target_channel_name || '…'} ${new Date(new Date(r.starts_at).getTime() - r.post_before_hours * 3600e3).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>`
                 : r.discord_post ? html`<span class="badge">${icon('discord')}Posting to #${r.target_channel_name || '…'}</span>`
                 : mgr && state.meta.bot_enabled && r.target_channel_name ? html`<span class="badge">${icon('discord')}Will post to #${r.target_channel_name}</span>` : ''}
             </div>
@@ -49,7 +51,8 @@ export async function raidPage(view, id) {
           ${mgr ? html`<div class="actions" style="margin-left:0">
             <button class="btn sm" id="edit">${icon('edit')}Edit</button>
             ${r.status === 'open' ? html`<button class="btn sm" data-status="locked">${icon('lock')}Lock signups</button>` : r.status === 'locked' ? html`<button class="btn sm" data-status="open">${icon('unlock')}Reopen</button>` : ''}
-            ${state.meta.bot_enabled ? html`<button class="btn sm" id="discord">${icon('discord')}${r.discord_message_id ? 'Repost' : 'Post'} to Discord</button>` : ''}
+            ${state.meta.bot_enabled && r.signups.some((s) => s.roster_state === 'roster') ? html`<button class="btn sm" id="finalteam" title="${r.roster_message_id ? 'Post the team again (pings the players)' : 'Post the roster to the raid channel and ping the players'}">${icon('check')}${r.roster_message_id ? 'Repost final team' : 'Post final team'}</button>` : ''}
+            ${state.meta.bot_enabled ? html`<button class="btn sm" id="discord">${icon('discord')}${r.discord_message_id ? 'Repost' : r.discord_post && r.post_before_hours != null ? 'Post now' : 'Post'} to Discord</button>` : ''}
             ${can('raid_leader') ? html`<button class="btn sm" id="dup" title="Copy to next week">${icon('copy')}Next week</button>` : ''}
             <button class="btn sm danger icon" id="del" title="Delete raid">${icon('trash')}</button>
           </div>` : ''}
@@ -97,6 +100,11 @@ export async function raidPage(view, id) {
     view.querySelectorAll('[data-status]').forEach((b) => b.onclick = async () => {
       try { raid = { ...(await api(`/raids/${id}`, { method: 'PATCH', body: { status: b.dataset.status } })), can_manage: true }; await refresh(); toast(b.dataset.status === 'locked' ? 'Signups locked' : 'Signups reopened'); }
       catch (e) { toast(e.message, 'err'); }
+    });
+    q('#finalteam')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { await api(`/raids/${id}/discord/roster`, { method: 'POST', body: {} }); toast('The bot will post the final team within a few seconds. It updates itself if you change the roster.'); await refresh(); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
     });
     q('#discord')?.addEventListener('click', async (e) => {
       busy(e.currentTarget);
