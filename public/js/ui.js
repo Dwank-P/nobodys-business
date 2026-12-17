@@ -80,7 +80,7 @@ export const STATUS_META = {
   absent: { label: 'Absent', badge: 'red' },
 };
 export const USER_ROLES = {
-  owner: { label: 'Guild Master', badge: 'gold', icon: 'crown' },
+  owner: { label: 'Site Owner', badge: 'gold', icon: 'crown' },
   admin: { label: 'Admin', badge: 'red', icon: 'shield' },
   raid_leader: { label: 'Raid Leader', badge: 'blue', icon: 'sword' },
   member: { label: 'Member', badge: '', icon: 'user' },

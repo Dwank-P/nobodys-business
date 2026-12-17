@@ -18,7 +18,7 @@ export async function authPage(root, mode = 'login', invite = null) {
   }
   if (setup) mode = 'register';
   const isReg = mode === 'register';
-  // Discord-first when Discord sign-in is on (and always once a Guild Master exists in "Discord only" mode)
+  // Discord-first when Discord sign-in is on (and always once a Site Owner exists in "Discord only" mode)
   const discordFirst = !setup && state.meta.discord_login;
   const discordOnly = state.meta.login_mode === 'discord' && !setup;
   const pwAllowed = !(discordOnly && isReg);
@@ -47,7 +47,7 @@ export async function authPage(root, mode = 'login', invite = null) {
         <form class="card stack" id="f" style="gap:14px">
           <div>
             ${inv ? html`<span class="badge gold" style="margin-bottom:10px">${icon('link', 'role-ic')}You're invited${inv.role === 'raid_leader' ? ' as a Raid Leader' : ''}</span>` : ''}
-            <h2>${setup ? 'Create the Guild Master account' : inv ? `Join ${state.meta.settings.guild_name}` : isReg ? 'Join the guild' : 'Welcome back'}</h2>
+            <h2>${setup ? 'Create the site owner account' : inv ? `Join ${state.meta.settings.guild_name}` : isReg ? 'Join the guild' : 'Welcome back'}</h2>
             <div class="muted small">${setup ? 'This first account owns the site and can promote admins.' : discordFirst ? 'Sign in with the Discord account you use in the guild server.' : inv ? 'Create an account, or continue with Discord, to start signing up for raids.' : isReg ? 'Create an account to sign up for raids.' : 'Sign in to manage raids and signups.'}</div>
           </div>
           ${discordFirst ? html`<a class="btn discord-btn" href="/api/auth/discord${inv ? `?invite=${invite}` : ''}" style="height:46px;font-size:15px">${icon('discord')}Continue with Discord</a>

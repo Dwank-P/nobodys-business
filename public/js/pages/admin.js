@@ -6,7 +6,7 @@ import { navigate, rerenderShell } from '../app.js';
 
 export async function adminPage(view, section = 'settings') {
   if (!can('admin')) {
-    render(view, html`<div class="card empty">${icon('lock')}<h3>Admins only</h3><p>Ask your guild master for access.</p></div>`);
+    render(view, html`<div class="card empty">${icon('lock')}<h3>Admins only</h3><p>Ask the site owner or an admin for access.</p></div>`);
     return;
   }
   const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
@@ -51,7 +51,7 @@ function settingsSection(view, head, channels) {
           </div></div>
         <div class="card"><div class="card-h"><h3 class="grow">Permission levels</h3></div>
           <div class="card-b stack small">
-            <div><span class="badge gold">Guild Master</span> <span class="muted">Everything, including granting admin and transferring ownership.</span></div>
+            <div><span class="badge gold">Site Owner</span> <span class="muted">Everything, including granting admin and transferring ownership.</span></div>
             <div><span class="badge red">Admin</span> <span class="muted">Members, roles, settings, classes & specs, all raids.</span></div>
             <div><span class="badge blue">Raid Leader</span> <span class="muted">Creates and manages every raid, roster and Discord post.</span></div>
             <div><span class="badge">Raid co-manager</span> <span class="muted">Any member, authorised on a single raid from its Managers tab.</span></div>
@@ -266,7 +266,7 @@ function accessCard(d) {
       <label class="check"><input type="checkbox" id="ac-req" ${a.require_member ? 'checked' : ''} /> Only members of this Discord server can sign in with Discord</label>
       <label class="check"><input type="checkbox" id="ac-sync" ${a.role_sync ? 'checked' : ''} /> Set site roles from Discord roles</label>
       <div id="ac-map" class="stack" style="gap:12px;${a.role_sync ? '' : 'display:none'}">
-        <div class="small muted">Pick which Discord roles give each site role. If someone has several, the highest wins. Your Guild Master account and roles an admin set by hand on the Members page are never changed.</div>
+        <div class="small muted">Pick which Discord roles give each site role. If someone has several, the highest wins. The Site Owner account and roles an admin set by hand on the Members page are never changed.</div>
         ${SITE_ROLE_ROWS.map(([k, label, badge]) => html`<div class="map-row"><span class="badge ${badge}" style="min-width:96px;justify-content:center">${label}</span>
           <div class="chips">${d.roles.length ? d.roles.map((r) => roleChip(k, r)) : html`<span class="small dim">No roles reported yet</span>`}</div></div>`)}
         <label class="field" style="max-width:420px">Server members with none of these roles

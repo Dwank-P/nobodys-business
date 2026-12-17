@@ -3,7 +3,7 @@ import { rerenderShell } from '../app.js';
 import { html, render, icon, USER_ROLES, relTime, toast, confirmDialog, modal, initials, copyText, busy } from '../ui.js';
 
 const ROLE_HELP = {
-  owner: 'Full control, including granting admin. Only one per site.',
+  owner: 'Runs the website: full control, including granting admin. Not an in-game rank.',
   admin: 'Manages members, roles, settings, classes, specs and every raid.',
   raid_leader: 'Creates and manages all raids, rosters and Discord posts.',
   member: 'Adds characters and signs up for raids.',
@@ -58,6 +58,7 @@ export async function membersPage(view) {
             </tr>`)}</tbody></table></div>` : html`<div class="small muted">No invite links yet.</div>`}
         </div></div>` : ''}
 
+      <datalist id="title-suggest">${['Guild Master', 'Officer', 'Raid Leader', 'Class Lead', 'Recruiter', 'Raider', 'Social'].map((t) => html`<option value="${t}"></option>`)}</datalist>
       <div class="grid g-4" style="margin-bottom:18px">${['owner', 'admin', 'raid_leader', 'member'].map((r) => html`
         <div class="card card-b"><div class="row" style="gap:8px"><span class="badge ${USER_ROLES[r].badge}">${icon(USER_ROLES[r].icon, 'role-ic')}${USER_ROLES[r].label}</span><b class="right">${users.filter((u) => u.role === r).length}</b></div>
         <div class="small dim" style="margin-top:8px">${ROLE_HELP[r]}</div></div>`)}</div>
@@ -65,11 +66,13 @@ export async function membersPage(view) {
       <div class="card">
         <div class="card-h"><div class="search grow">${icon('search')}<input id="q" placeholder="Search members" value="${q}" /></div></div>
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>Member</th><th>Role</th><th>Discord</th><th>Characters</th><th>Last seen</th><th></th></tr></thead>
+          <thead><tr><th>Member</th><th>Guild title</th><th>Site role</th><th>Discord</th><th>Characters</th><th>Last seen</th><th></th></tr></thead>
           <tbody>${list.map((u) => {
             const opts = assignable(u);
             return html`<tr>
               <td><span class="row"><span class="avatar">${initials(u.display_name)}</span><span><b>${u.display_name}</b><br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
+              <td>${can('admin') ? html`<input class="title-input" data-title="${u.id}" value="${u.title || ''}" placeholder="e.g. Guild Master" maxlength="32" list="title-suggest" />`
+                : u.title ? html`<span class="badge gold">${icon('crown', 'role-ic')}${u.title}</span>` : html`<span class="dim">—</span>`}</td>
               <td>${opts.length ? html`<select data-role="${u.id}" style="width:auto;padding:6px 10px">${opts.map((r) => html`<option value="${r}" ${u.role === r ? 'selected' : ''}>${USER_ROLES[r].label}</option>`)}</select>`
                 : html`<span class="badge ${USER_ROLES[u.role].badge}">${icon(USER_ROLES[u.role].icon, 'role-ic')}${USER_ROLES[u.role].label}</span>`}
                 ${state.meta.role_sync && u.discord_id && u.role !== 'owner' ? (u.role_locked
@@ -99,8 +102,12 @@ export async function membersPage(view) {
     qi.oninput = () => { q = qi.value; draw(); const n = view.querySelector('#q'); n.focus(); n.setSelectionRange(q.length, q.length); };
     view.querySelectorAll('[data-role]').forEach((s) => s.onchange = async () => {
       const u = users.find((x) => x.id === Number(s.dataset.role));
-      if (s.value === 'owner' && !(await confirmDialog('Transfer guild ownership?', `${u.display_name} becomes Guild Master and you become an admin.`, { ok: 'Transfer' }))) { s.value = u.role; return; }
+      if (s.value === 'owner' && !(await confirmDialog('Transfer site ownership?', `${u.display_name} becomes Site Owner (full control of this website) and you become an admin.`, { ok: 'Transfer' }))) { s.value = u.role; return; }
       await setRole(u, s.value);
+    });
+    view.querySelectorAll('[data-title]').forEach((inp) => inp.onchange = async () => {
+      try { await api(`/users/${inp.dataset.title}`, { method: 'PATCH', body: { title: inp.value.trim() } }); toast(inp.value.trim() ? `Title set: ${inp.value.trim()}` : 'Title removed'); users = await api('/users'); if (Number(inp.dataset.title) === state.me.id) { await loadMeta(); rerenderShell(); } }
+      catch (err) { toast(err.message, 'err'); }
     });
     view.querySelectorAll('[data-unlock]').forEach((a) => a.onclick = async (e) => {
       e.preventDefault();

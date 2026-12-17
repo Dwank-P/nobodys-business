@@ -477,7 +477,7 @@ export async function raidPage(view, id) {
     render(t, html`<div class="grid g-2">
       <div class="card"><div class="card-h"><h3 class="grow">Raid managers</h3></div>
         <div class="card-b stack">
-          <div class="small muted">Raid leaders, admins and the guild master can manage every raid. Add members here to let them manage <b>this raid only</b>: signups, roster and Discord post.</div>
+          <div class="small muted">Raid leaders, admins and the site owner can manage every raid. Add members here to let them manage <b>this raid only</b>: signups, roster and Discord post.</div>
           <div class="row"><span class="badge gold">${icon('crown')}Creator</span> ${raid.creator_name}</div>
           ${raid.managers.map((m) => html`<div class="row"><span class="badge blue">Co-manager</span> ${m.display_name}<button class="btn sm ghost right" data-rm="${m.id}">${icon('x')}Remove</button></div>`)}
           <div class="row"><select id="mgr" style="flex:1"><option value="">Choose a member…</option>${eligible.map((u) => html`<option value="${u.id}">${u.display_name}</option>`)}</select><button class="btn" id="addmgr">${icon('plus')}Add</button></div>

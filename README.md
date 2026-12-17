@@ -12,12 +12,14 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - **Permission levels**:
   | Role | Can do |
   |---|---|
-  | Guild Master | Everything, including granting admin and transferring ownership |
+  | Site Owner | Everything, including granting admin and transferring ownership (the person running the site) |
   | Admin | Members, roles, settings, classes/specs, instances, all raids |
   | Raid Leader | Create and manage every raid, roster and Discord post |
   | Raid co-manager | Any member authorised on a single raid (raid page, Managers tab) |
   | Member | Own characters and signups |
   | Pending | Waiting for approval (when registration is set to "approval") |
+
+  Site roles are about what someone can do on the website. Separately, admins can give anyone a display-only **guild title** (e.g. Guild Master, Officer, Class Lead) on the Members page.
 - **Joining is controlled**: by default people who sign up themselves wait as *Pending* until an admin approves them (Members page; the sidebar shows how many are waiting). Admins can create **invite links** that skip approval: expire after 1 day, 7 days, 30 days or never; 1, 5, 25 or unlimited uses; join as Member or Raid Leader; turn off any time. Set *New accounts* to "Invite only" in Admin → Settings to allow invite links only.
 - **Sign in with Discord** (or username/password). Accounts the bot created are upgraded on first login and keep their characters.
 - **Discord bot**: posts each raid with Sign up / Tentative / Late / Absent buttons, a character + spec picker, and an embed that updates as signups and the roster change. Slash commands: `/signup`, `/raids`, `/character add`, `/character list`, `/armory`, `/link`.
@@ -45,7 +47,7 @@ cp .env.example .env        # then edit .env
 docker compose up -d --build
 ```
 
-Open http://localhost:3000. The first account you register becomes **Guild Master** (or set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` to create it on startup).
+Open http://localhost:3000. The first account you register becomes **Site Owner** (or set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` to create it on startup).
 
 Data lives in the `raid-data` Docker volume (a single SQLite file). Back it up with:
 
@@ -86,7 +88,7 @@ Everything is done from the site under **Admin → Discord**. No extra container
 - *Only members of this Discord server can sign in*: people who aren't in your server are turned away.
 - *Set site roles from Discord roles*: map Discord roles to Admin, Raid Leader and Member (highest wins), and choose what happens to server members with none of them: wait for approval, become Members, or can't sign in.
 - *How people join*: "Discord only" turns off new password accounts and puts Continue with Discord front and centre. Existing password accounts can still sign in.
-- Roles update at every sign-in and every 15 minutes (or *Sync roles now*). Leaving the server or losing the role removes access. The Guild Master is never changed, and a role an admin sets by hand on the Members page sticks until they click *use Discord roles*.
+- Roles update at every sign-in and every 15 minutes (or *Sync roles now*). Leaving the server or losing the role removes access. The Site Owner is never changed, and a role an admin sets by hand on the Members page sticks until they click *use Discord roles*.
 
 The client ID and server are worked out automatically. Members can also add characters with `/character add` and link their site account with `/link`. Private channels need the bot's role added in Discord before it can post there; the Channels list shows which ones.
 

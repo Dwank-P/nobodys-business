@@ -436,6 +436,10 @@ router.patch('/users/:id', requireRole('admin'), wrap(async (req, res) => {
       if (m) discord.applyRole(get('SELECT * FROM users WHERE id = ?', target.id), discord.resolveAccess(m), 'Discord roles');
     }
   }
+  if (req.body.title !== undefined) {
+    run('UPDATE users SET title = ? WHERE id = ?', str(req.body.title, 32) || null, target.id);
+    audit(me.id, 'user.title', `${target.display_name}: ${str(req.body.title, 32) || '(none)'}`);
+  }
   if (req.body.display_name) run('UPDATE users SET display_name = ? WHERE id = ?', str(req.body.display_name, 48), target.id);
   if (req.body.reset_password) {
     if (!isOwner && auth.RANK[target.role] >= auth.RANK.admin) throw new HttpError(403, 'Only the owner can reset an admin password.');

@@ -48,7 +48,7 @@ function shell() {
         </nav>
         <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
           <div class="avatar">${initials(me.display_name)}</div>
-          <div class="who"><b>${me.display_name}</b><span>${r.label}${me.discord_id ? ' · Discord linked' : ''}</span></div>
+          <div class="who"><b>${me.display_name}</b><span>${me.title ? `${me.title} · ` : ''}${r.label}</span></div>
         </a>
       </aside>
       <div class="main">

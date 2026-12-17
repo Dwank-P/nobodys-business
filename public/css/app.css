@@ -491,3 +491,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .pw-details summary { cursor: pointer; text-align: center; list-style: none; }
 .pw-details summary::-webkit-details-marker { display: none; }
 .pw-details summary:hover { color: var(--text); }
+.title-input { width: 150px; padding: 6px 10px; font-size: 13px; background: transparent; border-color: transparent; color: var(--gold-2); font-weight: 600; }
+.title-input:hover { border-color: var(--line); }
+.title-input:focus { background: var(--bg-2); }
+.title-input::placeholder { color: var(--dim); font-weight: 400; }
