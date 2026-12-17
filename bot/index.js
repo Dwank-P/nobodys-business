@@ -87,8 +87,8 @@ function raidMessage(r) {
     .setColor(color)
     .setTitle(`${r.status === 'cancelled' ? '~~' : ''}${r.title}${r.status === 'cancelled' ? '~~ (cancelled)' : ''}`)
     .setDescription([
-      `📅 ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')})`,
-      `⏱️ ${Math.round(r.duration_min / 6) / 10}h · 👥 ${r.size}-man${r.instance_name && r.instance_name !== r.title ? ` · ${r.instance_name}` : ''}`,
+      `${ic('ui_calendar', '📅')} ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')})`,
+      `${ic('ui_clock', '⏱️')} ${Math.round(r.duration_min / 6) / 10}h  ${ic('ui_users', '👥')} ${r.size}-man${r.instance_name && r.instance_name !== r.title ? ` · ${r.instance_name}` : ''}`,
       r.description ? `\n${r.description.slice(0, 600)}` : '',
       r.status === 'locked' ? '\n🔒 **Signups are locked.**' : !r.signups_open && r.status === 'open' ? '\n🔒 **Signups are closed.**' : '',
     ].filter(Boolean).join('\n'))
@@ -99,20 +99,22 @@ function raidMessage(r) {
   const targets = { tank: r.target_tanks, healer: r.target_healers };
   for (const role of ['tank', 'healer', 'melee', 'ranged']) {
     const list = active.filter((s) => s.role === role);
-    const lines = list.map((s) => `${STATUS_EMOJI[s.status]} ${specIcon(s)}${s.lead_role === 'leader' ? '👑' : ''} **${s.full_name}** · ${s.spec_name || '?'}${rostered && s.roster_state === 'roster' ? ` · ${where(s.group_no)}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
+    // the spec icon already says the spec, so the name is only spelled out when there's no icon for it
+    const lines = list.map((s) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${rostered && s.roster_state === 'roster' ? ` · ${where(s.group_no)}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
     const count = targets[role] != null ? `${list.length}/${targets[role]}` : `${list.length}`;
-    embed.addFields({ name: `${ROLE_EMOJI[role]} ${ROLE_NAME[role]} (${count})`, value: trimList(lines), inline: true });
+    // custom emojis don't show in field titles, so the role heading sits at the top of the field instead
+    embed.addFields({ name: '\u200b', value: trimList([`${roleIc(role)} **${ROLE_NAME[role]}** (${count})`, ...(lines.length ? lines : ['—'])]), inline: true });
   }
   const absent = r.signups.filter((s) => s.status === 'absent');
-  if (absent.length) embed.addFields({ name: `❌ Absent (${absent.length})`, value: trimList(absent.map((s) => s.full_name), 500), inline: false });
+  if (absent.length) embed.addFields({ name: `Absent (${absent.length})`, value: trimList(absent.map((s) => s.full_name), 500), inline: false });
   embed.addFields({ name: '\u200b', value: `DPS ${r.summary.roles.melee + r.summary.roles.ranged}/${r.target_dps} · Rostered ${r.summary.counts.roster}/${r.size * T}${T > 1 ? ` across ${T} teams` : ''}`, inline: false });
 
   const disabled = r.status !== 'open' || !r.signups_open;
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`su:${r.id}:signed`).setLabel('Sign up').setEmoji('✅').setStyle(ButtonStyle.Success).setDisabled(disabled),
-    new ButtonBuilder().setCustomId(`su:${r.id}:tentative`).setLabel('Tentative').setEmoji('❔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
-    new ButtonBuilder().setCustomId(`su:${r.id}:late`).setLabel('Late').setEmoji('⏰').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
-    new ButtonBuilder().setCustomId(`su:${r.id}:absent`).setLabel('Absent').setEmoji('❌').setStyle(ButtonStyle.Danger).setDisabled(disabled),
+    new ButtonBuilder().setCustomId(`su:${r.id}:signed`).setLabel('Sign up').setEmoji(btnIc('st_signed', '✅')).setStyle(ButtonStyle.Success).setDisabled(disabled),
+    new ButtonBuilder().setCustomId(`su:${r.id}:tentative`).setLabel('Tentative').setEmoji(btnIc('st_tentative', '❔')).setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+    new ButtonBuilder().setCustomId(`su:${r.id}:late`).setLabel('Late').setEmoji(btnIc('st_late', '⏰')).setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+    new ButtonBuilder().setCustomId(`su:${r.id}:absent`).setLabel('Absent').setEmoji(btnIc('st_absent', '❌')).setStyle(ButtonStyle.Danger).setDisabled(disabled),
   );
   const rows = [row];
   if (SITE_URL) {
@@ -143,6 +145,14 @@ const SPEC_ICONS = {
   Shaman: 'classicon_shaman', Mage: 'classicon_mage', Warlock: 'classicon_warlock', Druid: 'classicon_druid',
 };
 const iconEmoji = new Map(); // 'Class|Spec' or 'Class' -> '<:name:id>'
+// The bot's own role/status icons (bot/icons/*.png, drawn to match the website). Bump ICON_VER when they change.
+const ICON_VER = 1;
+const ICON_DIR = require('node:path').join(__dirname, 'icons');
+const uiEmoji = new Map(); // 'role_tank' -> { str: '<:nb_role_tank_v1:id>', id, name }
+const ic = (key, fallback = '') => uiEmoji.get(key)?.str || fallback;
+const roleIc = (role) => ic(`role_${role}`, ROLE_EMOJI[role] || '');
+const statusIc = (st) => ic(`st_${st}`, STATUS_EMOJI[st] || '');
+const btnIc = (key, fallback) => (uiEmoji.get(key) ? { id: uiEmoji.get(key).id, name: uiEmoji.get(key).name } : fallback);
 const emojiName = (key) => `nb_${key.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`.slice(0, 32);
 async function ensureEmojis(client) {
   const mgr = client.application?.emojis;
@@ -150,6 +160,24 @@ async function ensureEmojis(client) {
   const existing = await mgr.fetch().catch((e) => { console.warn('[bot] Could not list the bot\'s emojis:', e.message); return null; });
   if (!existing) return false;
   let made = 0;
+  // our own icons, from files shipped with the bot
+  const fs = require('node:fs');
+  const wanted = new Set();
+  for (const file of fs.readdirSync(ICON_DIR).filter((f) => f.endsWith('.png'))) {
+    const key = file.replace(/\.png$/, '');
+    const name = `nb_${key}_v${ICON_VER}`.slice(0, 32);
+    wanted.add(name);
+    let e = existing.find((x) => x.name === name);
+    if (!e) {
+      try { e = await mgr.create({ attachment: fs.readFileSync(require('node:path').join(ICON_DIR, file)), name }); made++; }
+      catch (err) { console.warn(`[bot] Icon ${key}: ${err.message}`); continue; }
+    }
+    uiEmoji.set(key, { str: `<:${e.name}:${e.id}>`, id: e.id, name: e.name });
+  }
+  // tidy away older versions of our own icons
+  for (const e of existing.values ? existing.values() : []) {
+    if (/^nb_(role|st|lead|ui)_[a-z]+_v\d+$/.test(e.name) && !wanted.has(e.name)) await e.delete().catch(() => {});
+  }
   for (const [key, icon] of Object.entries(SPEC_ICONS)) {
     const name = emojiName(key);
     let e = existing.find((x) => x.name === name);
@@ -168,13 +196,14 @@ async function ensureEmojis(client) {
 }
 // spec icon, then class icon, then a coloured square
 const specIcon = (s) => iconEmoji.get(`${s.class_name}|${s.spec_name}`) || iconEmoji.get(s.class_name) || CLASS_EMOJI[s.class_name] || '▫️';
+const hasSpecIcon = (s) => iconEmoji.has(`${s.class_name}|${s.spec_name}`);
 
 // ---------- Final team message ----------
 function rosterMessage(r) {
   const rostered = r.signups.filter((s) => s.roster_state === 'roster');
   const bench = r.signups.filter((s) => s.roster_state === 'bench');
   const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
-  const line = (s) => `${ROLE_EMOJI[s.role] || ''} ${specIcon(s)} **${s.full_name}**${s.spec_name ? ` · ${s.spec_name}` : ''}${s.lead_role === 'leader' ? ' 👑 Raid leader' : s.lead_role === 'assist' ? ' ⭐ Assist' : ''}`;
+  const line = (s) => `${roleIc(s.role)} ${specIcon(s)} **${s.full_name}**${hasSpecIcon(s) || !s.spec_name ? '' : ` · ${s.spec_name}`}${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')} Raid leader` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')} Assist` : ''}`;
   // one embed per team (a single team keeps the plain "Final team" title)
   const embeds = [];
   for (let t = 1; t <= T; t++) {
@@ -183,7 +212,7 @@ function rosterMessage(r) {
     const embed = new EmbedBuilder()
       .setColor([0x4fd46b, 0x5aa7ff, 0xc77dff, 0xffa040, 0xe5636a, 0x46d9c9, 0xe2b866, 0x9d9d9d][(t - 1) % 8])
       .setTitle(T > 1 ? `Team ${t}: ${r.title}` : `Final team: ${r.title}`)
-      .setDescription(`📅 ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')}) · ${inTeam.length}/${r.size} players`);
+      .setDescription(`${ic('ui_calendar', '📅')} ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')})  ${ic('ui_users', '👥')} ${inTeam.length}/${r.size} players`);
     if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}${T > 1 ? `#team-${t}` : ''}`);
     for (let g = 1; g <= G; g++) {
       const list = inTeam.filter((s) => (s.group_no || 1) === (t - 1) * G + g);
@@ -323,7 +352,7 @@ async function characterPicker(i, raidId, status) {
         label: `${c.full_name} · ${s.name}`.slice(0, 100),
         description: `${c.class_name || 'Unknown class'} ${s.id === c.main_spec_id ? '(main spec)' : s.id === c.off_spec_id ? '(off spec)' : ''}`.trim().slice(0, 100),
         value: `${c.id}:${s.id}`,
-        emoji: ROLE_EMOJI[s.role],
+        emoji: uiEmoji.get(`role_${s.role}`) ? { id: uiEmoji.get(`role_${s.role}`).id, name: uiEmoji.get(`role_${s.role}`).name } : ROLE_EMOJI[s.role],
       });
     }
   }
@@ -335,7 +364,7 @@ async function characterPicker(i, raidId, status) {
 async function doSignup(i, raidId, status, characterId, specId) {
   try {
     const r = await api('POST', '/signup', { ...who(i), raid_id: Number(raidId), status, character_id: characterId ? Number(characterId) : null, spec_id: Number(specId) || null });
-    const msg = `${STATUS_EMOJI[r.status]} **${r.character}**${r.spec ? ` (${r.spec})` : ''} is **${r.status}** for ${r.raid_title}.`;
+    const msg = `${statusIc(r.status)} **${r.character}**${r.spec ? ` (${r.spec})` : ''} is **${r.status}** for ${r.raid_title}.`;
     if (i.isStringSelectMenu()) await i.update({ content: msg, components: [] });
     else await i.reply(eph(msg));
     sync(i.client); // refresh embed promptly
