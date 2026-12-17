@@ -10,7 +10,7 @@ export async function authPage(root, mode = 'login', invite = null) {
     inv = await api(`/invites/check/${encodeURIComponent(invite)}`).catch(() => ({ valid: false, reason: 'Could not check this invite link.' }));
     if (!inv.valid) {
       render(root, html`<div class="auth-form" style="min-height:100vh"><div class="card stack" style="gap:12px;text-align:center">
-        <img src="/img/logo.svg" alt="" style="width:64px;margin:0 auto" /><h2>Invite not usable</h2>
+        <img src="${state.meta.settings.logo_url || '/img/logo.svg'}" alt="" style="width:64px;margin:0 auto" /><h2>Invite not usable</h2>
         <div class="muted">${inv.reason} Ask an officer of ${state.meta.settings.guild_name} for a new link.</div>
         <a class="btn" href="/login" data-link>Go to sign in</a></div></div>`);
       return;
@@ -31,7 +31,7 @@ export async function authPage(root, mode = 'login', invite = null) {
     <div class="auth-wrap">
       <section class="auth-art">
         <div class="runes"></div>
-        <img class="crest" src="/img/logo.svg" alt="" />
+        <img class="crest" src="${state.meta.settings.logo_url || '/img/logo.svg'}" alt="" />
         <div class="guildname">${state.meta.settings.guild_name}</div>
         <h1>Forge your<br /><em>raid night.</em></h1>
         <p>Rosters, signups and specs for raiding in World of Warcraft: Forever. Sign up from the site or straight from Discord.</p>

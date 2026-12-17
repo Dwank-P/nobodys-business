@@ -29,9 +29,15 @@ function settingsSection(view, head, channels) {
   render(view, html`${head}
     <div class="grid g-2">
       <form class="card" id="sf">
-        <div class="card-h"><h3 class="grow">Guild</h3></div>
+        <div class="card-h"><h3 class="grow">Site & guild</h3></div>
         <div class="card-b form-grid">
-          <label class="field full">Guild name<input name="guild_name" value="${s.guild_name}" required maxlength="60" /></label>
+          <label class="field full">Site name<input name="guild_name" value="${s.guild_name}" required maxlength="60" /><span class="hint">Shown in the sidebar, sign-in page, browser tab and Discord posts.</span></label>
+          <label class="field full">Tagline<input name="site_tagline" value="${s.site_tagline ?? 'WoW Forever raids'}" maxlength="60" placeholder="Shown under the name (leave empty for none)" /></label>
+          <div class="field full">Logo
+            <div class="logo-edit"><img id="logoprev" src="${s.logo_url || '/img/logo.svg'}" alt="" />
+              <label class="btn sm">${icon('upload')}Upload logo<input type="file" id="logofile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden /></label>
+              ${s.logo_url && s.logo_url !== '/img/logo.svg' ? html`<button type="button" class="btn sm ghost" id="logoreset">Use the default</button>` : ''}
+              <span class="hint">Square PNG, SVG or WebP works best (max 2 MB). Also used as the browser tab icon.</span></div></div>
           <label class="field">Armory region<select name="region"><option value="us" ${s.region === 'us' ? 'selected' : ''}>US (Americas & Oceania)</option><option value="eu" ${s.region === 'eu' ? 'selected' : ''}>EU</option></select></label>
           <label class="field">New accounts<select name="registration">
             <option value="open" ${s.registration === 'open' ? 'selected' : ''}>Open: anyone can join as member</option>
@@ -94,6 +100,16 @@ function settingsSection(view, head, channels) {
     busy(e.currentTarget, false);
   };
   bindChannelRefresh(view);
+  const setLogo = async (body) => {
+    try { await api('/site-logo', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Default logo restored' : 'Logo updated'); rerenderShell(); settingsSection(view, head, channels); }
+    catch (err) { toast(err.message, 'err'); }
+  };
+  view.querySelector('#logofile').onchange = (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    if (file.size > 2 * 1024 * 1024) return toast('Logo is too large (max 2 MB)', 'err');
+    const rd = new FileReader(); rd.onload = () => setLogo({ data: rd.result }); rd.readAsDataURL(file);
+  };
+  view.querySelector('#logoreset')?.addEventListener('click', () => setLogo({ remove: true }));
   const f = view.querySelector('#sf');
   f.onsubmit = async (e) => {
     e.preventDefault();

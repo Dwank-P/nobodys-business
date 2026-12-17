@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
-const { all, get, run, DATA_DIR, getSettings, setSetting } = require('./db');
+const { all, get, run, DATA_DIR, getSettings, setSetting, audit } = require('./db');
 const { hasRole } = require('./auth');
 
 const router = express.Router();
@@ -543,6 +543,32 @@ router.post('/backdrops', express.json({ limit: '9mb' }), (req, res) => {
   fs.writeFileSync(path.join(UPLOAD_DIR, filename), buf);
   const r = run('INSERT INTO backdrops (name, instance_id, filename, created_by) VALUES (?,?,?,?)', str(req.body.name, 60) || 'Map image', int(req.body.instance_id), filename, req.user.id);
   res.status(201).json({ key: `upload:${r.lastInsertRowid}`, url: `/uploads/${filename}` });
+});
+// Site logo: JSON { data: "data:image/...;base64,..." } or { remove: true }
+router.put('/site-logo', express.json({ limit: '3mb' }), (req, res) => {
+  if (!req.user || !hasRole(req.user, 'admin')) throw new HttpError(403, 'Admins can change the logo.');
+  const old = getSettings().logo_file;
+  if (req.body.remove) {
+    setSetting('logo_file', '');
+  } else {
+    const m = String(req.body.data || '').match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) throw new HttpError(400, 'Upload a PNG, JPG, WebP or SVG image.');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 2 * 1024 * 1024) throw new HttpError(413, 'Logo is too large (max 2 MB).');
+    let ext = m[1] === 'jpeg' ? 'jpg' : m[1] === 'svg+xml' ? 'svg' : m[1];
+    const ok = (ext === 'png' && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+      || (ext === 'jpg' && buf[0] === 0xff && buf[1] === 0xd8)
+      || (ext === 'webp' && buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP')
+      || (ext === 'svg' && /<svg[\s>]/i.test(buf.toString('utf8')) && !/<script|on[a-z]+\s*=|javascript:|<foreignObject/i.test(buf.toString('utf8')));
+    if (!ok) throw new HttpError(400, ext === 'svg' ? 'That SVG has scripts in it or isn\'t valid. Use a plain SVG or a PNG.' : 'That file is not a valid image.');
+    const filename = `logo-${crypto.randomBytes(8).toString('hex')}.${ext}`;
+    fs.writeFileSync(path.join(UPLOAD_DIR, filename), buf);
+    setSetting('logo_file', filename);
+  }
+  if (old && /^logo-[a-f0-9]+\.(png|jpg|webp|svg)$/.test(old)) fs.rm(path.join(UPLOAD_DIR, old), () => {});
+  audit(req.user.id, 'settings.update', req.body.remove ? 'Logo reset' : 'Logo changed');
+  const f = getSettings().logo_file;
+  res.json({ logo_url: f ? `/uploads/${f}` : '/img/logo.svg' });
 });
 router.delete('/backdrops/:id', (req, res) => {
   if (!req.user || !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Not allowed.');

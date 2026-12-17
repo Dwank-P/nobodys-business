@@ -37,7 +37,9 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
 const pub = path.join(__dirname, '..', 'public');
 app.use(express.static(pub, { maxAge: '1h', index: false }));
-app.use('/uploads', express.static(live.UPLOAD_DIR, { maxAge: '7d', index: false, dotfiles: 'deny' }));
+app.use('/uploads', express.static(live.UPLOAD_DIR, { maxAge: '7d', index: false, dotfiles: 'deny',
+  // uploaded images (incl. SVG logos) can never run scripts
+  setHeaders: (res) => { res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"); res.setHeader('X-Content-Type-Options', 'nosniff'); } }));
 app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(pub, 'index.html')));
 
 // Error handler

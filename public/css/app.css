@@ -548,3 +548,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .repeat-opts .inline { display: inline-flex; align-items: center; gap: 8px; }
 .repeat-opts .chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .repeat-opts .hint { flex-basis: 100%; }
+.logo-edit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.logo-edit img { width: 48px; height: 48px; object-fit: contain; border-radius: 10px; background: rgba(255,255,255,.03); border: 1px solid var(--line-soft); padding: 4px; }
+.logo-edit .hint { flex-basis: 100%; }
+.brand img, .public-top img { object-fit: contain; }

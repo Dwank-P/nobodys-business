@@ -38,13 +38,14 @@ export function navigate(path, { replace = false } = {}) {
 }
 
 function shell() {
+  syncFavicon();
   const me = state.me;
   const r = USER_ROLES[me.role] || USER_ROLES.member;
   const link = (href, ic, label) => html`<a href="${href}" data-link>${icon(ic)}<span>${label}</span></a>`;
   render(document.getElementById('root'), html`
     <div class="shell">
       <aside class="sidebar">
-        <div class="brand"><img src="/img/logo.svg" alt="" /><div><div class="name">${state.meta.settings.guild_name}</div><div class="guild">WoW Forever raids</div></div></div>
+        <div class="brand"><img src="${state.meta.settings.logo_url || '/img/logo.svg'}" alt="" /><div><div class="name">${state.meta.settings.guild_name}</div><div class="guild">${state.meta.settings.site_tagline ?? 'WoW Forever raids'}</div></div></div>
         <nav class="nav">
           ${link('/', 'home', 'Dashboard')}
           ${link('/raids', 'calendar', 'Raids')}
@@ -87,7 +88,7 @@ async function route() {
     if (live) {
       // Public, read-only-until-approved view for guests
       const root = document.getElementById('root');
-      render(root, html`<div class="public-top"><img src="/img/logo.svg" alt="" /><b style="font-family:var(--display)">${state.meta.settings.guild_name}</b>
+      render(root, html`<div class="public-top"><img src="${state.meta.settings.logo_url || '/img/logo.svg'}" alt="" /><b style="font-family:var(--display)">${state.meta.settings.guild_name}</b>
         <span class="spacer" style="flex:1"></span><a class="btn sm" href="/login" data-link>Sign in</a></div><main class="view" id="view" style="max-width:none"></main>`);
       document.title = `Live board · ${state.meta.settings.guild_name}`;
       cleanup = (await boardPage(document.getElementById('view'), live[1])) || null;
@@ -135,7 +136,12 @@ document.addEventListener('click', (e) => {
 window.addEventListener('popstate', route);
 window.addEventListener('rf:logout', () => { toast('Your session ended, please sign in again.', 'err'); navigate('/login'); });
 export async function refreshMeta() { await loadMeta(); }
-export function rerenderShell() { shell(); route(); }
+function syncFavicon() {
+  const el = document.querySelector('link[rel=icon]');
+  const url = state.meta?.settings?.logo_url || '/img/logo.svg';
+  if (el && el.getAttribute('href') !== url) { el.setAttribute('href', url); el.removeAttribute('type'); }
+}
+export function rerenderShell() { syncFavicon(); shell(); route(); }
 
 (async function boot() {
   render(document.getElementById('root'), '<div class="loading"><div class="spinner"></div></div>');
