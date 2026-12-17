@@ -3,7 +3,7 @@
 // and offers slash commands for linking accounts, adding characters and signing up.
 const {
   Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, EmbedBuilder,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags, ChannelType, PermissionFlagsBits,
 } = require('discord.js');
 
 const TOKEN = process.env.DISCORD_TOKEN;
@@ -130,6 +130,15 @@ async function sync(client) {
   for (const r of raids) {
     try {
       if (!r.channel_id) continue;
+      // Raid moved to another channel: remove the old post so it gets reposted in the new one
+      if (r.discord_message_id && r.discord_posted_channel_id && r.discord_posted_channel_id !== r.channel_id) {
+        const old = await client.channels.fetch(r.discord_posted_channel_id).catch(() => null);
+        const oldMsg = old && (await old.messages.fetch(r.discord_message_id).catch(() => null));
+        if (oldMsg) await oldMsg.delete().catch(() => {});
+        await api('POST', `/raids/${r.id}/message`, { message_id: null });
+        r.discord_message_id = null;
+        console.log(`[bot] Moving raid ${r.id} to channel ${r.channel_id}`);
+      }
       const channel = await client.channels.fetch(r.channel_id).catch(() => null);
       if (!channel || !channel.isTextBased()) { console.warn(`[bot] Cannot access channel ${r.channel_id} for raid ${r.id}`); continue; }
       if (!r.discord_message_id) {
@@ -146,6 +155,28 @@ async function sync(client) {
     } catch (e) { console.warn(`[bot] raid ${r.id}:`, e.message); }
   }
 }
+
+// ---------- Channel list for the website's channel picker ----------
+let channelTimer = null;
+async function reportChannels(client) {
+  try {
+    const guilds = GUILD_ID ? [await client.guilds.fetch(GUILD_ID).catch(() => null)].filter(Boolean) : [...client.guilds.cache.values()];
+    const out = [];
+    for (const g of guilds) {
+      const guild = await g.fetch?.() || g;
+      const me = guild.members.me || (await guild.members.fetchMe().catch(() => null));
+      const chans = await guild.channels.fetch();
+      for (const c of chans.values()) {
+        if (!c || (c.type !== ChannelType.GuildText && c.type !== ChannelType.GuildAnnouncement)) continue;
+        const perms = me ? c.permissionsFor(me) : null;
+        const canPost = !!perms && perms.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory]);
+        out.push({ id: c.id, name: guilds.length > 1 ? `${c.name} (${guild.name})` : c.name, category: c.parent?.name || null, position: (c.parent?.rawPosition ?? -1) * 1000 + c.rawPosition, can_post: canPost });
+      }
+    }
+    await api('POST', '/channels', { channels: out });
+  } catch (e) { console.warn('[bot] channel report failed:', e.message); }
+}
+const reportSoon = (client) => { clearTimeout(channelTimer); channelTimer = setTimeout(() => reportChannels(client), 3000); };
 
 // ---------- Interactions ----------
 const eph = (content, extra = {}) => ({ content, flags: MessageFlags.Ephemeral, ...extra });
@@ -256,9 +287,14 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 client.once(Events.ClientReady, async (c) => {
   console.log(`[bot] Logged in as ${c.user.tag}`);
   try { await registerCommands(); } catch (e) { console.error('[bot] Command registration failed:', e.message); }
+  await reportChannels(client);
+  setInterval(() => reportChannels(client), 5 * 60e3);
   sync(client);
   setInterval(() => sync(client), POLL_MS);
 });
+for (const ev of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate]) {
+  client.on(ev, () => reportSoon(client));
+}
 
 client.on(Events.InteractionCreate, async (i) => {
   try {
@@ -284,4 +320,4 @@ client.login(TOKEN);
 }
 
 if (require.main === module) start();
-module.exports = { raidMessage, commands };
+module.exports = { raidMessage, commands, sync };

@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const express = require('express');
-const { all, get, run, tx, getSettings, setSetting, audit, bumpRaid } = require('./db');
+const { all, get, run, tx, getSettings, setSetting, audit, bumpRaid, raidChannel, channelName } = require('./db');
 const auth = require('./auth');
 const svc = require('./service');
 const armory = require('./armory');
@@ -254,6 +254,11 @@ router.get('/activity', (req, res) => {
   res.json(rows);
 });
 
+// ================= Discord channels (reported by the bot) =================
+router.get('/discord/channels', requireRole('member'), (req, res) => {
+  res.json(all('SELECT * FROM discord_channels ORDER BY category IS NOT NULL, category, position, name').map((c) => ({ ...c, can_post: !!c.can_post })));
+});
+
 // ================= Armory =================
 router.get('/armory/lookup', wrap(async (req, res) => {
   const p = armory.parseCharacterInput(req.query.q);
@@ -457,6 +462,9 @@ router.get('/raids/:id', (req, res) => {
   if (!raid) throw new HttpError(404, 'Raid not found.');
   raid.can_manage = isRaidManager(req.user, raid);
   raid.signups_open = svc.signupsOpen(raid);
+  raid.target_channel_id = raidChannel(raid);
+  raid.target_channel_name = channelName(raid.target_channel_id);
+  raid.posted_channel_name = channelName(raid.discord_posted_channel_id);
   res.json(raid);
 });
 
@@ -476,7 +484,7 @@ router.delete('/raids/:id', (req, res) => {
   const raid = loadRaid(req);
   if (!(hasRole(req.user, 'raid_leader') || raid.created_by === req.user.id)) throw new HttpError(403, 'Only raid leaders can delete raids.');
   run('DELETE FROM raids WHERE id = ?', raid.id);
-  const channel = raid.discord_channel_id || getSettings().discord_channel_id;
+  const channel = raid.discord_posted_channel_id || raidChannel(raid);
   if (raid.discord_message_id && channel) run('INSERT INTO discord_deletions (channel_id, message_id) VALUES (?,?)', channel, raid.discord_message_id);
   audit(req.user.id, 'raid.delete', raid.title);
   res.json({ ok: true, discord_message_id: raid.discord_message_id });
@@ -607,8 +615,8 @@ router.post('/raids/:id/discord', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);
   if (!process.env.BOT_API_TOKEN) throw new HttpError(400, 'The Discord bot is not configured on this server.');
-  const channel = raid.discord_channel_id || getSettings().discord_channel_id;
-  if (!channel) throw new HttpError(400, 'Set a Discord channel on the raid or a default channel in Settings first.');
+  const channel = raidChannel(raid);
+  if (!channel) throw new HttpError(400, 'Pick a Discord channel for this raid (Edit raid), for its instance, or a default in Admin → Settings.');
   run('UPDATE raids SET discord_post = 1 WHERE id = ?', raid.id);
   if (req.body.repost) run('UPDATE raids SET discord_message_id = NULL WHERE id = ?', raid.id);
   bumpRaid(raid.id);
@@ -672,7 +680,12 @@ router.post('/instances', requireRole('admin'), (req, res) => {
 router.patch('/instances/:id', requireRole('admin'), (req, res) => {
   const i = get('SELECT * FROM instances WHERE id = ?', int(req.params.id));
   if (!i) throw new HttpError(404, 'Instance not found.');
-  run('UPDATE instances SET name = ?, short = ?, size = ? WHERE id = ?', str(req.body.name, 60) || i.name, str(req.body.short, 10) ?? i.short, int(req.body.size) || i.size, i.id);
+  let ch = i.discord_channel_id;
+  if (req.body.discord_channel_id !== undefined) {
+    ch = str(req.body.discord_channel_id, 32) || null;
+    if (ch && !/^\d{5,25}$/.test(ch)) throw new HttpError(400, 'Invalid channel.');
+  }
+  run('UPDATE instances SET name = ?, short = ?, size = ?, discord_channel_id = ? WHERE id = ?', str(req.body.name, 60) || i.name, str(req.body.short, 10) ?? i.short, int(req.body.size) || i.size, ch, i.id);
   res.json(get('SELECT * FROM instances WHERE id = ?', i.id));
 });
 router.delete('/instances/:id', requireRole('admin'), (req, res) => {

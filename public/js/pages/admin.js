@@ -1,6 +1,7 @@
 import { state, api, can, loadMeta } from '../store.js';
 import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy } from '../ui.js';
 import { activityRow } from './dashboard.js';
+import { loadChannels, channelPicker } from '../components.js';
 import { navigate, rerenderShell } from '../app.js';
 
 export async function adminPage(view, section = 'settings') {
@@ -12,16 +13,16 @@ export async function adminPage(view, section = 'settings') {
     html`<a href="/admin${k === 'settings' ? '' : `/${k}`}" data-link class="${section === k ? 'on' : ''}">${l}</a>`)}</div>`;
   const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div></div>${tabs}`;
   if (section === 'specs') return specsSection(view, head);
-  if (section === 'instances') return instancesSection(view, head);
+  if (section === 'instances') return instancesSection(view, head, await loadChannels(true));
   if (section === 'activity') {
     const a = await api('/activity?limit=150');
     render(view, html`${head}<div class="card card-b stack" style="gap:12px">${a.map(activityRow)}</div>`);
     return;
   }
-  return settingsSection(view, head);
+  return settingsSection(view, head, await loadChannels(true));
 }
 
-function settingsSection(view, head) {
+function settingsSection(view, head, channels) {
   const s = state.meta.settings;
   render(view, html`${head}
     <div class="grid g-2">
@@ -34,8 +35,8 @@ function settingsSection(view, head) {
             <option value="open" ${s.registration === 'open' ? 'selected' : ''}>Open: anyone can join as member</option>
             <option value="approval" ${s.registration === 'approval' ? 'selected' : ''}>Approval: admins approve each one</option>
             <option value="closed" ${s.registration === 'closed' ? 'selected' : ''}>Invite only: invite links work, open sign-up is off</option></select></label>
-          <label class="field full">Default Discord channel ID<input name="discord_channel_id" value="${s.discord_channel_id || ''}" placeholder="e.g. 1234567890123456789" inputmode="numeric" />
-            <span class="hint">In Discord: Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID.</span></label>
+          <label class="field full">Default Discord channel${channelPicker('discord_channel_id', s.discord_channel_id, channels, 'None')}
+            <span class="hint">Used when neither the raid nor its instance picks a channel. Set per-raid-type channels under Raid instances.</span></label>
           <div class="full"><button class="btn primary">${icon('check')}Save settings</button></div>
         </div>
       </form>
@@ -110,18 +111,20 @@ async function specsSection(view, head) {
   };
 }
 
-function instancesSection(view, head) {
-  const reload = async () => { await loadMeta(); instancesSection(view, head); };
+function instancesSection(view, head, channels) {
+  const reload = async () => { await loadMeta(); instancesSection(view, head, channels); };
   render(view, html`${head}<div class="card"><div class="table-wrap"><table class="table">
-    <thead><tr><th>Instance</th><th>Short name</th><th>Size</th><th></th></tr></thead>
+    <thead><tr><th>Instance</th><th>Short name</th><th>Size</th>${state.meta.bot_enabled ? html`<th>Discord channel</th>` : ''}<th></th></tr></thead>
     <tbody>${state.meta.instances.map((i) => html`<tr data-iid="${i.id}">
       <td><input value="${i.name}" data-f="name" /></td><td><input value="${i.short || ''}" data-f="short" style="width:110px" /></td>
       <td><input type="number" min="5" max="40" value="${i.size}" data-f="size" style="width:90px" /></td>
+      ${state.meta.bot_enabled ? html`<td class="chan-cell">${channelPicker('discord_channel_id', i.discord_channel_id, channels, 'Site default')}</td>` : ''}
       <td><button class="btn sm icon ghost" data-del="${i.id}">${icon('trash')}</button></td></tr>`)}
       <tr><td><input id="n-name" placeholder="New instance name" /></td><td><input id="n-short" placeholder="Short" style="width:110px" /></td>
-        <td><input id="n-size" type="number" min="5" max="40" value="40" style="width:90px" /></td><td><button class="btn sm primary" id="n-add">${icon('plus')}Add</button></td></tr>
+        <td><input id="n-size" type="number" min="5" max="40" value="40" style="width:90px" /></td>${state.meta.bot_enabled ? html`<td></td>` : ''}<td><button class="btn sm primary" id="n-add">${icon('plus')}Add</button></td></tr>
     </tbody></table></div></div>`);
-  view.querySelectorAll('tr[data-iid] input').forEach((inp) => inp.onchange = async () => {
+  view.querySelectorAll('.chan-cell [name=discord_channel_id]').forEach((el) => { el.dataset.f = 'discord_channel_id'; });
+  view.querySelectorAll('tr[data-iid] input, tr[data-iid] select').forEach((inp) => inp.onchange = async () => {
     try { await api(`/instances/${inp.closest('tr').dataset.iid}`, { method: 'PATCH', body: { [inp.dataset.f]: inp.value } }); toast('Saved'); await loadMeta(); }
     catch (e) { toast(e.message, 'err'); }
   });

@@ -82,6 +82,8 @@ One Discord application handles both login and the bot.
 5. Set `BOT_API_TOKEN` to a random secret (`openssl rand -hex 32`), `DISCORD_GUILD_ID` to your server ID, and a default raid channel in `DISCORD_DEFAULT_CHANNEL_ID` (or later in Admin → Settings).
 6. `docker compose up -d`
 
+**Channels:** the bot lists every text channel it can post in, and the site offers them as dropdowns. Each raid posts to, in order: the channel picked on the raid (Edit raid), else its instance's channel (Admin → Raid instances, e.g. Onyxia → #ony-signups), else the default channel (Admin → Settings). Changing a raid's channel moves its post: the old message is deleted and it's reposted in the new channel.
+
 Then on any raid page, raid managers click **Post to Discord**. Members either sign in with Discord, or add characters straight from Discord with `/character add`, and sign up with the buttons. Members with a password account can link Discord from their profile page.
 
 To copy IDs in Discord: User Settings → Advanced → Developer Mode, then right-click a server or channel → Copy ID.

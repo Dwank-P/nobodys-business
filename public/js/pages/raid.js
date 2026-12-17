@@ -38,7 +38,9 @@ export async function raidPage(view, id) {
               <span>${icon('users')}${r.size}-man</span>
               <span>${icon('crown')}Led by ${r.creator_name || 'unknown'}${r.managers.length ? ` + ${r.managers.map((m) => m.display_name).join(', ')}` : ''}</span>
               ${statusBadge(r)}
-              ${r.discord_message_id ? html`<span class="badge blue">${icon('discord')}Posted to Discord</span>` : r.discord_post ? html`<span class="badge">${icon('discord')}Posting…</span>` : ''}
+              ${r.discord_message_id ? html`<span class="badge blue">${icon('discord')}${r.target_channel_id && r.discord_posted_channel_id && r.target_channel_id !== r.discord_posted_channel_id ? `Moving to #${r.target_channel_name || 'new channel'}…` : `Posted in #${r.posted_channel_name || 'Discord'}`}</span>`
+                : r.discord_post ? html`<span class="badge">${icon('discord')}Posting to #${r.target_channel_name || '…'}</span>`
+                : mgr && state.meta.bot_enabled && r.target_channel_name ? html`<span class="badge">${icon('discord')}Will post to #${r.target_channel_name}</span>` : ''}
             </div>
           </div>
           ${can('member') ? html`<div class="actions" style="margin-left:auto">

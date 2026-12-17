@@ -2,7 +2,7 @@
 // Internal API used by the Discord bot container. Authenticated with BOT_API_TOKEN.
 const crypto = require('node:crypto');
 const express = require('express');
-const { all, get, run, getSettings } = require('./db');
+const { all, get, run, tx, getSettings, raidChannel } = require('./db');
 const svc = require('./service');
 const armory = require('./armory');
 
@@ -29,11 +29,10 @@ router.get('/settings', (req, res) => {
 // Raids the bot should post or keep updated
 router.get('/raids/active', (req, res) => {
   const since = new Date(Date.now() - 12 * 3600e3).toISOString();
-  const defaultChannel = getSettings().discord_channel_id;
   const raids = all(`SELECT id FROM raids WHERE (discord_post = 1 OR discord_message_id IS NOT NULL) AND (starts_at >= ? OR updated_at >= datetime('now','-1 hour'))`, since);
   res.json(raids.map(({ id }) => {
     const r = svc.getRaid(id);
-    r.channel_id = r.discord_channel_id || defaultChannel || null;
+    r.channel_id = raidChannel(r);
     r.signups_open = svc.signupsOpen(r);
     return r;
   }));
@@ -44,9 +43,23 @@ router.get('/raids/upcoming', (req, res) => {
 });
 
 router.post('/raids/:id/message', (req, res) => {
-  run('UPDATE raids SET discord_message_id = ?, discord_channel_id = COALESCE(discord_channel_id, ?), discord_post = 1 WHERE id = ?',
-    req.body.message_id || null, req.body.channel_id || null, int(req.params.id));
+  run('UPDATE raids SET discord_message_id = ?, discord_posted_channel_id = ?, discord_post = 1 WHERE id = ?',
+    req.body.message_id || null, req.body.message_id ? (req.body.channel_id || null) : null, int(req.params.id));
   res.json({ ok: true });
+});
+
+// The bot reports the server's text channels so the site can offer a channel picker
+router.post('/channels', (req, res) => {
+  const list = Array.isArray(req.body.channels) ? req.body.channels.slice(0, 500) : [];
+  tx(() => {
+    run('DELETE FROM discord_channels');
+    for (const c of list) {
+      if (!/^\d{5,25}$/.test(String(c.id))) continue;
+      run('INSERT INTO discord_channels (id, name, category, position, can_post) VALUES (?,?,?,?,?)',
+        String(c.id), String(c.name || '').slice(0, 100), c.category ? String(c.category).slice(0, 100) : null, Number(c.position) || 0, c.can_post ? 1 : 0);
+    }
+  });
+  res.json({ ok: true, count: list.length });
 });
 
 router.get('/deletions', (req, res) => res.json(all('SELECT * FROM discord_deletions LIMIT 50')));

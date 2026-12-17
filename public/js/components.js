@@ -153,8 +153,31 @@ export function characterModal({ char = null, onSaved, forUserId, users } = {}) 
   });
 }
 
+// ---------- Discord channel picker ----------
+let channelCache = null;
+export async function loadChannels(force = false) {
+  if (!state.meta.bot_enabled) return [];
+  if (!channelCache || force) channelCache = await api('/discord/channels').catch(() => []);
+  return channelCache;
+}
+// Returns a <select> (or a plain ID box if the bot hasn't reported channels yet)
+export function channelPicker(name, selected, channels, emptyLabel) {
+  if (!channels.length) {
+    return html`<input name="${name}" value="${selected || ''}" placeholder="Channel ID (bot hasn't listed channels yet)" inputmode="numeric" />`;
+  }
+  const groups = new Map();
+  for (const c of channels) { const k = c.category || 'No category'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+  const known = channels.some((c) => c.id === selected);
+  return html`<select name="${name}">
+    <option value="">${emptyLabel}</option>
+    ${selected && !known ? html`<option value="${selected}" selected>Unknown channel (${selected})</option>` : ''}
+    ${[...groups.entries()].map(([g, list]) => html`<optgroup label="${g}">${list.map((c) => html`<option value="${c.id}" ${c.id === selected ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}${c.can_post ? '' : ' (bot has no access)'}</option>`)}</optgroup>`)}
+  </select>`;
+}
+
 // ---------- Raid create / edit modal ----------
-export function raidModal({ raid = null, onSaved } = {}) {
+export async function raidModal({ raid = null, onSaved } = {}) {
+  const channels = await loadChannels();
   const editing = !!raid;
   const inst = state.meta.instances;
   const def = new Date(); def.setDate(def.getDate() + ((3 - def.getDay() + 7) % 7 || 7)); def.setHours(20, 0, 0, 0);
@@ -183,7 +206,7 @@ export function raidModal({ raid = null, onSaved } = {}) {
         </div></div>
       <label class="field full">Description / notes<textarea name="description" placeholder="Consumables, strategy, loot rules, meeting point…">${r.description || ''}</textarea></label>
       ${state.meta.bot_enabled ? html`
-        <label class="field">Discord channel ID <span class="dim">(optional)</span><input name="discord_channel_id" value="${r.discord_channel_id || ''}" placeholder="Uses the default channel if empty" inputmode="numeric" /></label>
+        <label class="field">Discord channel${channelPicker('discord_channel_id', r.discord_channel_id, channels, 'Default for this raid instance')}</label>
         ${editing ? html`<div></div>` : html`<label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="post_to_discord" checked /> Post signup message to Discord</label>`}` : ''}
       ${editing ? html`<label class="field">Status<select name="status">${['open', 'locked', 'completed', 'cancelled'].map((s) => html`<option value="${s}" ${r.status === s ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`)}</select></label>`
         : html`<label class="field">Repeat weekly<select name="repeat_weeks">${[1, 2, 3, 4, 6, 8].map((n) => html`<option value="${n}">${n === 1 ? 'Just once' : `${n} weeks`}</option>`)}</select></label>`}
