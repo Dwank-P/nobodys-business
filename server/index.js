@@ -36,18 +36,42 @@ app.use('/api', require('./api'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
 const pub = path.join(__dirname, '..', 'public');
-// Code and styles must always be checked for a newer copy (cheap: unchanged files answer 304),
-// otherwise browsers and Cloudflare keep serving the old site for a while after an update.
+// Caching: code and styles are served under /v/<version>/..., where the version is a fingerprint of
+// every file in public/. Those addresses never change content, so browsers and Cloudflare keep them
+// for a year. An update changes the fingerprint, so the page asks for new addresses and fetches
+// fresh copies exactly once. Only the small index page is re-checked on each visit.
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+function fingerprint(dir) {
+  const h = crypto.createHash('sha1');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name)).forEach((e) => {
+    const f = path.join(d, e.name);
+    if (e.isDirectory()) walk(f); else if (/\.(js|css)$/.test(e.name)) { h.update(e.name); h.update(fs.readFileSync(f)); }
+  });
+  walk(dir);
+  return h.digest('hex').slice(0, 10);
+}
+const VERSION = fingerprint(pub);
+const indexHtml = fs.readFileSync(path.join(pub, 'index.html'), 'utf8')
+  .replace('href="/css/app.css"', `href="/v/${VERSION}/css/app.css"`)
+  .replace('src="/js/app.js"', `src="/v/${VERSION}/js/app.js"`);
+const staticPub = express.static(pub, { index: false, setHeaders: (res) => res.setHeader('Cache-Control', 'public, max-age=31536000, immutable') });
+app.use('/v/:ver', (req, res, next) => {
+  // an old version's address (a tab left open over an update) gets today's file, but isn't cached
+  if (req.params.ver !== VERSION) {
+    return express.static(pub, { index: false, setHeaders: (r) => r.setHeader('Cache-Control', 'no-cache') })(req, res, next);
+  }
+  return staticPub(req, res, next);
+});
+// Unversioned addresses (images, maps, the old paths): images a day, code re-checked each time
 app.use(express.static(pub, {
   index: false,
-  setHeaders: (res, file) => {
-    res.setHeader('Cache-Control', /\.(js|css|html|json)$/.test(file) ? 'no-cache' : 'public, max-age=86400');
-  },
+  setHeaders: (res, file) => res.setHeader('Cache-Control', /\.(js|css|html|json)$/.test(file) ? 'no-cache' : 'public, max-age=86400'),
 }));
 app.use('/uploads', express.static(live.UPLOAD_DIR, { maxAge: '7d', index: false, dotfiles: 'deny',
   // uploaded images (incl. SVG logos) can never run scripts
   setHeaders: (res) => { res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"); res.setHeader('X-Content-Type-Options', 'nosniff'); } }));
-app.get(/^\/(?!api\/).*/, (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'index.html')); });
+app.get(/^\/(?!api\/|v\/).*/, (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); });
 
 // Error handler
 // eslint-disable-next-line no-unused-vars
