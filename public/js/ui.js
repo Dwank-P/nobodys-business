@@ -188,3 +188,29 @@ export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); }
   catch { toast('Copy failed: select and copy manually', 'err'); }
 }
+
+// A user's picture, or their initials when they haven't uploaded one
+export const userAvatar = (u, cls = 'avatar') => (u?.avatar_url
+  ? raw(`<span class="${cls} has-img"><img src="${esc(u.avatar_url)}" alt="" loading="lazy" /></span>`)
+  : raw(`<span class="${cls}">${esc(initials(u?.display_name || '?'))}</span>`));
+
+// Shrinks a picture in the browser to a square of `box` pixels (cropped to fill), as WebP (PNG if WebP can't be made)
+export async function shrinkSquare(file, box = 128) {
+  const img = await new Promise((ok, bad) => {
+    const url = URL.createObjectURL(file); const im = new Image();
+    im.onload = () => ok(im); im.onerror = () => bad(new Error('That file is not a picture the browser can open'));
+    im.src = url;
+  });
+  const w = img.naturalWidth; const h = img.naturalHeight; const side = Math.min(w, h);
+  const c = document.createElement('canvas'); c.width = box; c.height = box;
+  const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, box, box);
+  URL.revokeObjectURL(img.src);
+  const toUrl = (type, q) => new Promise((ok) => c.toBlob((b) => {
+    if (!b) return ok(null);
+    const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b);
+  }, type, q));
+  let out = await toUrl('image/webp', 0.88);
+  if (!out || !out.startsWith('data:image/webp')) out = await toUrl('image/png');
+  return out;
+}

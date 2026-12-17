@@ -1,5 +1,5 @@
 import { state, api, loadMeta, can } from './store.js';
-import { html, render, icon, esc, initials, USER_ROLES, toast } from './ui.js';
+import { userAvatar, html, render, icon, esc, initials, USER_ROLES, toast } from './ui.js';
 import { dashboardPage } from './pages/dashboard.js';
 import { raidsPage } from './pages/raids.js';
 import { raidPage } from './pages/raid.js';
@@ -57,7 +57,7 @@ function shell() {
           ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
         </nav>
         <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
-          <div class="avatar">${initials(me.display_name)}</div>
+          ${userAvatar(me)}
           <div class="who"><b>${me.display_name}</b><span>${me.title ? `${me.title} · ` : ''}${r.label}</span></div>
         </a>
       </aside>

@@ -546,8 +546,9 @@ router.post('/backdrops', express.json({ limit: '9mb' }), (req, res) => {
 });
 // Site logo. The browser shrinks the picture first and sends two sizes:
 // JSON { data: logo (up to 256px), icon: tab icon (64px) } as data URLs, or { remove: true }
-function saveImage(dataUrl, prefix, maxBytes) {
+function saveImage(dataUrl, prefix, maxBytes, { svg = true } = {}) {
   const m = String(dataUrl || '').match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/);
+  if (m && m[1] === 'svg+xml' && !svg) throw new HttpError(400, 'Use a PNG, JPG or WebP picture.');
   if (!m) throw new HttpError(400, 'Upload a PNG, JPG, WebP or SVG image.');
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > maxBytes) throw new HttpError(413, `Image is too large (max ${Math.round(maxBytes / 1024)} KB after shrinking).`);
@@ -580,6 +581,15 @@ router.put('/site-logo', express.json({ limit: '3mb' }), (req, res) => {
   for (const f of old) if (/^(logo|icon)-[a-f0-9]+\.(png|jpg|webp|svg)$/.test(f)) fs.rm(path.join(UPLOAD_DIR, f), () => {});
   audit(req.user.id, 'settings.update', req.body.remove ? 'Logo reset' : 'Logo changed');
   res.json(logoUrls());
+});
+// Your own profile picture: JSON { data: "data:image/webp;base64,..." } (shrunk in the browser) or { remove: true }
+router.put('/me/avatar', express.json({ limit: '1mb' }), (req, res) => {
+  if (!req.user) throw new HttpError(401, 'Sign in first.');
+  const old = req.user.avatar_file;
+  const file = req.body.remove ? null : saveImage(req.body.data, `avatar-${req.user.id}`, 300 * 1024, { svg: false });
+  run('UPDATE users SET avatar_file = ? WHERE id = ?', file, req.user.id);
+  if (old && /^avatar-\d+-[a-f0-9]+\.(png|jpg|webp)$/.test(old)) fs.rm(path.join(UPLOAD_DIR, old), () => {});
+  res.json({ avatar_url: file ? `/uploads/${file}` : null });
 });
 router.delete('/backdrops/:id', (req, res) => {
   if (!req.user || !hasRole(req.user, 'raid_leader')) throw new HttpError(403, 'Not allowed.');

@@ -591,3 +591,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .guild-pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
 .guild-pick-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.02); color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .guild-pick-row:hover { border-color: var(--gold, #e2b866); }
+
+.avatar.has-img { padding: 0; overflow: hidden; background: none; }
+.avatar.has-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar.avatar-lg { width: 56px; height: 56px; font-size: 18px; }

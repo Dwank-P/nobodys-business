@@ -1,6 +1,6 @@
 import { state, api, can, loadMeta } from '../store.js';
 import { rerenderShell } from '../app.js';
-import { html, render, icon, USER_ROLES, relTime, toast, confirmDialog, modal, initials, copyText, busy } from '../ui.js';
+import { userAvatar, html, render, icon, USER_ROLES, relTime, toast, confirmDialog, modal, initials, copyText, busy } from '../ui.js';
 
 const ROLE_HELP = {
   owner: 'Runs the website: full control, including granting admin. Not an in-game rank.',
@@ -33,7 +33,7 @@ export async function membersPage(view) {
 
       ${can('admin') && pending.length ? html`<div class="card" style="margin-bottom:18px;border-color:rgba(240,173,78,.35)">
         <div class="card-h"><h3 class="grow">Waiting for approval</h3><span class="badge amber">${pending.length}</span></div>
-        <div class="card-b stack">${pending.map((u) => html`<div class="row"><div class="avatar">${initials(u.display_name)}</div><div style="flex:1"><b>${u.display_name}</b> <span class="dim small">@${u.username} · joined ${relTime(u.created_at)}</span></div>
+        <div class="card-b stack">${pending.map((u) => html`<div class="row">${userAvatar(u)}<div style="flex:1"><b>${u.display_name}</b> <span class="dim small">@${u.username} · joined ${relTime(u.created_at)}</span></div>
           <button class="btn sm primary" data-approve="${u.id}">${icon('check')}Approve</button><button class="btn sm danger" data-del="${u.id}">Reject</button></div>`)}</div></div>` : ''}
 
       ${can('admin') ? html`<div class="card" style="margin-bottom:18px">
@@ -70,7 +70,7 @@ export async function membersPage(view) {
           <tbody>${list.map((u) => {
             const opts = assignable(u);
             return html`<tr>
-              <td><span class="row"><span class="avatar">${initials(u.display_name)}</span><span><b>${u.display_name}</b><br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
+              <td><span class="row">${userAvatar(u)}<span><b>${u.display_name}</b><br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
               <td>${can('admin') ? html`<input class="title-input" data-title="${u.id}" value="${u.title || ''}" placeholder="e.g. Guild Master" maxlength="32" list="title-suggest" />`
                 : u.title ? html`<span class="badge gold">${icon('crown', 'role-ic')}${u.title}</span>` : html`<span class="dim">—</span>`}</td>
               <td>${opts.length ? html`<select data-role="${u.id}" style="width:auto;padding:6px 10px">${opts.map((r) => html`<option value="${r}" ${u.role === r ? 'selected' : ''}>${USER_ROLES[r].label}</option>`)}</select>`

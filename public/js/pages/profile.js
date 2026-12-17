@@ -1,5 +1,5 @@
 import { state, api, loadMeta } from '../store.js';
-import { html, render, icon, toast, busy, formData, copyText, USER_ROLES } from '../ui.js';
+import { shrinkSquare, userAvatar, html, render, icon, toast, busy, formData, copyText, USER_ROLES } from '../ui.js';
 import { rerenderShell } from '../app.js';
 
 export async function profilePage(view) {
@@ -26,6 +26,11 @@ export async function profilePage(view) {
       <form class="card" id="pf">
         <div class="card-h"><h3 class="grow">Account</h3></div>
         <div class="card-b form-grid">
+          <div class="field full">Picture
+            <div class="row" style="gap:12px;margin-top:6px">${userAvatar(me, 'avatar avatar-lg')}
+              <label class="btn sm">${icon('upload')}Upload picture<input type="file" id="avfile" accept="image/png,image/jpeg,image/webp,image/gif" hidden /></label>
+              ${me.avatar_url ? html`<button type="button" class="btn sm ghost" id="avremove">Remove</button>` : ''}
+              <span class="hint">Any size; it's cropped to a square and shrunk.</span></div></div>
           <label class="field full">Display name<input name="display_name" value="${me.display_name}" maxlength="48" /></label>
           ${me.username ? html`<label class="field">Current password<input name="current_password" type="password" autocomplete="current-password" /></label>
           <label class="field">New password<input name="new_password" type="password" autocomplete="new-password" minlength="8" /></label>` : html`<div class="full small muted">You sign in with Discord, so there is no password to manage.</div>`}
@@ -33,6 +38,17 @@ export async function profilePage(view) {
         </div>
       </form>
     </div>`);
+  const setAvatar = async (body) => {
+    try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Picture removed' : 'Picture updated'); rerenderShell(); }
+    catch (err) { toast(err.message, 'err'); }
+  };
+  view.querySelector('#avfile').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) return toast('That file is over 25 MB', 'err');
+    try { await setAvatar({ data: await shrinkSquare(file, 128) }); } catch (err) { toast(err.message, 'err'); }
+  };
+  view.querySelector('#avremove')?.addEventListener('click', () => setAvatar({ remove: true }));
 
   view.querySelector('#gen')?.addEventListener('click', async (e) => {
     busy(e.currentTarget);
