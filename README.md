@@ -35,6 +35,20 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - Raids preloaded for WoW: Forever: **Onyxia's Lair (40)**, **Barrow Deeps (10)**, **Hyjal Summit (20)**. Admins can add more in Admin → Raid instances.
 - Activity log, dark UI with class colours, works on mobile.
 
+
+### Raid night and gear sims
+Each raid has a **Raid night** tab: its bosses in order, each with the officer notes, your own notes, the strategy board
+(*Plan on map*) and the loot, matched to the specs in the raid. Raid leaders get a **Sim for raid** button on loot that
+someone's spec has on a BiS list. For each of those players the site sims their current armory gear and talents, then
+again with the item swapped in (rings, trinkets and one-handers try both slots), on the site's own built-in WoWSims
+server, with the same random seed both times. It shows the DPS change and % (threat per second for tanks).
+
+Each spec starts from the setup WoWSims' own sim page uses (rotation, buffs, consumables, fight), captured from
+its preset builds (Affliction, Destruction, BM, MM, Arcane, Fire…) into `server/sim-defaults/`. WoWSims Forever only
+has gear planners for healers, so healers can't be simmed yet. To refresh the captured setups after a big WoWSims change:
+`python3 scripts/capture-sim-requests.py http://localhost:3333 /tmp/simcaps` against a running `wowsimforever`, then
+`node scripts/decode-sim-requests.js /tmp/simcaps <version>`.
+
 ## Deploy with Portainer (prebuilt image)
 
 Every push to `main` builds `ghcr.io/dwank-p/nobodys-business:latest` (amd64 and arm64) with GitHub Actions.

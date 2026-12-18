@@ -4,7 +4,7 @@
 //  - Best-in-slot rankings per spec from wowtbc.gg (sim-ranked list per slot, rank 1 = BiS), falling back to Wowhead's
 //    BiS guide tiers, every 24 hours
 // New bosses that appear in the data are added automatically; bosses an officer deleted stay deleted.
-const { db, all, get, run, tx, getSettings, setSetting, audit } = require('./db');
+const { db, all, get, run, tx, getSettings, setSetting, audit, DATA_DIR } = require('./db');
 
 const WOWSIMS_DB = 'https://raw.githubusercontent.com/wowsims/forever/master/assets/database/db.json';
 const UA = 'Mozilla/5.0 (compatible; NobodysBusinessRaidSite/1.0; guild raid planner)';
@@ -25,7 +25,8 @@ async function syncGameData({ force = false } = {}) {
   try {
     const headers = { 'User-Agent': UA };
     const etag = getSettings().wowsims_db_etag;
-    if (etag && !force) headers['If-None-Match'] = etag;
+    // (no saved copy of the full file yet, e.g. after an update: download it again)
+    if (etag && !force && require('node:fs').existsSync(require('node:path').join(DATA_DIR, 'wowsims-db.json'))) headers['If-None-Match'] = etag;
     const res = await fetch(WOWSIMS_DB, { headers, signal: AbortSignal.timeout(60e3) });
     if (res.status === 304) {
       state.game = { ...state.game, state: 'ok', checked_at: new Date().toISOString(), note: 'No changes since last time' };
@@ -34,8 +35,11 @@ async function syncGameData({ force = false } = {}) {
       return state.game;
     }
     if (!res.ok) throw new Error(`WoWSims data download failed (HTTP ${res.status})`);
-    const data = await res.json();
+    const text = await res.text();
+    const data = JSON.parse(text);
     if (!Array.isArray(data.items) || !Array.isArray(data.npcs)) throw new Error('WoWSims data had an unexpected format');
+    // keep the whole file too: the raid gear sims send the sim each item's full data
+    require('node:fs').writeFileSync(require('node:path').join(DATA_DIR, 'wowsims-db.json'), text);
 
     tx(() => {
       run('DELETE FROM wow_items'); run('DELETE FROM wow_npcs'); run('DELETE FROM item_drops');

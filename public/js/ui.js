@@ -53,6 +53,7 @@ const P = {
   map: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
   crown: '<path d="m3 8 4.5 4L12 5l4.5 7L21 8l-2 11H5z"/>',
   bench: '<path d="M3 10h18M5 10v8M19 10v8M3 14h18"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',

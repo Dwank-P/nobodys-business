@@ -1,0 +1,1311 @@
+syntax = "proto3";
+package proto;
+
+option go_package = "./proto";
+
+import "buffs.proto";
+import "common.proto";
+import "apl.proto";
+import "db.proto";
+import "spell.proto";
+import "druid.proto";
+import "hunter.proto";
+import "mage.proto";
+import "paladin.proto";
+import "priest.proto";
+import "rogue.proto";
+import "shaman.proto";
+import "warlock.proto";
+import "warrior.proto";
+
+// NextIndex: 62
+message Player {
+	// Proto version at the time Player were saved.
+	// A "breaking change" here is defined as anything that will break saved
+	// browser data or old sim links; the version need not be incremented if
+	// you simply append a new rarely-used PseudoStat to the end of the
+	// array, for example.
+	int32 api_version = 54;
+	// Label used for logging.
+	string name = 51;
+
+	Race race = 1;
+	Class class = 2;
+
+	EquipmentSpec equipment = 3;
+
+	ConsumesSpec consumables = 4;
+
+	UnitStats bonus_stats = 5;
+
+	bool enable_item_swap = 6;
+	ItemSwap item_swap = 7;
+
+	IndividualBuffs buffs = 8;
+
+	oneof spec {
+		BalanceDruid balance_druid = 12;
+		FeralCatDruid feral_cat_druid = 13;
+		FeralBearDruid feral_bear_druid = 53;
+		RestorationDruid restoration_druid = 14;
+
+		Hunter hunter = 17;
+
+		Mage mage = 20;
+
+		HolyPaladin holy_paladin = 21;
+		ProtectionPaladin protection_paladin = 22;
+		RetributionPaladin retribution_paladin = 23;
+
+		DpsPriest dps_priest = 24;
+		HealerPriest healer_priest = 55;
+
+		Rogue rogue = 29;
+
+		ElementalShaman elemental_shaman = 30;
+		EnhancementShaman enhancement_shaman = 31;
+		RestorationShaman restoration_shaman = 32;
+
+		Warlock warlock = 35;
+
+		DpsWarrior dps_warrior = 37;
+		ProtectionWarrior protection_warrior = 38;
+	}
+
+	// Talents in wowhead format, e.g. '000000'
+	string talents_string = 39;
+	Profession profession1 = 41;
+	Profession profession2 = 42;
+	// Skill in profession1 and profession2; 0 means the maximum.
+	int32 prof1_rank = 59;
+	int32 prof2_rank = 60;
+	Cooldowns cooldowns = 43;
+
+	APLRotation rotation = 44;
+
+	// TODO: Move most of the remaining fields into a 'MiscellaneousPlayerOptions' message.
+	// This will remove a lot of the boilerplate code in the UI for each new field.
+
+	int32 reaction_time_ms = 45;
+	// Above reaction_time_ms, each reaction the player makes is drawn evenly between the two.
+	int32 reaction_time_max_ms = 62;
+	int32 channel_clip_delay_ms = 46;
+	// Above channel_clip_delay_ms, each channel draws its clip delay evenly between the two when it starts.
+	int32 channel_clip_delay_max_ms = 63;
+	bool in_front_of_target = 47;
+	double distance_from_target = 48;
+	double dark_intent_uptime = 52;
+	bool challenge_mode = 58;
+	// A weapon skill missing from the list is at the maximum for the player's level.
+	repeated WeaponSkillValue weapon_skills = 61;
+
+	HealingModel healing_model = 49;
+
+	// Items/enchants/etc to include in the database.
+	SimDatabase database = 50;
+}
+
+message Party {
+	repeated Player players = 1;
+
+	PartyBuffs buffs = 2;
+}
+
+message Raid {
+	repeated Party parties = 1;
+
+	// The number of parties in the raid who participate in the sim, e.g.
+	// 10-man vs 25-man raids. The remaining parties are unused but can hold
+	// bench players.
+	//
+	// If this value is 0, all parties are included.
+	int32 num_active_parties = 2;
+
+	RaidBuffs buffs = 7;
+
+	// Extra debuffs provided by buff bots in this raid.
+	// This is also used for debuffs in the individual sims.
+	Debuffs debuffs = 5;
+
+	// Players who will be tanking mobs.
+	repeated UnitReference tanks = 4;
+
+	// Staggers Stormstrike casts across Enhance Shaman to maximize charge usage.
+	bool stagger_stormstrikes = 3;
+
+	// Extra fake players to add. Currently only used by healing sims.
+	int32 target_dummies = 6;
+}
+
+message SimOptions {
+	SimPrecision precision = 10; // Set, the run is Target ±; unset, it runs iterations.
+	int32 iterations = 1;
+	int64 random_seed = 2;
+	bool debug = 3; // Enables debug logging.
+	bool debug_first_iteration = 6;
+	bool is_test = 5; // Only used internally.
+	bool save_all_values = 7; // Only used internally.
+	bool interactive = 8; // Enables interactive mode.
+	bool use_labeled_rands = 9; // Use test level RNG.
+}
+
+enum PrecisionMetric {
+	PrecisionMetricDps = 0;
+	PrecisionMetricHps = 1;
+	PrecisionMetricTps = 2;
+	PrecisionMetricDtps = 3;
+	PrecisionMetricTmi = 4;
+}
+
+// A Target ± run: it runs in blocks until the metric's 95% ± is at most target_error_pct of its mean, or to its cap.
+message SimPrecision {
+	double target_error_pct = 1; // In percent of the mean; a run with one of 0 or below, or one that is not a number, ends with an error.
+	PrecisionMetric metric = 2; // The single sim's stop. Batch ranks on raid DPS whatever it names.
+	int32 max_iteration_multiplier = 3; // Caps the run at this many thousand iterations; 0 leaves the cap to SimOptions.iterations, and that at 0 or below means no cap.
+}
+
+message MetricSums {
+	int32 n = 1;
+	double sum = 2;
+	double sum_sq = 3;
+}
+
+message RoundBlock {
+	int32 lane = 1;
+	// The first player's dps, hps, threat, dtps, tmi and chance_of_death; nothing else is read. The single sim's rule
+	// reads a metric's avg and aggregator_data, the stat weights and stat sweep rules each metric's all_values.
+	UnitMetrics player = 2;
+	ErrorOutcome error = 3;
+}
+
+// Exactly one of sim, weights and sweep is set.
+message RoundRule {
+	int32 max_iterations = 1; // Per lane.
+	SimPrecision sim = 2;
+	StatWeightsRule weights = 3;
+	StatSweepRule sweep = 4;
+}
+
+// What the stat sweep rule is built from: one stat's steps as lanes, lane 0 the step of change 0, then the steps above
+// it going up, then the steps below it going down.
+message StatSweepRule {
+	PrecisionMetric metric = 1; // The metric whose 90% ± a lane stops on.
+	double target_ci = 2; // Above 0, a lane leaves once it has 1,000 iterations and its metric's 90% ± is at most this, in the metric's unit; otherwise every lane runs max_iterations.
+	int32 lanes = 3;
+	int32 upward_lanes = 4; // Lane 0 and the steps above it, the lanes the capped step is looked for in.
+}
+
+// What the stat weights rule is built from. Lane 0 is the baseline, then each stat in order adds its lane below the
+// baseline when its mod_low is not 0, then its lane above.
+message StatWeightsRule {
+	StatWeightsTarget target = 1; // Unset, every lane runs max_iterations; deciding a round refuses one with an ep_ci of 0 or below.
+	Stat ep_reference_stat = 2;
+	Stat hps_reference_stat = 3;
+	repeated StatWeightsStatData stats = 4;
+	int32 floor_iterations = 5; // Per lane: with a target, no lane leaves before it but at the cap.
+}
+
+// A rule's state after a round. Only Go writes and reads it.
+message RoundState {
+	int32 rounds = 1;
+	MetricSums metric_sums = 2;
+	// The stat weights rule's, by lane, lane 0 first.
+	repeated StatWeightsLaneState weight_lanes = 3;
+	repeated int32 done_stats = 4; // The stats whose lanes have left, ascending.
+	bool refs_done = 5;
+	int32 iterations = 6; // The baseline's.
+	int32 death_iterations = 7; // The iterations of the rounds whose deaths count.
+	repeated StatSweepLaneState sweep_lanes = 8; // The stat sweep rule's, by lane, lane 0 first.
+	repeated StatWeightsTargetMetric dropped_metrics = 9; // The stat weights rule's targeted metrics whose reference weight could not be told from 0, in the order they left the target.
+}
+
+message StatWeightsLaneState {
+	repeated MetricSums pairs = 1; // The paired differences to the baseline in DPS, HPS, TPS, DTPS and TMI; none for lane 0.
+	int32 deaths = 2;
+}
+
+message StatSweepLaneState {
+	repeated MetricSums metrics = 1; // DPS, HPS, TPS, DTPS and TMI over every iteration the lane ran, one value at a time.
+	bool left = 2;
+	bool dropped = 3; // Left above the capped step, with no result.
+	bool capped = 4; // The capped step.
+}
+
+// One round for the rule: block `round` of every lane in live, in the same order.
+message RoundDecideRequest {
+	RoundRule rule = 1;
+	RoundState state = 2; // Unset before round 0.
+	int32 round = 3;
+	repeated int32 live = 4;
+	repeated RoundBlock blocks = 5;
+}
+
+message RoundDecideResult {
+	RoundState state = 1;
+	repeated int32 leave = 2;
+	bool end = 3;
+	int64 projected_iterations = 4; // The progress bar's total, every lane together.
+	double precision_error = 5; // The ± the rule stops on after this round, in the rule's unit: the single sim's, or the widest among the stats or lanes the round decided.
+	ErrorOutcome error = 6;
+	StatWeightsCalcRequest weights_calc = 7; // The stat weights rule's, set in the round that ends the run.
+	StatSweepResult sweep = 8; // The stat sweep rule's, every lane that has left by this round.
+	repeated StatWeightsStatProgress weight_stats = 9; // The stat weights rule's, every stat after this round.
+}
+
+// A stat of a running stat weights run.
+message StatWeightsStatProgress {
+	int32 unit_stat = 1; // As StatWeightsStatData.unit_stat.
+	double progress = 2; // How far it is toward leaving, 0 to 1: the iterations per side it ran over those the rule expects it to reach, with the floor and the wait for the reference stats, or over the count of a run with no target; 0 before the first round, 1 once done.
+	bool done = 3; // Its lanes have left the run.
+}
+
+// The request with its presims run and their outcomes written into the player configs, or the presim's error.
+message PresimResolveResult {
+	RaidSimRequest request = 1;
+	ErrorOutcome error = 2;
+	bool has_presim = 3; // A presim ran.
+}
+
+// The aggregated results from all uses of a particular action.
+message ActionMetrics {
+	ActionID id = 1;
+
+	// True if a melee action, false if a spell action.
+	bool is_melee = 2;
+
+	// Metrics for this action for each target.
+	// Note that some spells are untargeted, these will always have a single
+	// element in this array.
+	repeated TargetedActionMetrics targets = 3;
+
+	int32 spell_school = 4;
+
+	// True if action is applied/cast as a result of another action
+	bool is_passive = 5;
+
+	// For a proc spell registered once per source, the spell or item that source is. Unset for every other action.
+	ActionID source_id = 6;
+}
+
+// Metrics for a specific action, when cast at a particular target.
+message TargetedActionMetrics {
+	// Raid/Target Index of the unit these metrics are targeted at.
+	int32 unit_index = 1;
+
+	// # of times this action was used by the agent.
+	int32 casts = 2;
+
+	// # of times this action hit a target. For cleave spells this can be larger than casts.
+	int32 hits = 3;
+
+	// # of times this action resisted hit a target.
+	int32 resisted_hits = 27;
+
+	// # of times this action hit a target for more damage through Spell Piercing.
+	int32 pierced_hits = 41;
+
+	// # of times this action was a critical strike.
+	int32 crits = 4;
+
+	// # of times this action resisted crit a target.
+	int32 resisted_crits = 28;
+
+	// # of times this action crit a target for more damage through Spell Piercing.
+	int32 pierced_crits = 42;
+
+	// # of times this action ticked on a target.
+	int32 ticks = 5;
+
+	// # of times this action resisted ticked a target.
+	int32 resisted_ticks = 29;
+
+	// # of times this action ticked a target for more damage through Spell Piercing.
+	int32 pierced_ticks = 43;
+
+	// # of times this action was a critical tick on a target.
+	int32 crit_ticks = 6;
+
+	// # of times this action was a resisted critical tick on a target.
+	int32 resisted_crit_ticks = 30;
+
+	// # of times this action was a critical tick on a target for more damage through Spell Piercing.
+	int32 pierced_crit_ticks = 44;
+
+	// # of times this action was a Miss.
+	int32 misses = 7;
+
+	// # of times a tick of this action rolled a Miss. Only ticks that roll their own hit count here; a DoT whose
+	// hit rolls once on its cast keeps that miss in misses.
+	int32 tick_misses = 39;
+
+	// # of times this action was a Dodge.
+	int32 dodges = 8;
+
+	// # of times this action was a Parry.
+	int32 parries = 9;
+
+	// # of times this action was a Block.
+	int32 blocks = 10;
+
+	// # of times this action was a Critical Block.
+	int32 blocked_crits = 11;
+
+	// # of times this action was a Glance.
+	int32 glances = 12;
+
+	// # of times this action was a Glancing Block.
+	int32 glance_blocks = 13;
+
+	// # of times this action was a Crush.
+	int32 crushes = 36;
+
+	// Total damage done to this target by this action.
+	double damage = 14;
+
+	// Total resisted damage done to this target by this action.
+	double resisted_damage = 31;
+
+	// Total damage done to this target by this action through Spell Piercing.
+	double pierced_damage = 45;
+
+	// Total critical damage done to this target by this action.
+	double crit_damage = 15;
+
+	// Total resisted critical damage done to this target by this action.
+	double resisted_crit_damage = 32;
+
+	// Total critical damage done to this target by this action through Spell Piercing.
+	double pierced_crit_damage = 46;
+
+	// Total tick damage done to this target by this action.
+	double tick_damage = 16;
+
+	// Total resisted tick damage done to this target by this action.
+	double resisted_tick_damage = 33;
+
+	// Total tick damage done to this target by this action through Spell Piercing.
+	double pierced_tick_damage = 47;
+
+	// Total critical tick damage done to this target by this action.
+	double crit_tick_damage = 17;
+
+	// Total resisted critical tick damage done to this target by this action.
+	double resisted_crit_tick_damage = 34;
+
+	// Total critical tick damage done to this target by this action through Spell Piercing.
+	double pierced_crit_tick_damage = 48;
+
+	// Total glancing damage done to this target by this action.
+	double glance_damage = 18;
+
+	// Total glancing block damage done to this target by this action.
+	double glance_block_damage = 19;
+
+	// Total crushing damage done to this target by this action.
+	double crush_damage = 35;
+
+	// Total block damage done to this target by this action.
+	double block_damage = 20;
+
+	// Total critical block damage done to this target by this action.
+	double blocked_crit_damage = 21;
+
+	// Total threat done to this target by this action.
+	double threat = 22;
+
+	// Total healing done to this target by this action.
+	double healing = 23;
+
+	// Total critical healing done to this target by this action.
+	double crit_healing = 24;
+
+	// Total shielding done to this target by this action.
+	double shielding = 25;
+
+	// Total time spent casting this action, in milliseconds, either from hard casts, GCD, or channeling.
+	double cast_time_ms = 26;
+
+	// Per-value avg, stdev, min and max of each outcome this action landed on this target, keyed by HitKind.
+	// Only kinds with at least one value are present; hist and all_values stay empty.
+	map<int32, DistributionMetrics> ranges = 37;
+
+	// Values a class or spec records on this action, one entry per key.
+	repeated CustomActionMetric custom_metrics = 38;
+
+	// # of times the rotation or a major cooldown pressed this action on this target, so procs, swings and
+	// spells cast by other spells never count. A cleave counts once, on the target it was pressed on.
+	int32 manual_casts = 40;
+}
+
+// The outcome a range in TargetedActionMetrics.ranges covers. The resisted kinds are partial resists; the pierced kinds are hits Spell Piercing raised.
+enum HitKind {
+	HitKindHit = 0;
+	HitKindResistedHit = 1;
+	HitKindCrit = 2;
+	HitKindResistedCrit = 3;
+	HitKindTick = 4;
+	HitKindResistedTick = 5;
+	HitKindCritTick = 6;
+	HitKindResistedCritTick = 7;
+	HitKindGlance = 8;
+	HitKindBlock = 9;
+	HitKindBlockedCrit = 10;
+	HitKindCrush = 11;
+	HitKindHeal = 12;
+	HitKindCritHeal = 13;
+	HitKindHealTick = 14;
+	HitKindCritHealTick = 15;
+	HitKindShield = 16;
+	HitKindPiercedHit = 17;
+	HitKindPiercedCrit = 18;
+	HitKindPiercedTick = 19;
+	HitKindPiercedCritTick = 20;
+}
+
+message CustomActionMetric {
+	// Names the label under results_tab.details.custom_metrics in the locale files.
+	string key = 1;
+	DistributionMetrics range = 2;
+}
+
+message AggregatorData {
+	int32 n = 1;
+	double sumSq = 2;
+}
+
+message AuraMetrics {
+	ActionID id = 1;
+
+	double uptime_seconds_avg = 2;
+	double uptime_seconds_stdev = 3;
+
+	double procs_avg = 4;
+
+	AggregatorData aggregator_data = 5;
+}
+
+message ResourceMetrics {
+	ActionID id = 1;
+
+	ResourceType type = 2;
+
+	// # of times this action was used by the agent.
+	int32 events = 3;
+
+	// Total resource gain from this action. Will be negative for spend actions.
+	double gain = 4;
+
+	// Like gain, but doesn't include gains over resource cap.
+	double actual_gain = 5;
+}
+
+message DistributionMetrics {
+	double avg     = 1;
+	double stdev   = 2;
+	double max     = 3;
+	int64 max_seed = 5;
+	double min     = 6;
+	int64 min_seed = 7;
+	map<int32, int32> hist = 4;
+	repeated double all_values = 8;
+	AggregatorData aggregator_data = 9;
+}
+
+// All the results for a single Unit (player, target, or pet).
+message UnitMetrics {
+	string name = 9;
+	int32 unit_index = 13;
+
+	DistributionMetrics dps = 1;
+	DistributionMetrics threat = 8;
+	DistributionMetrics dtps = 11;
+	DistributionMetrics tmi = 16;
+	DistributionMetrics hps = 14;
+	DistributionMetrics tto = 15; // Time To OOM, in seconds.
+
+	// average seconds spent oom per iteration
+	double seconds_oom_avg = 3;
+
+	// Chance (0-1) representing probability of death. Used for tank sims.
+	double chance_of_death = 12;
+       repeated int64 death_seeds = 2;
+
+	repeated ActionMetrics actions = 5;
+	repeated AuraMetrics auras = 6;
+	repeated ResourceMetrics resources = 10;
+
+	repeated UnitMetrics pets = 7;
+
+	int32 summon_item_id = 17; // The item that summons a pet, whose icon the results show it with; 0 for any other unit.
+}
+
+// Results for a whole raid.
+message PartyMetrics {
+	DistributionMetrics dps = 1;
+	DistributionMetrics hps = 3;
+
+	repeated UnitMetrics players = 2;
+}
+
+// Results for a whole raid.
+message RaidMetrics {
+	DistributionMetrics dps = 1;
+	DistributionMetrics hps = 3;
+
+	repeated PartyMetrics parties = 2;
+}
+
+message EncounterMetrics {
+	repeated UnitMetrics targets = 1;
+}
+
+enum SimType {
+	SimTypeUnknown = 0;
+	SimTypeIndividual = 1;
+	SimTypeRaid = 2;
+}
+
+enum ErrorOutcomeType {
+	ErrorOutcomeError = 0;
+	ErrorOutcomeAborted = 1;
+}
+
+message ErrorOutcome {
+	ErrorOutcomeType type = 1; // ErrorOutcomeError by default
+	string message = 2;
+}
+
+// RPC RaidSim
+message RaidSimRequest {
+	string request_id = 5;
+	Raid raid = 1;
+	Encounter encounter = 2;
+	SimOptions sim_options = 3;
+	SimType type = 4;
+}
+
+// Result from running the raid sim.
+message RaidSimResult {
+	RaidMetrics raid_metrics = 1;
+	EncounterMetrics encounter_metrics = 2;
+
+	string logs = 3;
+
+	// Needed for displaying the timeline properly when the duration +/- option
+	// is used.
+	double first_iteration_duration = 4;
+	double avg_iteration_duration = 6;
+
+	ErrorOutcome error = 5;
+
+	int32 iterations_done = 7;
+
+	double error_pct = 8; // The 95% ± a Target ± run reached, in percent of the mean.
+}
+
+// A single sim's blocks combined in the browser as their rounds are decided: one wasm worker holds the run's combiner
+// as a session, and every call of the run goes to it. Close answers with the combined RaidSimResult.
+message RaidSimResultCombinationOpenRequest {
+	bool debug = 1;
+	string session = 2; // The page chooses the id, which no open session of the worker holds.
+}
+message RaidSimResultCombinationOpenResult {
+	ErrorOutcome error = 1; // The session is not open.
+}
+message RaidSimResultCombinationAddRequest {
+	string session = 1;
+	RaidSimResult result = 2; // The next block, in block order.
+}
+message RaidSimResultCombinationAddResult {
+	ErrorOutcome error = 1; // Ends the run; the session is closed.
+}
+message RaidSimResultCombinationCloseRequest {
+	string session = 1;
+	bool drop = 2; // Ends the session without its result, for a run that ends early.
+}
+
+// RPC BulkSim
+enum BulkRankingStep {
+	BulkRankingStepUnknown = 0;
+	BulkRankingStepError = 1;
+	reserved 2, 3, 4, 5;
+	reserved "BulkSimStageReforge", "BulkSimStageLow", "BulkSimStageMedium", "BulkSimStageHigh";
+	// Batch sends Narrow, then Sort.
+	BulkRankingStepSort = 6;
+	BulkRankingStepComplete = 7;
+	BulkRankingStepNarrow = 8; // Candidates outside the shown rows still run.
+}
+
+message BulkSimRequest {
+	string request_id = 1;
+	RaidSimRequest base_request = 2;
+	repeated BulkGearCandidate candidates = 3;
+	// Ranks and returns every candidate, generated ones too; top_results is not read then.
+	bool all_results = 4;
+	// 0 ranks the sim's default top results.
+	int32 top_results = 5;
+	reserved 6;
+	reserved "high_stage_iterations";
+	reserved 7;
+	reserved "reforge_request";
+	BulkSettings bulk_settings = 8;
+}
+
+// RPC ReforgeOptimize
+message ReforgeOptimizeRequest {
+	string request_id = 1;
+	reserved 2;
+	reserved "mode";
+	Raid raid = 3;
+	UnitStats pre_cap_ep_weights = 4;
+	UnitStats undershoot_caps = 5;
+	ReforgeSettings settings = 6;
+	repeated StatCapConfig soft_caps = 7;
+	reserved 8;
+	reserved "gem_options";
+	bool debug = 9;
+	// The static enchants the optimizer may put on each slot. A slot not listed keeps its enchant.
+	repeated BulkEnchantSlotOptions enchant_options = 10;
+	// The hit, crit and haste channel percents the spec shows. A channel percent the weights leave at 0 falls back to
+	// its rating's weight only where listed, or where none of that rating's channels is.
+	repeated PseudoStat ep_channels = 11;
+}
+
+message ReforgeOptimizeResult {
+	EquipmentSpec optimized_gear = 1;
+	reserved 2;
+	reserved "optimized_player_stats";
+	double score = 3;
+	int32 passes_done = 4;
+	ErrorOutcome error = 5;
+}
+
+message ReforgeSettings {
+	bool use_custom_ep_values = 1;
+	bool use_soft_cap_breakpoints = 2;
+	bool freeze_item_slots = 3;
+	repeated ItemSlot frozen_item_slots = 4;
+	UnitStats stat_caps = 5;
+	UnitStats breakpoint_limits = 6;
+	reserved 7, 8, 9;
+	reserved "max_gem_phase", "max_gem_quality", "disable_unique_gems";
+	// The stats the spec's EP covers, sent by the UI. Go does not read it.
+	repeated Stat ep_stats = 10;
+	// The UI builds enchant_options from the checked enchant presets instead of every usable enchant.
+	bool use_enchant_presets = 11;
+}
+
+message StatCapConfig {
+	UIStat unit_stat = 1;
+
+	// Breakpoint values in ascending order
+	repeated double breakpoints = 2;
+
+	// Should be either TypeSoftCap or TypeThreshold currently
+	StatCapType cap_type = 3;
+
+	// postCapEPs[i] is the stat weight value when between breakpoints[i]
+	// and breakpoints[i+1]. Used only for TypeSoftCap and ignored for
+	// TypeThreshold.
+	repeated double post_cap_EPs = 4;
+}
+
+// Represents a single attribute that is either a Stat or a PseudoStat.
+// Currently used only within the StatCapConfig UI message for configuring Haste
+// caps, and is therefore not versioned, since this message is not imported or
+// exported from local storage or links.
+message UIStat {
+	// Proto version at the time these stats were saved. If you make any
+	// breaking changes to the size, ordering, or interpretation of the
+	// stats or pseudoStats arrays, then make sure to increment the
+	// current_version_number option in the ProtoVersion message at the top
+	// of this file.
+	// A "breaking change" here is defined as anything that will break saved
+	// browser data or old sim links; the version need not be incremented if
+	// you simply append a new rarely-used PseudoStat to the end of the
+	// array, for example.
+	int32 api_version = 3;
+
+	// Uniquely identifies the attribute
+	oneof unit_stat {
+		Stat stat = 1;
+		PseudoStat pseudo_stat = 2;
+	}
+}
+
+enum StatCapType {
+	TypeUnknown = 0;
+
+	// Unused currently, but may be able to combine hard cap + soft cap
+	// configuration in the future.
+	TypeHardCap = 1;
+
+	// Used for stats that exhibit significant EP changes after particular
+	// breakpoint values, but where the post-cap EP remains non-zero.
+	// Examples include Spell Haste for Demonology Warlocks and Expertise
+	// for tanks.
+	TypeSoftCap = 2;
+
+	// Used for stats that exhibit discontinuities in value at discrete
+	// thresholds due to in-game rounding effects etc., but where the
+	// average value of the stat from one breakpoint to the next does not
+	// vary significantly.
+	TypeThreshold = 3;
+}
+
+message AbortRequest {
+	string request_id = 1; // The request that should be aborted.
+}
+
+message AbortResponse {
+	string request_id = 1;
+	bool was_triggered = 2; // Id was known and abort signal was triggered.
+}
+
+// RPC ComputeStats
+message ComputeStatsRequest {
+	Raid raid = 1;
+	Encounter encounter = 2;
+	bool skip_rotation = 3; // Skip APL rotation init and attack-table setup. Faster; suitable for stat-only reads.
+}
+// The submenu an aura or spell is filed under in the APL pickers.
+enum ActionCategory {
+	ActionCategoryUnknown = 0; // The class's own; no category submenu.
+	ActionCategoryConsumable = 1;
+	ActionCategoryCooldown = 2;
+	ActionCategoryItem = 3;
+	ActionCategoryTalent = 4;
+	ActionCategoryRacial = 5;
+	ActionCategoryProfession = 6;
+	ActionCategoryExternalBuff = 7; // Switched on in the buff settings.
+	ActionCategoryExternalCooldown = 8; // A major cooldown switched on in the buff settings.
+	ActionCategoryExternalDebuff = 9; // Switched on in the debuff settings.
+}
+message AuraStats {
+	ActionID id = 1;
+	int32 max_stacks = 2;
+	bool has_icd = 3;
+	bool has_exclusive_effect = 4;
+	ActionCategory category = 5;
+	string menu_group = 6; // A manual APL menu group, rotation_tab.apl.submenus keys joined by dots (spell.cat.stealth); empty for none.
+}
+message SpellStats {
+	ActionID id = 1;
+
+	bool is_castable = 2; // Whether this spell may be cast by the APL logic.
+	bool is_channeled = 7; // Whether this spell is a channeled spell (Mind Flay, Drain Soul, etc).
+	bool is_major_cooldown = 3; // Whether this spell is a major cooldown.
+	bool has_dot = 4; // Whether this spell applies a DoT effect.
+	bool has_shield = 6; // Whether this spell applies a shield effect.
+	bool prepull_only = 5; // Whether this spell may only be cast during prepull.
+	bool encounter_only = 8; // Whether this spell may only be cast during the encounter (not prepull).
+	bool has_cast_time = 9; // Whether this spell has a cast time or not.
+	bool is_friendly = 10; // Whether this spell should be cast on player units
+	bool has_expected_tick = 11; // Whether this spell supports expected damage calculations
+	bool has_expected_initial = 17; // Whether this spell supports expected initial damage calculations
+	bool has_missile_speed = 12; // Whether this spell has a missile speed
+	bool has_ranks = 13; // Whether this spell has a rank
+	bool is_potion = 14; // Whether this spell is a potion
+	bool is_conjured = 15; // Whether this spell is a conjured item
+	ActionCategory category = 16;
+	string menu_group = 18; // A manual APL menu group, rotation_tab.apl.submenus keys joined by dots (spell.cat.stealth); empty for none.
+}
+message APLValidation {
+	LogLevel log_level = 1;
+	string validation = 2;
+}
+message APLActionStats {
+	repeated APLValidation validations = 1;
+}
+message UUIDValidations {
+	UUID uuid = 1;
+	repeated APLValidation validations = 2;
+}
+message APLGroupStats {
+	repeated APLActionStats actions = 1;
+}
+message APLStats {
+	repeated APLActionStats prepull_actions = 1;
+	repeated APLActionStats priority_list = 2;
+	repeated UUIDValidations uuid_validations = 3;
+	repeated APLGroupStats groups = 4;
+}
+message UnitMetadata {
+	string name = 3;
+	repeated SpellStats spells = 1;
+	repeated AuraStats auras = 2;
+	// The talents the unit has points in, each at the rank it holds.
+	repeated ActionID talents = 4;
+	// Proc triggers with an internal cooldown and no action of their own, by the action they proc from:
+	// the id icd_is_ready finds them by, which no other aura value does.
+	repeated AuraStats icd_auras = 5;
+	// The order of the unit's APL menu groups, by full path; a group not listed follows them.
+	repeated string menu_group_order = 6;
+}
+message PetStats {
+	UnitMetadata metadata = 1;
+}
+// The most crit the main-hand auto attack can land against the current target, all in percent: what the
+// white-hit table leaves after miss, dodge, parry, glancing and block.
+message MeleeCritCapInfo {
+	double glancing = 1;
+	double suppression = 2; // The crit the target takes off the sheet's crit, spec_offset counted; below 0 when a debuff adds crit.
+	double remaining_hit = 3; // The miss left after hit, the dual-wield penalty included.
+	double remaining_expertise = 4; // The dodge and parry left after expertise; parry only from the front.
+	double block = 5; // Only from the front.
+	double spec_offset = 6; // Crit a spec counts as taken that the sheet does not show.
+	double crit_cap = 7;
+	double delta = 8; // The sheet's melee crit less crit_cap.
+}
+message PlayerStats {
+	// Stats
+	UnitStats base_stats = 6;
+	UnitStats gear_stats = 1;
+	UnitStats talents_stats = 7;
+	UnitStats buffs_stats = 8;
+	UnitStats consumes_stats = 9;
+	UnitStats final_stats = 2;
+
+	repeated string sets = 3;
+	IndividualBuffs buffs = 4;
+
+	UnitMetadata metadata = 10;
+	APLStats rotation_stats = 12;
+
+	repeated PetStats pets = 11;
+
+	// The full skill per weapon skill, with every bonus the gear, talents and buffs add.
+	repeated WeaponSkillValue weapon_skills = 13;
+
+	MeleeCritCapInfo melee_crit_cap = 14; // Unset before the attack tables exist and without a main-hand auto attack.
+
+	// One entry for each mob type the player has a bonus against, whatever mob types the encounter's targets are.
+	repeated MobTypeBonus mob_type_bonuses = 5;
+	// The stats the gear adds only while the encounter is in an area of the type, one entry for each area type.
+	// final_stats holds none of them; the sim adds those of the encounter's own area types when the fight starts.
+	repeated AreaStats area_stats = 15;
+	// The factors the worn items' spells deal or restore against the mob types and creature families their
+	// tooltips name, or take while the encounter is in the areas they name, one entry for each source and kind.
+	repeated VersusEffect versus_effects = 16;
+	// The factors on all the damage and healing the player deals after talents, buffs and consumables, which the
+	// spell tooltips work into their numbers.
+	DoneMultipliers done_multipliers = 17;
+	// The form or stance the player starts the fight in, by its id in the game files; 0 for none.
+	int32 shapeshift_form = 18;
+}
+// The factors on the damage and healing a unit deals, against any target.
+message DoneMultipliers {
+	repeated double damage = 1; // By SpellSchool: the damage done multiplier times the school's own.
+	double healing = 2;
+}
+// What the player has against a target of one mob type alone.
+message MobTypeBonus {
+	MobType mob_type = 1;
+	map<int32, double> stats = 2; // keys are the numeric values of Stat
+	double damage_multiplier = 3;
+	double crit_damage_multiplier = 4; // On top of damage_multiplier, for a critical strike alone.
+	// What each source adds to the fields above, one entry per source in the order the sim added them,
+	// leaving out a source whose share nets to nothing.
+	repeated MobTypeBonusSource sources = 5;
+}
+// One source's share of a MobTypeBonus.
+message MobTypeBonusSource {
+	ActionID action_id = 1; // The item, or the spell of an enchant, set bonus, consumable, talent or racial.
+	map<int32, double> stats = 2; // keys are the numeric values of Stat
+	double damage_multiplier = 3;
+	double crit_damage_multiplier = 4;
+}
+// The factor one source's spell deals, restores or adds against a target of any of the mob types or
+// creature families, once however many of them the target is, or while the encounter is in any of the
+// area types, or the stats its buff gives against them while it is up.
+message VersusEffect {
+	int32 item_id = 1; // The worn item, for an item source; 0 for a spell source.
+	string item_name = 2;
+	repeated MobType mob_types = 3;
+	repeated CreatureFamily creature_families = 4;
+	double multiplier = 5;
+	VersusEffectKind kind = 6;
+	ActionID source = 7; // The item, or the spell of a set bonus, an enchant or a consumable.
+	repeated AreaType area_types = 8; // Set for an area factor, which names no mob type or family.
+	double amount = 9; // The flat amount of a FlatHeal, which states no multiplier.
+	map<int32, double> stats = 10; // The stats of a Stats effect, which states no multiplier.
+	VersusSchoolDamage school_damage = 11; // Set for a SchoolDamage, which states no multiplier.
+}
+// The damage a source's proc deals, as its spell states it.
+message VersusSchoolDamage {
+	double min = 1;
+	double max = 2;
+	SpellSchool school = 3;
+}
+enum VersusEffectKind {
+	VersusEffectKindDamage = 0;
+	VersusEffectKindRestore = 1; // The mana, rage or energy the spell restores.
+	VersusEffectKindProcChance = 2; // How likely the source's proc is.
+	VersusEffectKindCritChance = 3; // The crit chance the source adds against the target, as a multiple of its stated amount.
+	VersusEffectKindProcOnly = 4; // The source's proc fires against these targets only.
+	VersusEffectKindDuration = 5; // How long the source's effect lasts on the target.
+	VersusEffectKindEffect = 6; // How strong the source's effect is: the stats, regeneration or heal it states.
+	VersusEffectKindFlatHeal = 7; // The source's heal is the flat amount, whatever it rolls elsewhere.
+	VersusEffectKindHitsNeeded = 8; // The source's proc needs the hits it states divided by the multiplier.
+	VersusEffectKindStats = 9; // The stats the source's proc or on-use buff gives while it is up.
+	VersusEffectKindSchoolDamage = 10; // The source's proc deals the school_damage.
+}
+message PartyStats {
+	repeated PlayerStats players = 1;
+}
+message RaidStats {
+	repeated PartyStats parties = 1;
+}
+message TargetStats {
+	UnitMetadata metadata = 1;
+}
+message EncounterStats {
+	repeated TargetStats targets = 1;
+}
+message ComputeStatsResult {
+	RaidStats raid_stats = 1;
+	EncounterStats encounter_stats = 3;
+	string error_result = 2;
+}
+
+// RPC StatWeights
+message StatWeightsRequest {
+	Player player = 1;
+	RaidBuffs raid_buffs = 2;
+	PartyBuffs party_buffs = 3;
+	Debuffs debuffs = 9;
+	Encounter encounter = 4;
+	SimOptions sim_options = 5;
+	repeated UnitReference tanks = 8;
+
+	repeated Stat stats_to_weigh = 6;
+	repeated PseudoStat pseudo_stats_to_weigh = 10;
+	Stat ep_reference_stat = 7;
+
+	// The stat HPS EP divides by, simulated like ep_reference_stat. Callers without an HPS reference send ep_reference_stat.
+	Stat hps_reference_stat = 11;
+	// Unset runs the request's iteration count once. Set, every run starts with a fixed count the sim picks
+	// and the request's count plays no part.
+	StatWeightsTarget target = 12;
+	Raid raid = 13;
+}
+
+// The ± each targeted EP runs extra iterations to reach.
+message StatWeightsTarget {
+	double ep_ci = 1; // The 90% ± of each EP to reach; a percent pseudo stat's ± is per rating point. One of 0 or below, or not a number, ends the run with an error.
+	int32 max_iteration_multiplier = 2; // Caps each run at this multiple of the count it starts with; 0 means no cap.
+	repeated StatWeightsTargetMetric metrics = 3; // The metrics whose EP ± the target applies to; empty means DPS only.
+}
+
+enum StatWeightsTargetMetric {
+	StatWeightsTargetMetricDps = 0;
+	StatWeightsTargetMetricHps = 1;
+	StatWeightsTargetMetricTps = 2;
+}
+
+message StatWeightsStatData {
+	int32 unit_stat = 1;
+	double mod_low = 2;
+	double mod_high = 3;
+}
+
+message StatWeightsStatRequestData {
+	StatWeightsStatData stat_data = 1;
+	RaidSimRequest request_low = 2;
+	RaidSimRequest request_high = 3;
+}
+message StatWeightRequestsData {
+	RaidSimRequest base_request = 1;
+	Stat ep_reference_stat = 2;
+	repeated StatWeightsStatRequestData stat_sim_requests = 3;
+	Stat hps_reference_stat = 4;
+	RoundRule rule = 5; // The run's rule, the requests in its lane order.
+	ErrorOutcome error = 6; // A request that cannot run, with nothing else set.
+}
+
+// The differences of one metric between a stat run and the baseline at the same iterations, before
+// the stat's modifier scales them. Sums over consecutive iterations add up.
+message StatWeightsPairedSums {
+	int32 n = 1;
+	double sum = 2;
+	double sum_sq = 3;
+}
+
+// One side of a stat, paired with the baseline.
+message StatWeightsSidePairs {
+	StatWeightsPairedSums dps = 1;
+	StatWeightsPairedSums hps = 2;
+	StatWeightsPairedSums tps = 3;
+	StatWeightsPairedSums dtps = 4;
+	StatWeightsPairedSums tmi = 5;
+	double chance_of_death = 6; // Over the iterations every run shares with the baseline: all of them without a target, the starting count with one.
+}
+
+message StatWeightsStatPairs {
+	StatWeightsStatData stat_data = 1;
+	StatWeightsSidePairs low = 2; // Unset for a stat simulated above the baseline only.
+	StatWeightsSidePairs high = 3;
+}
+
+message StatWeightsCalcRequest {
+	Stat ep_reference_stat = 2;
+	Stat hps_reference_stat = 4;
+	int32 probe_iterations = 5; // Not read.
+	int32 baseline_iterations = 6; // The baseline's iterations.
+	double base_chance_of_death = 7; // The baseline's, over the same iterations as each side's chance_of_death.
+	repeated StatWeightsStatPairs stat_pairs = 8;
+	repeated StatWeightsTargetMetric dropped_metrics = 9; // The targeted metrics whose reference weight could not be told from 0: their EPs and EP stdevs read 0.
+}
+
+// The three top-up messages below are not sent; they stay declared so their names and field numbers are not reused.
+message StatWeightsTopUpRequest {
+	StatWeightsCalcRequest calc = 1;
+	StatWeightsTarget target = 2;
+	int32 passes = 3; // The top-up passes already run.
+}
+
+// Target iteration totals per side. An empty stats list means every stat has reached the target or
+// the passes have run out.
+message StatWeightsTopUpPlan {
+	int32 baseline_iterations = 1;
+	repeated StatWeightsStatIterations stats = 2;
+}
+message StatWeightsStatIterations {
+	int32 unit_stat = 1;
+	int32 iterations = 2;
+}
+
+message StatWeightsResult {
+	StatWeightValues dps = 1;
+	StatWeightValues hps = 4;
+	StatWeightValues tps = 2;
+	StatWeightValues dtps = 3;
+	StatWeightValues tmi = 5;
+	StatWeightValues p_death = 6;
+	ErrorOutcome error = 7;
+	UnitStats sample_counts = 8; // Paired samples behind each stat's weight.
+	UnitStats step_below = 9; // How far each stat's run below the baseline moved it, as a negative; 0 without such a run.
+	UnitStats step_above = 10; // How far each stat's run above the baseline moved it, in the stat's own unit; 0 for a stat without runs.
+	repeated StatWeightsTargetMetric dropped_metrics = 11; // As StatWeightsCalcRequest.dropped_metrics: their EPs read 0 whatever reference stat divides the weights.
+}
+
+// RPC StatSweep: one stat's steps as lanes of one run, every lane at the base request's seed.
+message StatSweepRequest {
+	RaidSimRequest base_request = 1; // Its iterations are each step's count without a target.
+	repeated UnitStats bonus_stats = 2; // Each lane's first player's bonus stats, lane 0 first: change 0, then the steps above it going up, then the steps below it going down.
+	int32 upward_lanes = 3; // Lane 0 and the steps above it.
+	PrecisionMetric metric = 4;
+	StatSweepTarget target = 5; // Unset runs every lane the base request's iterations.
+}
+
+message StatSweepTarget {
+	double ci = 1; // The 90% ± of each step's metric to reach, in the metric's unit; one of 0 or below, or not a number, ends the run with an error.
+	int32 max_iteration_multiplier = 2; // Caps each step at this many times 1,000 iterations; 0 means no cap.
+}
+
+message StatSweepRequestsData {
+	repeated RaidSimRequest lanes = 1;
+	RoundRule rule = 2;
+	ErrorOutcome error = 3;
+}
+
+message StatSweepSample {
+	double avg = 1;
+	double stdev = 2;
+	int32 n = 3;
+}
+
+// A lane that has not left holds no metrics and is not dropped.
+message StatSweepLane {
+	StatSweepSample dps = 1;
+	StatSweepSample hps = 2;
+	StatSweepSample tps = 3;
+	StatSweepSample dtps = 4;
+	StatSweepSample tmi = 5;
+	bool dropped = 6; // Left above the capped step, with no result.
+	bool capped = 7; // The highest step that changed a metric: the two steps above it repeat the step below each.
+}
+
+message StatSweepResult {
+	repeated StatSweepLane lanes = 1; // In lane order.
+	ErrorOutcome error = 2; // An aborted run keeps the lanes that left before it.
+}
+
+message StatWeightValues {
+	UnitStats weights = 1;
+	UnitStats weights_stdev = 2;
+	UnitStats ep_values = 3;
+	UnitStats ep_values_stdev = 4;
+}
+
+message AsyncAPIResult {
+	string progress_id = 1;
+}
+
+// Used by all async APIs
+message ProgressMetrics {
+	int32 completed_iterations = 1;
+	int32 total_iterations = 2;
+	int32 completed_sims = 3;
+	int32 total_sims = 4;
+	bool presim_running = 8;
+
+	// Partial Results
+	double dps = 5;
+	double hps = 9;
+	reserved 13;
+	reserved "optimized_candidates";
+
+	// Final Results
+	RaidSimResult final_raid_result = 6; // only set when completed
+	StatWeightsResult final_weight_result = 7;
+	BulkSimResult final_bulk_sim_result = 10;
+	ReforgeOptimizeResult final_reforge_result = 11;
+	BulkRankingStep ranking_step = 12;
+	StatSweepResult final_sweep_result = 14;
+	StatSweepResult sweep_lanes = 15; // A running stat sweep's lanes, every one that has left so far.
+	double precision_error = 16; // The ± the run's rule stops on, as its last decision left it, in the target's unit; 0 before its first decision.
+	double precision_target = 17; // The run's Target ±, in its unit; 0 for a run with no target.
+	int32 projected_iterations = 18; // Batch: the total its rule projects, before it is lowered to hold the bar's fraction, scaled as total_iterations is; what the time left reads. A single sim with a target before its first decision: the total its blocks' spread forecasts, 0 while they forecast none.
+	repeated StatWeightsStatProgress weight_stats = 19; // A running stat weights run's stats, in the rule's order.
+	double dps_sum_sq = 20; // A running sim's sum of squares of its raid DPS per iteration, which with the count and dps gives its spread so far.
+	double hps_sum_sq = 21; // The same of its raid HPS.
+	int32 settled_pairs = 22; // Batch, from the result floor once the shown rows and the baseline meet the Target ±: the adjacent pairs of shown rows that are settled, by order or as a tie; 0 otherwise.
+	int32 total_pairs = 23; // The same: the adjacent pairs of shown rows plus one for each candidate still live outside them.
+}
+
+message BulkSettings {
+	repeated ItemSpec items = 1;
+	reserved 2;
+	reserved "iterations_per_combo";
+
+	int32 freeze_ring_slot = 3;
+	int32 freeze_trinket_slot = 4;
+	int32 freeze_weapon_slot = 5;
+	repeated WeaponType freeze_mainhand_weapon_slots = 6;
+	repeated WeaponType freeze_offhand_weapon_slots = 7;
+
+	// Enchants to cross with the candidate items, per slot. Finger1 serves both fingers.
+	repeated BulkEnchantSlotOptions enchants = 8;
+}
+
+message BulkEnchantSlotOptions {
+	ItemSlot slot = 1;
+	repeated int32 effect_ids = 2;
+}
+
+message BulkGearCandidate {
+	int32 index = 1;
+	EquipmentSpec gear = 2;
+}
+
+message BulkSimResult {
+	BulkGearResult baseline = 1;
+	repeated BulkGearResult top_results = 2;
+	reserved 3;
+	reserved "optimized_candidates";
+	repeated BulkRankingStepMetrics step_metrics = 4;
+	BulkSimTimings timings = 5;
+	ErrorOutcome error = 6;
+}
+
+message BulkGearResult {
+	int32 candidate_index = 1;
+	EquipmentSpec gear = 2;
+	DistributionMetrics dps_metrics = 3;
+	reserved 4;
+	reserved "paired_error_to_next_result";
+	// Standard error of the mean per-iteration DPS difference vs the baseline (currently equipped) gear. Candidates
+	// share seed sequences, so this paired error is far tighter than the per-result stdev. 0 when the difference has no
+	// spread.
+	double paired_error_to_baseline = 5;
+	// Counted from 1 in rank order. A row whose order against the first row of the group above is not clear, at
+	// BulkRankingSettleZ paired standard errors, takes that group's number and shows as tied with that row.
+	int32 tie_group = 8;
+}
+
+message BulkRankingStepMetrics {
+	BulkRankingStep step = 1;
+	int32 input_gear_sets = 2;
+	int32 survivors = 3;
+	int32 iterations = 4;
+	int32 concurrency = 5;
+	double duration_seconds = 6;
+	double target_error_pct = 7;
+	double observed_error_pct = 8;
+	double baseline_avg_dps = 9;
+	double best_candidate_avg_dps = 10;
+}
+
+message BulkSimTimings {
+	double total_seconds = 1;
+	double simming_seconds = 2;
+	reserved 3, 4, 5;
+	reserved "low_stage_seconds", "medium_stage_seconds", "high_stage_seconds";
+	double sort_step_seconds = 6;
+}
+
+message BulkCombinationCountRequest {
+	RaidSimRequest base_request = 1;
+	BulkSettings bulk_settings = 2;
+}
+
+message BulkCombinationCountResult {
+	int32 raw_combinations = 1;
+	int32 combinations = 2;
+	ErrorOutcome error = 3;
+}
+
+message BulkCandidatesRequest {
+	RaidSimRequest base_request = 1;
+	BulkSettings bulk_settings = 2;
+}
+
+message BulkCandidatesResult {
+	repeated BulkGearCandidate candidates = 1;
+	int32 raw_combinations = 2;
+	int32 combinations = 3;
+	ErrorOutcome error = 4;
+}
+
+// A Batch ranking the browser schedules: one wasm worker holds the ranking's values for the run, and every round's values
+// go to it. Lane 0 is the baseline and lane i the request's i-th candidate.
+message BulkRankingOpenRequest {
+	string session = 1;
+	BulkSimRequest request = 2; // Its base request's seed is the run's, never 0; its precision or count sets the finish rule and the tie margin.
+	int32 workers = 3; // The workers the blocks run on, for the step metrics.
+}
+message BulkRankingOpenResult {
+	ErrorOutcome error = 1;
+	int32 lanes = 2;
+	int32 max_iterations = 3; // Per lane.
+	int64 projected_iterations = 4; // The progress bar's total until the first round is decided.
+	BulkRankingStep step = 5; // Until the first round is decided.
+	double target_error_pct = 6; // The Target ± the shown rows and the baseline finish on; 0 with a count.
+}
+message BulkRankingBlock {
+	int32 lane = 1;
+	repeated double values = 2; // The raid's DPS by iteration.
+	ErrorOutcome error = 3;
+}
+message BulkRankingDecideRequest {
+	string session = 1;
+	int32 round = 2;
+	repeated BulkRankingBlock blocks = 3; // Block `round` of every live lane, ascending.
+}
+message BulkRankingDecideResult {
+	repeated int32 leave = 1;
+	bool end = 2;
+	int64 projected_iterations = 3;
+	BulkRankingStep step = 4;
+	BulkSimResult result = 5; // Set when end is.
+	ErrorOutcome error = 6; // Ends the run; the session is closed.
+	double baseline_dps = 7; // The baseline's mean so far.
+	double error_pct = 8; // With a Target ±, the widest 95 % ± among the shown rows and the baseline; 0 with a count.
+	int32 settled_pairs = 9; // As ProgressMetrics.settled_pairs.
+	int32 total_pairs = 10; // As ProgressMetrics.total_pairs.
+}
+message BulkRankingCloseRequest {
+	string session = 1;
+}
+

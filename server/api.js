@@ -832,6 +832,21 @@ router.delete('/signups/:id', (req, res) => {
   res.json(svc.getRaid(s.raid_id));
 });
 
+// ---------- Raid night: gear sims ----------
+// Sim an item for everyone in the raid whose spec has it on a BiS list (before vs after, on the site's own sim server)
+router.post('/raids/:id/gearsim', requireRole('member'), (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  if (require('./sims').mode() !== 'builtin') throw new HttpError(400, 'Gear sims need the built-in sim server. An admin can turn it on under Admin → Settings → Sims.');
+  const job = require('./gearsim').start(raid.id, int(req.body.item_id));
+  res.json(job);
+});
+router.get('/gearsim/:job', requireRole('member'), (req, res) => {
+  const job = require('./gearsim').getJob(String(req.params.job));
+  if (!job) throw new HttpError(404, 'That sim has finished and expired. Run it again.');
+  res.json(job);
+});
+
 // How many teams to split the signups into (each team is a full raid of `size`)
 router.put('/raids/:id/teams', (req, res) => {
   const raid = loadRaid(req);

@@ -8,9 +8,12 @@
     "start": "node --no-warnings=ExperimentalWarning server/index.js",
     "bot": "node --no-warnings=ExperimentalWarning bot/index.js"
   },
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "dependencies": {
     "discord.js": "^14.16.3",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "protobufjs": "^7.6.6"
   }
 }

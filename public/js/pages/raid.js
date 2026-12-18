@@ -1,5 +1,6 @@
 import { state, api, can, classById } from '../store.js';
 import { html, render, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, toast, modal, confirmDialog, busy, copyText, relTime } from '../ui.js';
+import { bossPage } from './boss.js';
 import { raidModal, characterModal, classColor, compBar, deleteRaidFlow, seriesModal } from '../components.js';
 import { navigate } from '../app.js';
 import { activityRow } from './dashboard.js';
@@ -75,7 +76,7 @@ export async function raidPage(view, id) {
       </div>
 
       <div class="tabs">
-        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
+        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
           html`<a href="?tab=${k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`)}
       </div>
       <div id="tab"></div>`);
@@ -88,6 +89,7 @@ export async function raidPage(view, id) {
     else if (tab === 'signups') drawSignups(t);
     else if (tab === 'comp') drawComp(t);
     else if (tab === 'managers') drawManagers(t);
+    else if (tab === 'night') drawNight(t);
     if (window.innerWidth < 1000) view.querySelector('#top-grid').style.gridTemplateColumns = '1fr';
   }
 
@@ -167,6 +169,26 @@ export async function raidPage(view, id) {
       try { raid = { ...(await api(`/raids/${id}/signup`, { method: 'DELETE' })), can_manage: raid.can_manage, signups_open: raid.signups_open }; toast('Signup withdrawn'); draw(); }
       catch (e) { toast(e.message, 'err'); }
     });
+  }
+
+  // ---------------- Raid night ----------------
+  // The raid's bosses in order, each with its notes, loot (matched to this raid's players), gear sims and strategy board
+  let nightBosses = null;
+  async function drawNight(t) {
+    if (!nightBosses) nightBosses = (await api('/bosses')).filter((b) => b.instance_id === raid.instance_id);
+    if (!nightBosses.length) { render(t, html`<div class="card empty">${icon('crown')}<h3>No bosses for this raid yet</h3><p class="muted">A raid leader can add them under Strategy boards → Manage bosses & maps.</p></div>`); return; }
+    const key = `rf-night-${raid.id}`;
+    let cur = Number(sessionStorage.getItem(key)) || nightBosses[0].id;
+    if (!nightBosses.some((b) => b.id === cur)) cur = nightBosses[0].id;
+    const show = async (bid) => {
+      cur = bid; sessionStorage.setItem(key, String(bid));
+      t.querySelectorAll('[data-nb]').forEach((b) => b.classList.toggle('on', Number(b.dataset.nb) === bid));
+      const box = t.querySelector('#nightboss');
+      await bossPage(box, bid, { raid, onBoss: show });
+    };
+    render(t, html`<div class="boss-strip">${nightBosses.map((b, i) => html`<button class="btn sm ${b.id === cur ? 'on' : ''}" data-nb="${b.id}"><span class="dim">${i + 1}</span> ${b.name}</button>`)}</div><div id="nightboss"></div>`);
+    t.querySelectorAll('[data-nb]').forEach((b) => b.onclick = () => show(Number(b.dataset.nb)));
+    await show(cur);
   }
 
   // ---------------- Roster ----------------

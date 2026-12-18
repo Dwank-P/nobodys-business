@@ -1,6 +1,6 @@
 // Boss overview and boss pages: map, officer notes, personal notes, loot with BiS ranks per spec.
 import { state, api, can } from '../store.js';
-import { html, raw, render, icon, esc, toast, confirmDialog, busy, relTime, roleIcon } from '../ui.js';
+import { html, raw, render, icon, esc, toast, confirmDialog, busy, relTime, roleIcon, modal } from '../ui.js';
 import { newBoardModal } from './strategies.js';
 
 // Classic spec icons (Wowhead's image host). Falls back to a class-coloured initial if an icon fails to load.
@@ -57,13 +57,24 @@ export async function bossesIndexPage(view) {
 }
 
 // ---------------- Boss page ----------------
-export async function bossPage(view, id) {
+// opts.raid: shown inside a raid's "Raid night" tab: loot is matched to the raid's players instead of yours,
+// leaders can sim an item for the raid, and the previous/next buttons call opts.onBoss instead of navigating.
+export async function bossPage(view, id, opts = {}) {
+  const inRaid = opts.raid || null;
   let source = localStorage.getItem('rf-bis-source') || '';
   const detail = () => api(`/bosses/${id}/detail${source ? `?source=${source}` : ''}`);
   let d = await detail();
-  const myChars = await api('/characters').catch(() => []);
-  const mySpecIds = new Set(myChars.flatMap((c) => [c.main_spec_id, c.off_spec_id]).filter(Boolean));
-  let filter = localStorage.getItem('rf-loot-filter') || 'all';
+  let mySpecIds;
+  if (inRaid) {
+    const pool = inRaid.signups.filter((s) => s.status !== 'absent');
+    const ros = pool.filter((s) => s.roster_state === 'roster');
+    mySpecIds = new Set((ros.length ? ros : pool).map((s) => s.spec_id).filter(Boolean));
+  } else {
+    const myChars = await api('/characters').catch(() => []);
+    mySpecIds = new Set(myChars.flatMap((c) => [c.main_spec_id, c.off_spec_id]).filter(Boolean));
+  }
+  const canSim = !!(inRaid && inRaid.can_manage && state.meta.sims_mode === 'builtin');
+  let filter = localStorage.getItem(inRaid ? 'rf-loot-filter-raid' : 'rf-loot-filter') || (inRaid ? 'mine' : 'all');
   let noteTimer = null;
 
   function lootRows() {
@@ -78,13 +89,13 @@ export async function bossPage(view, id) {
     const prev = d.siblings[idx - 1]; const next = d.siblings[idx + 1];
     const items = lootRows();
     render(view, html`
-      <div class="boss-hero" style="${d.backdrop_url ? `--bg:url('${d.backdrop_url}')` : ''}">
+      <div class="boss-hero ${inRaid ? 'compact' : ''}" style="${d.backdrop_url ? `--bg:url('${d.backdrop_url}')` : ''}">
         <div class="inner">
-          <div class="small" style="color:rgba(255,255,255,.75);letter-spacing:.12em;text-transform:uppercase;font-weight:600"><a href="/bosses" data-link style="color:inherit">Bosses</a> / ${d.instance_name}</div>
+          <div class="small" style="color:rgba(255,255,255,.75);letter-spacing:.12em;text-transform:uppercase;font-weight:600">${inRaid ? html`${d.instance_name} · boss ${idx + 1} of ${d.siblings.length}` : html`<a href="/bosses" data-link style="color:inherit">Bosses</a> / ${d.instance_name}`}</div>
           <h1 style="margin-top:6px">${d.name}</h1>
           <div class="row wrap" style="margin-top:12px;gap:8px">
-            ${prev ? html`<a class="btn sm" href="/bosses/${prev.id}" data-link>← ${prev.name}</a>` : ''}
-            ${next ? html`<a class="btn sm" href="/bosses/${next.id}" data-link>${next.name} →</a>` : ''}
+            ${prev ? (inRaid ? html`<button class="btn sm" data-boss="${prev.id}">← ${prev.name}</button>` : html`<a class="btn sm" href="/bosses/${prev.id}" data-link>← ${prev.name}</a>`) : ''}
+            ${next ? (inRaid ? html`<button class="btn sm" data-boss="${next.id}">${next.name} →</button>` : html`<a class="btn sm" href="/bosses/${next.id}" data-link>${next.name} →</a>`) : ''}
             <span style="flex:1"></span>
             ${can('member') ? html`<button class="btn sm primary" id="plan">${icon('pen')}Plan on map</button>` : ''}
             <a class="btn sm" href="/strategies?instance=${d.instance_id}" data-link>${icon('map')}Saved strategies</a>
@@ -111,20 +122,22 @@ export async function bossPage(view, id) {
           <div class="card">
             <div class="card-h"><h3 class="grow">Loot</h3>
               <div class="btn-group" title="Which BiS list to rank by">${[['wowtbc', 'wowtbc.gg'], ['wowhead', 'Wowhead']].map(([k, l]) => html`<button class="btn sm ${d.bis_source === k ? 'on' : ''}" data-source="${k}">${l}</button>`)}</div>
-              <div class="btn-group">${[['all', 'All'], ['bis', 'On a BiS list'], ['mine', 'BiS for my specs']].map(([k, l]) => html`<button class="btn sm ${filter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`)}</div></div>
+              <div class="btn-group">${[['all', 'All'], ['bis', 'On a BiS list'], ['mine', inRaid ? 'BiS for this raid' : 'BiS for my specs']].map(([k, l]) => html`<button class="btn sm ${filter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`)}</div></div>
             ${!d.data_ready ? html`<div class="card-b small muted">Game data is still downloading. Loot appears within a minute of the site starting.</div>`
               : !d.npc_id ? html`<div class="card-b small muted">This boss isn't linked to the game data, so its loot can't be shown. Bosses added by hand have no loot table.</div>`
               : html`<div class="table-wrap"><table class="table loot-table">
-                <thead><tr><th>Item</th><th>Slot</th><th>Ranked for <span class="dim" style="text-transform:none;letter-spacing:0">${d.bis_source === 'wowhead' ? '(1 BiS · 2 alternative · 3 great · 4 good · 5 option)' : '(1 = best in slot, 2 = next best…)'}</span></th></tr></thead>
+                <thead><tr><th>Item</th><th>Slot</th><th>Ranked for <span class="dim" style="text-transform:none;letter-spacing:0">${d.bis_source === 'wowhead' ? '(1 BiS · 2 alternative · 3 great · 4 good · 5 option)' : '(1 = best in slot, 2 = next best…)'}</span></th>${canSim ? html`<th></th>` : ''}</tr></thead>
                 <tbody>${items.length ? items.map((it) => html`<tr>
                   <td><a class="item-link" href="https://www.wowhead.com/forever/item=${it.id}" target="_blank" rel="noopener" style="color:${QUALITY[it.quality ?? 1]}">
                     <span class="item-ic">${it.icon ? html`<img src="${ICON_URL(it.icon)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}</span>${it.name}</a></td>
                   <td class="small muted nowrap">${ITEM_TYPE[it.type] || ''}${it.hand_type === 2 ? ' (2H)' : ''}</td>
-                  <td>${bisBadges(it, mySpecIds)}</td></tr>`) : html`<tr><td colspan="3" class="small muted">${filter === 'mine' ? (mySpecIds.size ? 'Nothing here is on a BiS list for your specs.' : 'Set main and off specs on your characters to use this filter.') : 'No items match.'}</td></tr>`}</tbody>
+                  <td>${bisBadges(it, mySpecIds)}</td>
+                  ${canSim ? html`<td class="nowrap">${it.bis?.some((b) => mySpecIds.has(b.spec_id)) ? html`<button class="btn sm" data-sim="${it.id}" title="Sim this item for everyone in the raid it's on a BiS list for">${icon('bolt')}Sim for raid</button>` : ''}</td>` : ''}</tr>`)
+                  : html`<tr><td colspan="${canSim ? 4 : 3}" class="small muted">${filter === 'mine' ? (inRaid ? 'Nothing here is on a BiS list for the specs in this raid.' : mySpecIds.size ? 'Nothing here is on a BiS list for your specs.' : 'Set main and off specs on your characters to use this filter.') : 'No items match.'}</td></tr>`}</tbody>
               </table></div>
               <div class="card-b small dim" style="border-top:1px solid var(--line-soft)">Drops from the <a href="https://github.com/wowsims/forever" target="_blank" rel="noopener">WoWSims Forever</a> database. ${d.bis_source === 'wowhead'
                 ? html`Ranks from <a href="https://www.wowhead.com/forever/guides" target="_blank" rel="noopener">Wowhead</a>'s WoW: Forever BiS guides (their tiers as numbers)`
-                : html`Ranks from <a href="https://wowtbc.gg/warcraftforever/bis-list/" target="_blank" rel="noopener">wowtbc.gg</a>'s BiS lists (position in each slot's list; hover a badge for how far behind the best it sims)`}${d.bis_ready ? '' : ' (still downloading)'}. Hover an item for its stats. Your specs are outlined in gold. Both refresh automatically every day.</div>`}
+                : html`Ranks from <a href="https://wowtbc.gg/warcraftforever/bis-list/" target="_blank" rel="noopener">wowtbc.gg</a>'s BiS lists (position in each slot's list; hover a badge for how far behind the best it sims)`}${d.bis_ready ? '' : ' (still downloading)'}. Hover an item for its stats. ${inRaid ? 'Specs in this raid' : 'Your specs'} are outlined in gold.${canSim ? ' Sim for raid runs each player\'s own armory gear and talents with and without the item.' : ''} Both refresh automatically every day.</div>`}
           </div>
         </div>
 
@@ -143,7 +156,9 @@ export async function bossPage(view, id) {
     view.querySelectorAll('[data-source]').forEach((b) => b.onclick = async () => {
       source = b.dataset.source; localStorage.setItem('rf-bis-source', source); d = await detail(); draw();
     });
-    view.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; localStorage.setItem('rf-loot-filter', filter); draw(); });
+    view.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; localStorage.setItem(inRaid ? 'rf-loot-filter-raid' : 'rf-loot-filter', filter); draw(); });
+    view.querySelectorAll('[data-boss]').forEach((b) => b.onclick = () => opts.onBoss?.(Number(b.dataset.boss)));
+    view.querySelectorAll('[data-sim]').forEach((b) => b.onclick = () => raidSimModal(inRaid, d.loot.find((i) => i.id === Number(b.dataset.sim))));
     view.querySelector('#addnote')?.addEventListener('click', () => noteEditor());
     view.querySelectorAll('[data-editnote]').forEach((b) => b.onclick = () => noteEditor(d.notes.find((n) => n.id === Number(b.dataset.editnote))));
     view.querySelectorAll('[data-delnote]').forEach((b) => b.onclick = async () => {
@@ -189,3 +204,53 @@ export async function bossPage(view, id) {
   return () => clearTimeout(noteTimer);
 }
 export { roleIcon };
+
+// ---------- Raid gear sim ----------
+// Sims an item for each player in the raid whose spec has it on a BiS list: their armory gear and talents,
+// then the same with the item in, on the site's own sim server.
+export async function raidSimModal(raid, item) {
+  let job;
+  try { job = await api(`/raids/${raid.id}/gearsim`, { method: 'POST', body: { item_id: item.id } }); }
+  catch (e) { return toast(e.message, 'err'); }
+  const fmt = (n, d = 1) => (n >= 0 ? '+' : '') + n.toFixed(d);
+  let timer = null;
+  const { el, close } = modal({
+    title: `Who does ${item.name} help?`,
+    wide: true,
+    body: html`<div id="simbody"></div>`,
+    footer: html`<span class="small dim grow" id="simstatus"></span><button class="btn" data-close>Close</button>`,
+  });
+  const body = el.querySelector('#simbody');
+  const metric = (r) => (r.role === 'tank' ? 'tps' : 'dps');
+  function drawJob() {
+    const done = job.results.filter((r) => ['done', 'skipped', 'error'].includes(r.state)).length;
+    const rows = [...job.results].sort((a, b) => (b.state === 'done' && !b.already ? (b[`${metric(b)}_pct`] ?? -1e9) : -1e9) - (a.state === 'done' && !a.already ? (a[`${metric(a)}_pct`] ?? -1e9) : -1e9));
+    body.innerHTML = (job.results.length ? html`<div class="table-wrap"><table class="table sim-table">
+      <thead><tr><th>Player</th><th>BiS rank</th><th>Replaces</th><th class="num">Before</th><th class="num">After</th><th class="num">Upgrade</th></tr></thead>
+      <tbody>${rows.map((r) => {
+        const m = metric(r); const unit = m === 'tps' ? 'TPS' : 'DPS';
+        const gain = r[`${m}_gain`]; const pct = r[`${m}_pct`];
+        return html`<tr>
+        <td><b style="color:${r.class_color}">${r.name}</b><div class="small dim">${r.spec_name} ${r.class_name}${r.preset && r.preset !== 'default' ? ` · ${r.preset} build` : ''}</div></td>
+        <td>${r.bis_rank ? html`<span class="badge">${r.bis_rank === 1 ? 'BiS' : `#${r.bis_rank}`}</span>` : ''}</td>
+        ${r.state === 'done' && !r.already ? html`
+          <td class="small">${r.replaces ? r.replaces.name : html`<span class="dim">Empty slot</span>`}</td>
+          <td class="num">${r.before[m].toFixed(0)} <span class="dim small">${unit}</span>${m === 'tps' ? html`<div class="small dim">${r.before.dps.toFixed(0)} DPS</div>` : ''}</td>
+          <td class="num">${r.after[m].toFixed(0)} <span class="dim small">${unit}</span>${m === 'tps' ? html`<div class="small dim">${r.after.dps.toFixed(0)} DPS</div>` : ''}</td>
+          <td class="num"><b class="${gain > 0.05 ? 'up' : gain < -0.05 ? 'down' : ''}">${fmt(pct, 2)}%</b><div class="small dim">${fmt(gain)} ${unit}${m === 'tps' ? ` · ${fmt(r.dps_gain)} DPS` : ''}</div></td>`
+        : html`<td colspan="4" class="small ${r.state === 'error' ? '' : 'muted'}" style="${r.state === 'error' ? 'color:var(--red)' : ''}">${r.state === 'queued' ? 'Waiting…' : r.state === 'running' ? html`<span class="spinner"></span> Simming…` : r.note || ''}</td>`}
+      </tr>`;
+      })}</tbody></table></div>`
+      : html`<div class="muted">Nobody in this raid has a spec with this item on a BiS list.</div>`).s
+      + html`<div class="small dim" style="margin-top:12px">Each player is simmed on their current armory gear and talents, then again with the item in place of what it replaces (for rings, trinkets and one-handers, whichever slot gains more). Both runs use the same random seed, so the difference is the item. Tanks are compared on threat per second. Healers can't be simmed yet: WoWSims Forever only has gear planners for them.</div>`.s;
+    el.querySelector('#simstatus').textContent = job.done ? `Done · ${job.results.length} player${job.results.length === 1 ? '' : 's'}` : `Simming ${done} of ${job.results.length}…`;
+  }
+  drawJob();
+  const poll = async () => {
+    if (!el.isConnected) return;
+    try { job = await api(`/gearsim/${job.id}`); drawJob(); } catch (e) { el.querySelector('#simstatus').textContent = e.message; return; }
+    if (!job.done) timer = setTimeout(poll, 800);
+  };
+  if (!job.done) timer = setTimeout(poll, 600);
+  return close;
+}

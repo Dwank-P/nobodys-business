@@ -1,0 +1,121 @@
+{
+ "captured_at": "2026-12-18T06:50:04.559Z",
+ "sim_version": "v1.0.89",
+ "specs": {
+  "Warrior|Arms": {
+   "file": "warrior_dps.json",
+   "page": "warrior/dps",
+   "preset": "default"
+  },
+  "Warrior|Fury": {
+   "file": "warrior_dps.json",
+   "page": "warrior/dps",
+   "preset": "default"
+  },
+  "Warrior|Protection": {
+   "file": "warrior_protection.json",
+   "page": "warrior/protection",
+   "preset": "default"
+  },
+  "Paladin|Protection": {
+   "file": "paladin_protection.json",
+   "page": "paladin/protection",
+   "preset": "default"
+  },
+  "Paladin|Retribution": {
+   "file": "paladin_retribution.json",
+   "page": "paladin/retribution",
+   "preset": "default"
+  },
+  "Hunter|Beast Mastery": {
+   "file": "hunter_dps__bm.json",
+   "page": "hunter/dps",
+   "preset": "BM"
+  },
+  "Hunter|Marksmanship": {
+   "file": "hunter_dps__mm.json",
+   "page": "hunter/dps",
+   "preset": "MM"
+  },
+  "Hunter|Survival": {
+   "file": "hunter_dps__sv.json",
+   "page": "hunter/dps",
+   "preset": "SV"
+  },
+  "Rogue|Assassination": {
+   "file": "rogue_dps.json",
+   "page": "rogue/dps",
+   "preset": "default"
+  },
+  "Rogue|Combat": {
+   "file": "rogue_dps.json",
+   "page": "rogue/dps",
+   "preset": "default"
+  },
+  "Rogue|Subtlety": {
+   "file": "rogue_dps.json",
+   "page": "rogue/dps",
+   "preset": "default"
+  },
+  "Priest|Shadow": {
+   "file": "priest_dps__shadow.json",
+   "page": "priest/dps",
+   "preset": "Shadow"
+  },
+  "Shaman|Elemental": {
+   "file": "shaman_elemental.json",
+   "page": "shaman/elemental",
+   "preset": "default"
+  },
+  "Shaman|Enhancement": {
+   "file": "shaman_enhancement.json",
+   "page": "shaman/enhancement",
+   "preset": "default"
+  },
+  "Mage|Arcane": {
+   "file": "mage_dps__arcane.json",
+   "page": "mage/dps",
+   "preset": "Arcane"
+  },
+  "Mage|Fire": {
+   "file": "mage_dps__fire.json",
+   "page": "mage/dps",
+   "preset": "Fire"
+  },
+  "Mage|Frost": {
+   "file": "mage_dps__frost-incin.json",
+   "page": "mage/dps",
+   "preset": "Frost Incin"
+  },
+  "Warlock|Affliction": {
+   "file": "warlock_dps__aff-wrack.json",
+   "page": "warlock/dps",
+   "preset": "Aff (Wrack)"
+  },
+  "Warlock|Demonology": {
+   "file": "warlock_dps__demo-shadow-brand.json",
+   "page": "warlock/dps",
+   "preset": "Demo (Shadow Brand)"
+  },
+  "Warlock|Destruction": {
+   "file": "warlock_dps__destro.json",
+   "page": "warlock/dps",
+   "preset": "Destro"
+  },
+  "Druid|Balance": {
+   "file": "druid_balance.json",
+   "page": "druid/balance",
+   "preset": "default"
+  },
+  "Druid|Feral (Bear)": {
+   "file": "druid_feralbear.json",
+   "page": "druid/feralbear",
+   "preset": "default"
+  },
+  "Druid|Feral (Cat)": {
+   "file": "druid_feralcat.json",
+   "page": "druid/feralcat",
+   "preset": "default"
+  }
+ }
+}

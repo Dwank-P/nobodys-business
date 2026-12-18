@@ -604,3 +604,13 @@ input[type=color] { padding: 2px; height: 38px; }
 .team-count { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin-left: 6px; }
 .team-count b { color: var(--text); min-width: 14px; text-align: center; }
 .lead-mark { margin-right: 4px; font-size: 12px; }
+
+/* raid night */
+.boss-hero.compact { min-height: 0; }
+.boss-hero.compact .inner { padding: 22px 24px; }
+.boss-hero.compact h1 { font-size: 30px; }
+.boss-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.boss-strip .btn.on { border-color: var(--gold, #e2b866); color: var(--gold, #e2b866); }
+.sim-table .num { text-align: right; white-space: nowrap; }
+.sim-table .up { color: var(--green, #4fd46b); } .sim-table .down { color: var(--red, #e5636a); }
+.sim-table .spinner { width: 12px; height: 12px; border-width: 2px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
