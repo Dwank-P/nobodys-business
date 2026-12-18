@@ -13,6 +13,7 @@ import { boardPage } from './pages/board.js';
 import { bossesPage } from './pages/bosses.js';
 import { simsPage } from './pages/sims.js';
 import { craftingPage } from './pages/crafting.js';
+import { mountBell } from './notifications.js';
 import { bossesIndexPage, bossPage } from './pages/boss.js';
 
 const routes = [
@@ -70,11 +71,13 @@ function shell() {
           <div class="crumbs" id="crumbs"></div>
           <div class="spacer"></div>
           ${me.role === 'pending' ? html`<span class="badge amber"><span class="dot"></span>Awaiting approval</span>` : ''}
+          ${me.role !== 'pending' ? html`<div class="bell-slot" id="bell-slot"></div>` : ''}
           <button class="btn ghost sm" id="logout">${icon('logout')}<span>Sign out</span></button>
         </header>
         <main class="view" id="view"></main>
       </div>
     </div>`);
+  mountBell(document.getElementById('bell-slot'));
   document.getElementById('menu').onclick = () => document.querySelector('.shell').classList.toggle('nav-open');
   document.getElementById('logout').onclick = async () => {
     await api('/auth/logout', { method: 'POST', body: {} });

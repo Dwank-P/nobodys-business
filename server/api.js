@@ -391,6 +391,12 @@ router.post('/tradeskills/request', requireRole('member'), (req, res) => {
   res.json(r);
 });
 router.get('/tradeskills/request/:id', requireRole('member'), (req, res) => res.json(require('./tradeskills').requestState(int(req.params.id), req.user.id) || {}));
+// What needs this member right now: requests to craft, and crafted items to confirm
+router.get('/notifications', requireRole('member'), (req, res) => {
+  const items = require('./tradeskills').myRequests(req.user.id).filter((r) => r.state === 'open'
+    && (r.mine_as === 'crafter' ? !r.crafter_done : !r.requester_done && r.crafter_done));
+  res.json({ count: items.length, items });
+});
 router.get('/tradeskills/requests', requireRole('member'), (req, res) => res.json(require('./tradeskills').myRequests(req.user.id)));
 router.post('/tradeskills/requests/:id/:action', requireRole('member'), (req, res) => {
   const q = require('./tradeskills').act(int(req.params.id), { userId: req.user.id }, String(req.params.action));

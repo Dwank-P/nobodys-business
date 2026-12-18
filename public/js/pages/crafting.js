@@ -102,7 +102,7 @@ export async function craftingPage(view) {
       <div class="small dim">Mark requests here or with the buttons in the Discord thread; both stay in step. A request completes when the crafter marks it crafted and you mark it received.</div></div>`.s;
     box.querySelectorAll('[data-act]').forEach((b) => b.onclick = async () => {
       busy(b);
-      try { await api(`/tradeskills/requests/${b.dataset.id}/${b.dataset.act}`, { method: 'POST', body: {} }); drawRequests(box); }
+      try { await api(`/tradeskills/requests/${b.dataset.id}/${b.dataset.act}`, { method: 'POST', body: {} }); drawRequests(box); window.dispatchEvent(new Event('rf-requests-changed')); }
       catch (e) { toast(e.message, 'err'); busy(b, false); }
     });
   }
