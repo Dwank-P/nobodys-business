@@ -53,7 +53,12 @@ function baseFor(className, specName) {
   const hit = index().specs[`${className}|${specName}`];
   if (!hit) return null;
   if (!baseCache.has(hit.file)) baseCache.set(hit.file, JSON.parse(fs.readFileSync(path.join(DEFAULTS_DIR, hit.file), 'utf8')));
-  return { req: baseCache.get(hit.file), preset: hit.preset, page: hit.page };
+  const req = baseCache.get(hit.file);
+  if (!req.rotationItems) {
+    const rot = req.raid?.parties?.[0]?.players?.[0]?.rotation || {};
+    Object.defineProperty(req, 'rotationItems', { value: [...new Set([...JSON.stringify(rot).matchAll(/"itemId":\s*"?(\d+)/g)].map((m) => Number(m[1])))], enumerable: false });
+  }
+  return { req, preset: hit.preset, page: hit.page, rotationItems: req.rotationItems };
 }
 const simmable = (className, specName) => !!index().specs[`${className}|${specName}`];
 
@@ -112,10 +117,13 @@ function buildRequest(base, { equip, talents, race }, seed) {
   if (talents) p.talentsString = talents;
   if (race) p.race = race;
   const used = equip.filter((i) => i?.id);
-  const ilvls = new Set(used.map((i) => db.items.get(i.id)?.scalingOptions?.['0']?.ilvl).filter(Boolean));
+  // the rotation can name items the player isn't wearing (e.g. "use Manual Crowd Pummeler if equipped");
+  // the sim needs their data too, or it refuses the whole request
+  const itemIds = [...new Set([...used.map((i) => i.id), ...base.rotationItems])].filter((id) => db.items.has(id));
+  const ilvls = new Set(itemIds.map((id) => db.items.get(id)?.scalingOptions?.['0']?.ilvl).filter(Boolean));
   p.database = {
     ...(p.database || {}),
-    items: used.map((i) => db.items.get(i.id)).filter(Boolean),
+    items: itemIds.map((id) => db.items.get(id)),
     enchants: [...new Set(used.map((i) => i.enchant).filter(Boolean))].map((e) => db.enchants.get(e)).filter(Boolean),
     itemEffectRandPropPoints: db.randProp.filter((x) => ilvls.has(x.ilvl)),
   };
