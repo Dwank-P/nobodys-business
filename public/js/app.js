@@ -12,6 +12,7 @@ import { strategiesPage } from './pages/strategies.js';
 import { boardPage } from './pages/board.js';
 import { bossesPage } from './pages/bosses.js';
 import { simsPage } from './pages/sims.js';
+import { craftingPage } from './pages/crafting.js';
 import { bossesIndexPage, bossPage } from './pages/boss.js';
 
 const routes = [
@@ -25,6 +26,7 @@ const routes = [
   [/^\/strategies$/, strategiesPage, 'Strategy boards'],
   [/^\/strategies\/bosses$/, bossesPage, 'Raid bosses'],
   [/^\/sims$/, simsPage, 'Sims'],
+  [/^\/crafting$/, craftingPage, 'Crafting'],
   [/^\/bosses$/, bossesIndexPage, 'Bosses & loot'],
   [/^\/bosses\/(\d+)$/, bossPage, 'Boss'],
   [/^\/live\/([\w]+)$/, boardPage, 'Live board'],
@@ -52,6 +54,7 @@ function shell() {
           ${link('/bosses', 'crown', 'Bosses & loot')}
           ${link('/strategies', 'map', 'Strategy boards')}
           ${link('/characters', 'sword', 'Characters')}
+          ${link('/crafting', 'flask', 'Crafting')}
           ${state.meta.sims_mode !== 'off' ? link('/sims', 'activity', 'Sims') : ''}
           ${state.meta.pending_count ? html`<a href="/members" data-link>${icon('users')}<span>Members</span><span class="badge amber" style="margin-left:auto">${state.meta.pending_count} waiting</span></a>` : link('/members', 'users', 'Members')}
           ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}

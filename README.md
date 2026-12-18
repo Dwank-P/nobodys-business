@@ -36,13 +36,20 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - Activity log, dark UI with class colours, works on mobile.
 
 
-### AI access (optional, off by default)
-The site owner can let an AI assistant such as Claude look at the site to help run and debug it. In **Admin → Settings →
-AI access**, *Turn on and make a link* gives a private `https://<site>/mcp/<secret>` address (an MCP connector). In
-Claude: Settings → Connectors → Add custom connector, and paste it. The tools only read: site status, raids, members and
-characters, recent server logs (secrets masked), the activity log, raw armory lookups and raid gear sims. Nothing is
-returned that's secret, every request goes in the activity log, making a new link stops the old one, and *Turn off*
-closes it. Until it's turned on, `/mcp/...` answers "not found", so installs that don't want it are unaffected.
+### Crafting
+**Crafting** lists who in the guild can make what. Once a day the site reads the professions and known recipes of every
+character on the guild's armory roster (plus site characters outside the guild) and makes them searchable: type
+"Supreme Power" or "Crusader" to see who knows it and their skill. Characters appear after they log out.
+
+### AI agents (optional, off by default)
+Members can connect an AI assistant such as Claude to the site (an MCP connector) from **Profile → AI agents**.
+The owner chooses which roles may do this in **Admin → Settings → AI agents** (off by default) and can stop any agent.
+An agent never has more access than its member. *Read only* agents can look at raids, members, crafting and the
+armory (admins' agents also see site status and logs). *Read and act* agents can also do what their member could:
+sign up and withdraw, and for raid leaders schedule and change raids, auto-fill rosters and post to Discord, all
+through the site's normal permission checks. Agent changes appear in the activity log as the member, marked
+"via AI agent <name>". Each agent gets its own private `https://<site>/mcp/<secret>` link, shown once; removing the
+agent stops the link. Installs that leave agents off answer "not found" at `/mcp/...`.
 
 ### Raid night and gear sims
 Each raid has a **Raid night** tab: its bosses in order, each with the officer notes, your own notes, the strategy board

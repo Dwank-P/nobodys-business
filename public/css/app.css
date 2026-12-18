@@ -614,3 +614,8 @@ input[type=color] { padding: 2px; height: 38px; }
 .sim-table .num { text-align: right; white-space: nowrap; }
 .sim-table .up { color: var(--green, #4fd46b); } .sim-table .down { color: var(--red, #e5636a); }
 .sim-table .spinner { width: 12px; height: 12px; border-width: 2px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
+
+/* crafting */
+.crafters { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.crafter { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 10px; }
+.crafter svg { width: 12px; height: 12px; margin-right: 3px; }

@@ -96,4 +96,5 @@ app.listen(port, () => {
   require('./datasync').start();
   require('./series').start();
   require('./guild').start();
+  require('./tradeskills').start();
 });

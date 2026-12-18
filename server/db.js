@@ -388,7 +388,10 @@ function setSetting(k, v) {
   run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, String(v ?? ''));
 }
 function audit(userId, action, details, raidId = null) {
-  run('INSERT INTO audit_log (user_id, raid_id, action, details) VALUES (?,?,?,?)', userId ?? null, raidId, action, details ?? null);
+  // changes an AI agent makes are logged as its member, marked with the agent
+  let agent = null; try { agent = require('./agents').current(); } catch { /* */ }
+  const d = agent && !String(details || '').includes('via AI agent') ? `${details ?? ''} · via AI agent “${agent.name}”` : details;
+  run('INSERT INTO audit_log (user_id, raid_id, action, details) VALUES (?,?,?,?)', userId ?? null, raidId, action, d ?? null);
 }
 // Which channel a raid posts to: its own choice, else its instance's channel, else the site default.
 function raidChannel(raid) {

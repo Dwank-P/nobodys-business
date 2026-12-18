@@ -371,14 +371,53 @@ router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => 
   res.json(discord.adminInfo(reqOrigin(req)));
 });
 
+// ================= Trade skills (from the armory) =================
+router.get('/tradeskills', requireRole('member'), (req, res) => res.json(require('./tradeskills').overview()));
+router.get('/tradeskills/status', requireRole('member'), (req, res) => res.json(require('./tradeskills').info()));
+router.get('/tradeskills/search', requireRole('member'), (req, res) => res.json(require('./tradeskills').search(str(req.query.q, 80), str(req.query.p, 40) || null)));
+router.post('/tradeskills/sync', requireRole('admin'), (req, res) => { require('./tradeskills').sync().catch(() => {}); res.json({ ok: true }); });
+
 // ================= AI access (MCP connector) =================
-router.get('/admin/ai', requireRole('owner'), (req, res) => res.json(require('./mcp').info()));
-// makes a new private link (the old one stops working) and shows it once
-router.post('/admin/ai/link', requireRole('owner'), (req, res) => {
-  const token = require('./mcp').newLink(req.user.id);
-  res.json({ ...require('./mcp').info(), url: `${discord.siteUrl() || reqOrigin(req)}/mcp/${token}` });
+// Each member's own agents (never more access than the member; "act" agents can make the changes the member could)
+router.get('/me/agents', requireRole('member'), (req, res) => {
+  const ag = require('./agents');
+  res.json({ allowed: ag.mayUse(req.user), min_role: ag.minRole(), agents: ag.listMine(req.user) });
 });
-router.delete('/admin/ai', requireRole('owner'), (req, res) => { require('./mcp').turnOff(req.user.id); res.json(require('./mcp').info()); });
+router.post('/me/agents', requireRole('member'), (req, res) => {
+  if (req.agent) throw new HttpError(403, 'AI agents can\'t make other agents.');
+  const ag = require('./agents');
+  const { id, token } = ag.create(req.user, str(req.body.name, 40), req.body.level);
+  audit(req.user.id, 'ai.agent_add', `${str(req.body.name, 40) || 'AI agent'} (${req.body.level === 'act' ? 'read and act' : 'read only'})`);
+  res.json({ id, url: `${discord.siteUrl() || reqOrigin(req)}/mcp/${token}`, agents: ag.listMine(req.user) });
+});
+router.patch('/me/agents/:id', requireRole('member'), (req, res) => {
+  if (req.agent) throw new HttpError(403, 'AI agents can\'t change agents.');
+  require('./agents').setLevel(req.user, int(req.params.id), req.body.level);
+  audit(req.user.id, 'ai.agent_level', `Agent #${int(req.params.id)}: ${req.body.level === 'act' ? 'read and act' : 'read only'}`);
+  res.json({ agents: require('./agents').listMine(req.user) });
+});
+router.delete('/me/agents/:id', requireRole('member'), (req, res) => {
+  if (req.agent) throw new HttpError(403, 'AI agents can\'t remove agents.');
+  require('./agents').revoke(int(req.params.id), req.user);
+  audit(req.user.id, 'ai.agent_remove', `Agent #${int(req.params.id)}`);
+  res.json({ agents: require('./agents').listMine(req.user) });
+});
+// Owner: who may add agents, and every agent on the site (to stop any of them)
+router.get('/admin/agents', requireRole('owner'), (req, res) => res.json({ min_role: require('./agents').minRole(), agents: require('./agents').listAll() }));
+router.put('/admin/agents', requireRole('owner'), (req, res) => {
+  if (req.agent) throw new HttpError(403, 'AI agents can\'t change this.');
+  const v = String(req.body.min_role || 'off');
+  if (!['off', 'owner', 'admin', 'raid_leader', 'member'].includes(v)) throw new HttpError(400, 'Invalid choice.');
+  setSetting('ai_min_role', v);
+  audit(req.user.id, 'settings.update', `AI agents allowed for: ${v}`);
+  res.json({ min_role: v, agents: require('./agents').listAll() });
+});
+router.delete('/admin/agents/:id', requireRole('owner'), (req, res) => {
+  if (req.agent) throw new HttpError(403, 'AI agents can\'t remove agents.');
+  require('./agents').revoke(int(req.params.id), req.user);
+  audit(req.user.id, 'ai.agent_remove', `Agent #${int(req.params.id)} (by the owner)`);
+  res.json({ agents: require('./agents').listAll() });
+});
 
 // ================= Guild roster (from the armory) =================
 router.get('/guild-roster', requireRole('member'), (req, res) => res.json({ ...require('./guild').info(), members: require('./guild').list() }));

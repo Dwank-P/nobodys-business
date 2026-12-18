@@ -37,7 +37,9 @@ export async function profilePage(view) {
           <div class="full"><button class="btn primary">Save</button></div>
         </div>
       </form>
+      <div class="card" id="agents" style="margin-top:18px"></div>
     </div>`);
+  agentsCard(view.querySelector('#agents'));
   const setAvatar = async (body) => {
     try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Picture removed' : 'Picture updated'); rerenderShell(); }
     catch (err) { toast(err.message, 'err'); }
@@ -82,4 +84,45 @@ export async function profilePage(view) {
       await loadMeta(); toast('Profile saved'); rerenderShell();
     } catch (err) { toast(err.message, 'err'); busy(b, false); }
   };
+}
+
+// Your AI agents: connect an assistant such as Claude to the site with your access (or less)
+async function agentsCard(card, shown = null) {
+  if (!card) return;
+  let d;
+  try { d = await api('/me/agents'); } catch { card.remove(); return; }
+  if (!d.allowed && !d.agents.length) { card.remove(); return; }
+  card.innerHTML = html`<div class="card-h"><h3 class="grow">AI agents</h3></div>
+    <div class="card-b stack" style="gap:12px">
+      <div class="small muted">Connect an AI assistant such as Claude to this site as you. It never gets more access than you have. <b>Read only</b>: it can look at raids, members, crafting and the armory. <b>Read and act</b>: it can also do what you can, like signing you up${state.me.role !== 'member' ? ', scheduling raids, filling rosters and posting to Discord' : ''}. Everything it does shows in the activity log, marked with the agent.</div>
+      ${shown ? html`<div class="stack" style="gap:6px"><div class="small"><b>Connector link for “${shown.name}”</b> (shown only now; anyone with it gets this agent's access):</div>
+          <div class="row" style="gap:8px"><input readonly value="${shown.url}" id="agurl" style="flex:1;font-family:var(--mono, monospace);font-size:12px" /><button class="btn sm" id="agcopy">${icon('copy')}Copy</button></div>
+          <div class="small dim">In Claude: Settings → Connectors → Add custom connector, give it a name and paste the link.</div></div>` : ''}
+      ${d.agents.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th>Agent</th><th>Access</th><th>Last used</th><th></th></tr></thead><tbody>
+        ${d.agents.map((a) => html`<tr><td>${a.name}</td>
+          <td><select data-level="${a.id}"><option value="read" ${a.level === 'read' ? 'selected' : ''}>Read only</option><option value="act" ${a.level === 'act' ? 'selected' : ''}>Read and act</option></select></td>
+          <td class="small dim">${a.last_used ? new Date(a.last_used).toLocaleString() : 'never'}</td>
+          <td><button class="btn sm ghost danger" data-remove="${a.id}">Remove</button></td></tr>`)}</tbody></table></div>` : ''}
+      ${d.allowed ? html`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+          <label class="field" style="flex:1;min-width:160px;margin:0">Name<input id="agname" placeholder="e.g. Claude" maxlength="40" /></label>
+          <label class="field" style="margin:0">Access<select id="aglevel"><option value="read">Read only</option><option value="act">Read and act</option></select></label>
+          <button class="btn primary" id="agadd">${icon('plus')}Add agent</button></div>`
+        : html`<div class="small dim">The site owner has turned AI agents off for your role, so these agents are paused.</div>`}
+    </div>`.s;
+  const q = (s) => card.querySelector(s);
+  q('#agadd')?.addEventListener('click', async (e) => {
+    const name = q('#agname').value.trim() || 'Claude';
+    busy(e.currentTarget);
+    try { const r = await api('/me/agents', { method: 'POST', body: { name, level: q('#aglevel').value } }); agentsCard(card, { name, url: r.url }); }
+    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  });
+  card.querySelectorAll('[data-level]').forEach((sel) => sel.onchange = async () => {
+    try { await api(`/me/agents/${sel.dataset.level}`, { method: 'PATCH', body: { level: sel.value } }); toast(sel.value === 'act' ? 'This agent can now make changes for you' : 'This agent is now read only'); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  card.querySelectorAll('[data-remove]').forEach((b) => b.onclick = async () => {
+    try { await api(`/me/agents/${b.dataset.remove}`, { method: 'DELETE' }); toast('Agent removed; its link no longer works'); agentsCard(card); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  q('#agcopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(shown.url); toast('Link copied'); } catch { q('#agurl').select(); } });
 }

@@ -65,6 +65,14 @@ function publicUser(u) {
 
 // Attaches req.user (or null)
 function sessionMiddleware(req, _res, next) {
+  // an AI agent acting for its member (internal calls from the site's own connector only; see agents.js)
+  if (req.headers['x-agent-key']) {
+    const agents = require('./agents');
+    const ctx = agents.agentFromHeaders(req);
+    req.user = ctx ? ctx.user : null;
+    req.agent = ctx ? ctx.agent : null;
+    return ctx ? agents.context.run({ agent: ctx.agent }, next) : next();
+  }
   const token = parseCookies(req.headers.cookie)[COOKIE];
   req.user = null;
   if (token) {
