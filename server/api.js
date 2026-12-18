@@ -371,6 +371,15 @@ router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => 
   res.json(discord.adminInfo(reqOrigin(req)));
 });
 
+// ================= AI access (MCP connector) =================
+router.get('/admin/ai', requireRole('owner'), (req, res) => res.json(require('./mcp').info()));
+// makes a new private link (the old one stops working) and shows it once
+router.post('/admin/ai/link', requireRole('owner'), (req, res) => {
+  const token = require('./mcp').newLink(req.user.id);
+  res.json({ ...require('./mcp').info(), url: `${discord.siteUrl() || reqOrigin(req)}/mcp/${token}` });
+});
+router.delete('/admin/ai', requireRole('owner'), (req, res) => { require('./mcp').turnOff(req.user.id); res.json(require('./mcp').info()); });
+
 // ================= Guild roster (from the armory) =================
 router.get('/guild-roster', requireRole('member'), (req, res) => res.json({ ...require('./guild').info(), members: require('./guild').list() }));
 router.put('/admin/guild', requireRole('admin'), wrap(async (req, res) => {

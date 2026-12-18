@@ -1,4 +1,5 @@
 'use strict';
+require('./mcp'); // first, so the AI access connector can show recent server logs
 const path = require('node:path');
 const express = require('express');
 require('./db');
@@ -28,6 +29,8 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
+// Optional AI access (MCP connector), off unless the owner turns it on in Admin → Settings
+app.use(require('./mcp').router());
 app.use('/api/bot', require('./bot-api'));
 const live = require('./live');
 app.use('/api', auth.sessionMiddleware);

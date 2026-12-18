@@ -12,8 +12,10 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "discord.js": "^14.16.3",
     "express": "^5.1.0",
-    "protobufjs": "^7.6.6"
+    "protobufjs": "^7.6.6",
+    "zod": "^4.6.7"
   }
 }

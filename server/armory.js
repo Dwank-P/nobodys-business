@@ -169,4 +169,7 @@ async function talents(name, surname, region = 'us') {
   return apiGet(region, `/profile/wow/character/${encodeURIComponent(slug(name, surname))}/specializations`);
 }
 
-module.exports = { enabled, lookup, equipment, talents, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };
+// Any profile path, raw (the AI access connector uses this to see what the armory offers)
+const raw = (region, p) => apiGet(region === 'eu' ? 'eu' : 'us', p);
+
+module.exports = { enabled, lookup, equipment, talents, raw, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };

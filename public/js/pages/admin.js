@@ -58,6 +58,7 @@ function settingsSection(view, head, channels) {
             <div class="row" style="margin-top:6px"><span class="discord">${icon('discord', 'role-ic')}</span><b>Discord bot</b><span class="right badge ${state.meta.bot_enabled ? 'green' : 'amber'}"><span class="dot"></span>${state.meta.bot_enabled ? 'Enabled' : 'Not configured'}</span></div>
             <div class="small dim">${state.meta.bot_enabled ? 'Raid leaders can post raids to Discord; members sign up with buttons and slash commands.' : 'Paste one bot token to turn it on.'} <a href="/admin/discord" data-link>Discord settings →</a></div>
           </div></div>
+        ${state.me.role === 'owner' ? html`<div class="card" id="aicard"><div class="card-h"><h3 class="grow">AI access</h3></div><div class="card-b small muted">Loading…</div></div>` : ''}
         <div class="card" id="guildcard"><div class="card-h"><h3 class="grow">Guild roster from the armory</h3></div><div class="card-b small muted">Loading…</div></div>
         <div class="card" id="simcard"><div class="card-h"><h3 class="grow">Sims (WoWSims Forever)</h3><span class="badge" id="simstate">…</span></div>
           <div class="card-b stack" style="gap:10px">
@@ -105,6 +106,7 @@ function settingsSection(view, head, channels) {
   bindChannelRefresh(view);
   bindPostWhen(view);
   guildRosterCard(view.querySelector('#guildcard'));
+  aiCard(view.querySelector('#aicard'));
   const setLogo = async (body) => {
     try { await api('/site-logo', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Default logo restored' : 'Logo updated'); rerenderShell(); settingsSection(view, head, channels); }
     catch (err) { toast(err.message, 'err'); }
@@ -508,4 +510,34 @@ async function guildRosterCard(card) {
   };
   q('#gref')?.addEventListener('click', async (e) => { busy(e.currentTarget); try { await api('/admin/guild/refresh', { method: 'POST', body: {} }); } catch (err) { toast(err.message, 'err'); } guildRosterCard(card); });
   q('#gclear')?.addEventListener('click', async () => { await api('/admin/guild', { method: 'PUT', body: { clear: true } }); guildRosterCard(card); });
+}
+
+// AI access: a private link the owner can add to an AI assistant (e.g. Claude → Settings → Connectors → Add custom
+// connector) so it can look at the site to help run and debug it. Off until turned on here; read-only.
+async function aiCard(card, shownUrl = null) {
+  if (!card) return;
+  let a;
+  try { a = await api('/admin/ai'); } catch { return; }
+  card.innerHTML = html`<div class="card-h"><h3 class="grow">AI access</h3><span class="badge ${a.enabled ? 'green' : ''}"><span class="dot"></span>${a.enabled ? 'On' : 'Off'}</span></div>
+    <div class="card-b stack" style="gap:10px">
+      <div class="small muted">Lets an AI assistant such as Claude look at this site to help you run and fix it: status, raids, members, server logs, armory lookups and gear sims. It can only read; it can't change anything. Every request it makes shows in the activity log.</div>
+      ${shownUrl ? html`<div class="stack" style="gap:6px"><div class="small"><b>Your private link</b> (shown only now; anyone with it gets this read access):</div>
+          <div class="row" style="gap:8px"><input readonly value="${shownUrl}" id="aiurl" style="flex:1;font-family:var(--mono, monospace);font-size:12px" /><button class="btn sm" id="aicopy">${icon('copy')}Copy</button></div>
+          <div class="small dim">In Claude: Settings → Connectors → Add custom connector, give it a name and paste this link.</div></div>`
+      : a.enabled ? html`<div class="small">Link made ${new Date(a.created_at).toLocaleString()} · ${a.last_used ? `last used ${new Date(a.last_used).toLocaleString()}` : 'not used yet'}</div>` : ''}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn sm ${a.enabled ? '' : 'primary'}" id="ailink">${a.enabled ? 'Make a new link (stops the old one)' : 'Turn on and make a link'}</button>
+        ${a.enabled ? html`<button class="btn sm danger" id="aioff">Turn off</button>` : ''}
+      </div>
+    </div>`.s;
+  const q = (s) => card.querySelector(s);
+  q('#ailink').onclick = async () => {
+    if (a.enabled && !(await confirmDialog('Make a new link?', 'The current link stops working straight away; you\'ll need to update the connector with the new one.', { danger: false, ok: 'New link' }))) return;
+    try { const r = await api('/admin/ai/link', { method: 'POST', body: {} }); aiCard(card, r.url); } catch (e) { toast(e.message, 'err'); }
+  };
+  q('#aioff')?.addEventListener('click', async () => {
+    if (!(await confirmDialog('Turn off AI access?', 'The link stops working straight away.', { ok: 'Turn off' }))) return;
+    await api('/admin/ai', { method: 'DELETE' }); aiCard(card);
+  });
+  q('#aicopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(shownUrl); toast('Link copied'); } catch { q('#aiurl').select(); } });
 }

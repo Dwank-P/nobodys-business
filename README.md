@@ -36,6 +36,14 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - Activity log, dark UI with class colours, works on mobile.
 
 
+### AI access (optional, off by default)
+The site owner can let an AI assistant such as Claude look at the site to help run and debug it. In **Admin → Settings →
+AI access**, *Turn on and make a link* gives a private `https://<site>/mcp/<secret>` address (an MCP connector). In
+Claude: Settings → Connectors → Add custom connector, and paste it. The tools only read: site status, raids, members and
+characters, recent server logs (secrets masked), the activity log, raw armory lookups and raid gear sims. Nothing is
+returned that's secret, every request goes in the activity log, making a new link stops the old one, and *Turn off*
+closes it. Until it's turned on, `/mcp/...` answers "not found", so installs that don't want it are unaffected.
+
 ### Raid night and gear sims
 Each raid has a **Raid night** tab: its bosses in order, each with the officer notes, your own notes, the strategy board
 (*Plan on map*) and the loot, matched to the specs in the raid. Raid leaders get a **Sim for raid** button on loot that
