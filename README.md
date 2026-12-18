@@ -41,7 +41,13 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 character on the guild's armory roster (plus site characters outside the guild) and makes them searchable: type
 "Supreme Power" or "Crusader" to see who knows it and their skill. Characters appear after they log out.
 
-### AI agents (optional, off by default)
+#### Crafting requests and stats
+
+- **Request** on a crafter opens a private thread with the crafter and the person asking. Set the channel under Admin → Discord → Crafting requests channel. The bot needs *Create Private Threads* and *Send Messages in Threads* there. Discord doesn't let bots start group DMs, so a thread is used instead, and the same pair always reuses one thread.
+- The thread message has **Crafted** (crafter), **Received** (requester), **Decline** and **Cancel request** buttons. A request completes when both sides confirm. If only one side has confirmed, the bot pings the other after a day, then every two days, up to three times. Declined and cancelled requests are closed and get no follow-ups.
+- **Crafting → Requests** shows the same actions on the site. **Crafting → Stats** shows completed crafts per crafter, people helped, average time, most-requested recipes and requesters, for 7, 30 or 90 days or all time, with a CSV export (useful for DKP).
+
+## AI agents (optional, off by default)
 Members can connect an AI assistant such as Claude to the site (an MCP connector) from **Profile → AI agents**.
 The owner chooses which roles may do this in **Admin → Settings → AI agents** (off by default) and can stop any agent.
 An agent never has more access than its member. *Read only* agents can look at raids, members, crafting and the

@@ -129,7 +129,7 @@ export async function bossPage(view, id, opts = {}) {
                 <thead><tr><th>Item</th><th>Slot</th><th>Ranked for <span class="dim" style="text-transform:none;letter-spacing:0">${d.bis_source === 'wowhead' ? '(1 BiS · 2 alternative · 3 great · 4 good · 5 option)' : '(1 = best in slot, 2 = next best…)'}</span></th>${canSim ? html`<th></th>` : ''}</tr></thead>
                 <tbody>${items.length ? items.map((it) => html`<tr>
                   <td><a class="item-link" href="https://www.wowhead.com/forever/item=${it.id}" target="_blank" rel="noopener" style="color:${QUALITY[it.quality ?? 1]}">
-                    <span class="item-ic">${it.icon ? html`<img src="${ICON_URL(it.icon)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}</span>${it.name}</a></td>
+                    <span class="item-ic"><img src="${it.icon ? ICON_URL(it.icon) : `/api/item-icon/${it.id}`}" alt="" loading="lazy" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='/api/item-icon/${it.id}'}else{this.remove()}" /></span>${it.name}</a></td>
                   <td class="small muted nowrap">${ITEM_TYPE[it.type] || ''}${it.hand_type === 2 ? ' (2H)' : ''}</td>
                   <td>${bisBadges(it, mySpecIds)}</td>
                   ${canSim ? html`<td class="nowrap">${it.bis?.some((b) => mySpecIds.has(b.spec_id)) ? html`<button class="btn sm" data-sim="${it.id}" title="Sim this item for everyone in the raid it's on a BiS list for">${icon('bolt')}Sim for raid</button>` : ''}</td>` : ''}</tr>`)

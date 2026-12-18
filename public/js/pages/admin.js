@@ -266,7 +266,10 @@ async function discordSection(view, head) {
               ${d.channels.some((c) => !c.can_post && !c.hidden) ? html`<div class="hint">For “No access” channels: in Discord, open the channel's settings → Permissions → add the bot's role and allow View Channel, Send Messages, Embed Links and Read Message History. The list updates by itself within a few seconds (and every 2 minutes), or press Refresh from Discord.</div>` : ''}
               <label class="field">Default raid channel
                 <select id="defchan"><option value="">None</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${d.default_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
-                <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>`}
+                <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>
+              <label class="field">Crafting requests channel
+                <select id="craftchan"><option value="">Off</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${state.meta.settings.craft_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
+                <span class="hint">When someone presses Request on the Crafting page, the bot opens a private thread here with them and the crafter. Give the bot's role "Create Private Threads" and "Send Messages in Threads" in this channel.</span></label>`}
           </div>
         </div>
       </div>
@@ -295,6 +298,10 @@ async function discordSection(view, head) {
       try { await api('/discord/channels/refresh', { method: 'POST', body: {} }); await loadChannels(true); toast('Channels and roles refreshed'); }
       catch (err) { toast(err.message, 'err'); }
       reload();
+    });
+    q('#craftchan')?.addEventListener('change', async (e) => {
+      await api('/settings', { method: 'PUT', body: { craft_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));
+      await loadMeta(); toast(e.target.value ? 'Crafting requests channel saved' : 'Crafting requests turned off');
     });
     q('#defchan')?.addEventListener('change', async (e) => {
       await api('/settings', { method: 'PUT', body: { discord_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));

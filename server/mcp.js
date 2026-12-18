@@ -76,6 +76,10 @@ function buildServer(ctx) {
     text(await api('GET', `/tradeskills/search?${new URLSearchParams({ q: recipe, ...(profession ? { p: profession } : {}) })}`)));
   tool('recipe_details', { title: 'Recipe reagents', description: 'Reagents for a recipe and what it makes (ids from crafting_search).', inputSchema: { recipe_id: z.number().int() }, annotations: RO }, async ({ recipe_id }) =>
     text(await api('GET', `/tradeskills/recipe/${recipe_id}`)));
+  tool('crafting_stats', { title: 'Crafting stats', description: 'Guild crafting requests over a period: who crafted most, most requested recipes, requesters.', inputSchema: { days: z.number().int().min(0).default(30).describe('0 = all time') }, annotations: RO }, async ({ days }) =>
+    text(await api('GET', `/tradeskills/stats?days=${days}`)));
+  tool('my_craft_requests', { title: 'My crafting requests', description: `Crafting requests ${user.display_name} made or was asked for, with their status.`, inputSchema: {}, annotations: RO }, async () =>
+    text(await api('GET', '/tradeskills/requests')));
   tool('armory_lookup', {
     title: 'Armory lookup', annotations: RO,
     description: `Blizzard's WoW: Forever armory for one character, raw. Endpoints: ${ARMORY_ENDPOINTS.join(', ')}.`,
@@ -150,6 +154,10 @@ function buildServer(ctx) {
       const r = await api('POST', `/raids/${raid_id}/signup`, { character_id: c.id, spec_id: specId(c, spec), status, note });
       return text({ ok: true, raid: r.title || raid_id, character: c.full_name, status });
     });
+    tool('request_craft', { title: 'Request a craft', description: 'Asks a crafter for a recipe: the Discord bot opens a private thread with them. Use crafting_search for the recipe id and crafter name.', inputSchema: { recipe_id: z.number().int(), crafter: z.string().describe('Crafter character, "First Surname"'), note: z.string().max(300).optional() } },
+    async ({ recipe_id, crafter, note }) => text(await api('POST', '/tradeskills/request', { recipe_id, crafter, note })));
+    tool('update_craft_request', { title: 'Update a crafting request', description: 'Marks a request crafted (crafter) or received (requester), or declines (crafter) / cancels (requester) it.', inputSchema: { request_id: z.number().int(), action: z.enum(['crafted', 'received', 'decline', 'cancel']) } },
+    async ({ request_id, action }) => text(await api('POST', `/tradeskills/requests/${request_id}/${action}`, {})));
     tool('withdraw', { title: 'Withdraw from a raid', description: `Removes ${user.display_name}'s signup from a raid.`, inputSchema: { raid_id: z.number().int() } }, async ({ raid_id }) => {
       await api('DELETE', `/raids/${raid_id}/signup`); return text({ ok: true });
     });

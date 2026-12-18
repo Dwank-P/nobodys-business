@@ -67,6 +67,22 @@ router.get('/raids/upcoming', (req, res) => {
   res.json(svc.listRaids({ when: 'upcoming', limit: 15 }));
 });
 
+// Crafting requests: the bot opens a private thread with the crafter and the requester
+router.get('/craft-requests', (req, res) => res.json(require('./tradeskills').pendingRequests()));
+router.post('/craft-requests/:id', (req, res) => {
+  require('./tradeskills').requestDone(int(req.params.id), { thread_id: req.body.thread_id, channel_id: req.body.channel_id, error: req.body.error, pair: req.body.pair, message_id: req.body.message_id });
+  res.json({ ok: true });
+});
+// a button on the request message (crafted / received / decline / cancel), pressed by a Discord user
+router.post('/craft-requests/:id/action', (req, res) => {
+  try { res.json({ ok: true, request: require('./tradeskills').act(int(req.params.id), { discordId: String(req.body.discord_id) }, String(req.body.action)) }); }
+  catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+router.get('/craft-requests/reminders', (req, res) => res.json(require('./tradeskills').remindersDue()));
+router.get('/craft-requests/changed', (req, res) => res.json(require('./tradeskills').dirtyRequests()));
+router.post('/craft-requests/:id/cleaned', (req, res) => { require('./tradeskills').cleaned(int(req.params.id)); res.json({ ok: true }); });
+router.post('/craft-requests/:id/reminded', (req, res) => { require('./tradeskills').reminded(int(req.params.id)); res.json({ ok: true }); });
+router.get('/craft-requests/:id', (req, res) => res.json(require('./tradeskills').requestRow(int(req.params.id)) || {}));
 router.post('/raids/:id/roster-message', (req, res) => {
   run('UPDATE raids SET roster_message_id = ?, roster_channel_id = ?, roster_post = 0 WHERE id = ?', req.body.message_id || null, req.body.channel_id || null, int(req.params.id));
   res.json({ ok: true });

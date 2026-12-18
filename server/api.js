@@ -218,7 +218,7 @@ router.get('/meta', (req, res) => {
     me: publicUser(req.user),
     classes,
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
-    settings: { post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
+    settings: { craft_channel_id: s.craft_channel_id || null, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
@@ -371,11 +371,40 @@ router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => 
   res.json(discord.adminInfo(reqOrigin(req)));
 });
 
+// Item icon by id (redirect; Blizzard's item media for items WoWSims has no icon for)
+router.get('/item-icon/:id', wrap(async (req, res) => {
+  const url = await require('./icons').iconUrl(int(req.params.id));
+  res.set('Cache-Control', 'public, max-age=86400').redirect(302, url);
+}));
+
 // ================= Trade skills (from the armory) =================
 router.get('/tradeskills', requireRole('member'), (req, res) => res.json(require('./tradeskills').overview()));
 router.get('/tradeskills/status', requireRole('member'), (req, res) => res.json(require('./tradeskills').info()));
 router.get('/tradeskills/search', requireRole('member'), (req, res) => res.json(require('./tradeskills').search(str(req.query.q, 80), str(req.query.p, 40) || null)));
 router.get('/tradeskills/recipe/:id', requireRole('member'), wrap(async (req, res) => res.json(await require('./tradeskills').recipe(int(req.params.id)))));
+router.post('/tradeskills/request', requireRole('member'), (req, res) => {
+  const ts = require('./tradeskills');
+  const r = ts.request(req.user, int(req.body.recipe_id), str(req.body.crafter, 80), str(req.body.note, 300));
+  // fetch the reagents now so the bot can include them
+  ts.recipe(int(req.body.recipe_id)).catch(() => {});
+  audit(req.user.id, 'craft.request', `${str(req.body.crafter, 80)}: recipe #${int(req.body.recipe_id)}`);
+  res.json(r);
+});
+router.get('/tradeskills/request/:id', requireRole('member'), (req, res) => res.json(require('./tradeskills').requestState(int(req.params.id), req.user.id) || {}));
+router.get('/tradeskills/requests', requireRole('member'), (req, res) => res.json(require('./tradeskills').myRequests(req.user.id)));
+router.post('/tradeskills/requests/:id/:action', requireRole('member'), (req, res) => {
+  const q = require('./tradeskills').act(int(req.params.id), { userId: req.user.id }, String(req.params.action));
+  audit(req.user.id, `craft.${req.params.action}`, `${q.recipe_name} (${q.crafter_name} for ${q.requester_name})`);
+  res.json(require('./tradeskills').myRequests(req.user.id));
+});
+router.get('/tradeskills/stats', requireRole('member'), (req, res) => res.json(require('./tradeskills').stats(Math.max(0, int(req.query.days) || 0))));
+router.get('/tradeskills/stats.csv', requireRole('member'), (req, res) => {
+  const s = require('./tradeskills').stats(Math.max(0, int(req.query.days) || 0));
+  const esc = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const lines = [['player', 'crafts_completed', 'open', 'declined', 'asked', 'people_helped', 'avg_hours_to_complete'].join(','),
+    ...s.crafters.map((c) => [c.player, c.completed, c.open, c.declined, c.asked, c.people_helped, c.avg_hours].map(esc).join(','))];
+  res.set('Content-Type', 'text/csv').set('Content-Disposition', `attachment; filename="crafting-stats${s.days ? `-${s.days}d` : ''}.csv"`).send(lines.join('\n'));
+});
 router.post('/tradeskills/sync', requireRole('admin'), (req, res) => { require('./tradeskills').sync().catch(() => {}); res.json({ ok: true }); });
 
 // ================= AI access (MCP connector) =================
@@ -954,7 +983,7 @@ router.post('/raids/:id/discord/roster', (req, res) => {
 
 // ================= Admin: settings, classes, specs, instances =================
 router.put('/settings', requireRole('admin'), (req, res) => {
-  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours'];
+  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id'];
   for (const k of allowed) if (req.body[k] !== undefined) {
     let v = str(req.body[k], 100);
     if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');

@@ -625,3 +625,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .reagent-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .reagent { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border: 1px solid var(--line-soft); border-radius: 999px; font-size: 13px; color: inherit; text-decoration: none; }
 .reagent:hover { border-color: var(--gold, #e2b866); }
+
+.reagent img { width: 18px; height: 18px; border-radius: 4px; }
+.makes { margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.crafter .btn { align-self: flex-start; margin-top: 6px; }

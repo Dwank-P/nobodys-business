@@ -257,7 +257,114 @@ async function syncRoster(client, channel, r) {
 
 // ---------- Sync loop ----------
 const seen = new Map(); // raidId -> version posted
+// ---------- Crafting requests ----------
+const CRAFT_STATE = {
+  open: null, completed: '✅ Completed: crafted and received.', declined: '❌ The crafter declined this request.', cancelled: '↩️ Cancelled by the person who asked.',
+};
+// The request message: summary, where it stands, and buttons for each side
+function craftMessage(q) {
+  const d = q.details;
+  const lines = [
+    `<@${q.requester_discord}> is asking **${q.crafter_name}** (<@${q.crafter_discord}>) to make this.`,
+    q.profession ? `${q.profession}${q.skill ? ` ${q.skill}` : ''}` : null,
+    d?.makes ? `Makes **${d.makes.name}**${d.makes.quantity > 1 ? ` ×${d.makes.quantity}` : ''}` : null,
+    q.note ? `> ${q.note.replace(/\n/g, '\n> ')}` : null,
+  ];
+  const embed = new EmbedBuilder().setColor(q.state === 'completed' ? 0x4fd46b : ['declined', 'cancelled'].includes(q.state) ? 0x6b7280 : 0xe2b866)
+    .setTitle(q.recipe_name).setDescription(lines.filter(Boolean).join('\n'));
+  if (d?.reagents?.length) embed.addFields({ name: 'Reagents', value: d.reagents.map((r) => `${r.quantity}× ${r.name}`).join('\n').slice(0, 1000) });
+  const status = CRAFT_STATE[q.state] || [
+    q.crafter_done_at ? `✅ ${q.crafter_player} marked it crafted` : `⏳ Waiting for ${q.crafter_player} to craft it`,
+    q.requester_done_at ? `✅ ${q.requester_name} marked it received` : `⏳ Waiting for ${q.requester_name} to confirm they received it`,
+  ].join('\n');
+  embed.addFields({ name: 'Status', value: status });
+  if (SITE_URL) embed.setURL(`${SITE_URL}/crafting?q=${encodeURIComponent(q.recipe_name)}`);
+  const open = q.state === 'open' || q.state === 'pending';
+  const components = open ? [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`cr:${q.id}:crafted`).setLabel('Crafted').setEmoji('🔨').setStyle(ButtonStyle.Success).setDisabled(!!q.crafter_done_at),
+    new ButtonBuilder().setCustomId(`cr:${q.id}:received`).setLabel('Received').setEmoji('📦').setStyle(ButtonStyle.Success).setDisabled(!!q.requester_done_at),
+    new ButtonBuilder().setCustomId(`cr:${q.id}:decline`).setLabel('Decline').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`cr:${q.id}:cancel`).setLabel('Cancel request').setStyle(ButtonStyle.Secondary),
+  )] : [];
+  return { embeds: [embed], components };
+}
+async function onCraftButton(i) {
+  const [, id, action] = i.customId.split(':');
+  let res;
+  try { res = await api('POST', `/craft-requests/${id}/action`, { discord_id: i.user.id, action }); }
+  catch (e) { return i.reply(eph(`⚠️ ${e.message}`)); }
+  const q = res.request;
+  // redraw the original request message (the button may be on a reminder)
+  if (i.message.id === q.message_id) await i.update(craftMessage(q));
+  else {
+    await i.update({ components: [] }).catch(() => {});
+    const orig = await i.channel.messages.fetch(q.message_id).catch(() => null);
+    if (orig) await orig.edit(craftMessage(q)).catch(() => {});
+  }
+  if (q.state === 'completed') await i.channel.send(`✅ **${q.recipe_name}** is done. Thanks, <@${q.crafter_discord}>!`).catch(() => {});
+}
+// Follow-ups when one side has marked it done and the other hasn't (declined/cancelled requests are closed, so never)
+async function craftReminders(client) {
+  let due; try { due = await api('GET', '/craft-requests/reminders'); } catch { return; }
+  for (const q of due) {
+    const thread = await client.channels.fetch(q.thread_id).catch(() => null);
+    if (thread) {
+      if (thread.archived) await thread.setArchived(false).catch(() => {});
+      const crafterDone = !!q.crafter_done_at;
+      const who = crafterDone ? q.requester_discord : q.crafter_discord;
+      const text = crafterDone
+        ? `<@${who}>, ${q.crafter_player} marked **${q.recipe_name}** as crafted. Did you get it?`
+        : `<@${who}>, ${q.requester_name} marked **${q.recipe_name}** as received. Can you confirm you crafted it?`;
+      const btn = crafterDone
+        ? new ButtonBuilder().setCustomId(`cr:${q.id}:received`).setLabel('Yes, received').setEmoji('📦').setStyle(ButtonStyle.Success)
+        : new ButtonBuilder().setCustomId(`cr:${q.id}:crafted`).setLabel('Yes, crafted').setEmoji('🔨').setStyle(ButtonStyle.Success);
+      await thread.send({ content: text, components: [new ActionRowBuilder().addComponents(btn)], allowedMentions: { users: [who] } }).catch(() => {});
+    }
+    await api('POST', `/craft-requests/${q.id}/reminded`, {}).catch(() => {});
+  }
+  // requests changed on the website: redraw their messages
+  let changed; try { changed = await api('GET', '/craft-requests/changed'); } catch { return; }
+  for (const q of changed) {
+    const thread = await client.channels.fetch(q.thread_id).catch(() => null);
+    const msg = thread && (await thread.messages.fetch(q.message_id).catch(() => null));
+    if (msg) await msg.edit(craftMessage(q)).catch(() => {});
+    await api('POST', `/craft-requests/${q.id}/cleaned`, {}).catch(() => {});
+  }
+}
+// Discord doesn't let bots make group DMs, so a request opens a private thread in the crafting channel with just
+// the requester and the crafter (and the bot). The same two people reuse their thread for later requests.
+async function syncCraftRequests(client) {
+  let list;
+  try { list = await api('GET', '/craft-requests'); } catch { return; }
+  for (const q of list) {
+    const pair = [q.requester_discord, q.crafter_discord].sort().join('|');
+    try {
+      const channel = await client.channels.fetch(q.channel_id).catch(() => null);
+      if (!channel || channel.type !== ChannelType.GuildText) throw new Error('The crafting requests channel is missing or isn\'t a text channel.');
+      let thread = null;
+      if (q.existing_thread) {
+        thread = await client.channels.fetch(q.existing_thread).catch(() => null);
+        if (thread?.archived) await thread.setArchived(false).catch(() => { thread = null; });
+      }
+      if (!thread) {
+        thread = await channel.threads.create({
+          name: `Crafting: ${q.requester_name} & ${q.crafter_player}`.slice(0, 95), type: ChannelType.PrivateThread, invitable: false,
+          autoArchiveDuration: 10080, reason: 'Crafting request from the raid site',
+        });
+      }
+      for (const id of [q.requester_discord, q.crafter_discord]) await thread.members.add(id).catch(() => {});
+      const msg = await thread.send({ content: `<@${q.crafter_discord}> <@${q.requester_discord}>`, ...craftMessage(q), allowedMentions: { users: [q.requester_discord, q.crafter_discord] } });
+      await api('POST', `/craft-requests/${q.id}`, { thread_id: thread.id, channel_id: channel.id, pair, message_id: msg.id });
+    } catch (e) {
+      console.warn(`[bot] Crafting request ${q.id}: ${e.message}`);
+      await api('POST', `/craft-requests/${q.id}`, { error: /Missing Permissions|Missing Access/i.test(e.message) ? 'The bot needs "Create Private Threads" and "Send Messages in Threads" in the crafting channel.' : e.message }).catch(() => {});
+    }
+  }
+}
+
 async function sync(client) {
+  await syncCraftRequests(client);
+  await craftReminders(client);
   // Remove posts for raids that were deleted on the website
   try {
     const dels = await api('GET', '/deletions');
@@ -471,6 +578,7 @@ function createBot(cfg = {}) {
     try {
       if (i.isAutocomplete()) return onAutocomplete(i);
       if (i.isChatInputCommand()) return onCommand(i);
+      if (i.isButton() && i.customId.startsWith('cr:')) return onCraftButton(i);
       if (i.isButton() && i.customId.startsWith('su:')) {
         const [, raidId, status] = i.customId.split(':');
         if (status === 'absent') return doSignup(i, raidId, 'absent');
@@ -544,4 +652,4 @@ function startFromEnv() {
 if (require.main === module) startFromEnv();
 // for tests: point the sync loop at a site without logging in to Discord
 function configure(cfg) { BOT_API_TOKEN = cfg.apiToken; API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, ''); }
-module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis };
+module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton };
