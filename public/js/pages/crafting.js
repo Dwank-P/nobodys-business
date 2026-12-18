@@ -29,7 +29,10 @@ export async function craftingPage(view) {
     } else if (!results.length) {
       box.innerHTML = html`<div class="card empty">${icon('search')}<h3>Nobody knows that yet</h3><p class="muted">No guild member's armory lists a recipe matching “${q}”. The armory only updates after a character logs out.</p></div>`.s;
     } else {
-      box.innerHTML = html`<div class="stack" style="gap:12px">${results.map((r) => html`<div class="card"><div class="card-h"><h3 class="grow">${r.name}</h3><span class="badge">${r.profession}</span></div>
+      box.innerHTML = html`<div class="stack" style="gap:12px">${results.map((r) => html`<div class="card"><div class="card-h">
+          <button class="btn sm icon ghost" data-reagents="${r.recipe_id}" title="Show reagents">+</button>
+          <h3 class="grow">${r.name}</h3><span class="badge">${r.profession}</span></div>
+        <div class="reagents" id="rg-${r.recipe_id}" hidden></div>
         <div class="card-b"><div class="crafters">${r.crafters.map((c) => html`<div class="crafter">
           <span style="color:${classColor(c.class_name)};font-weight:600">${c.name}</span>
           <span class="small dim">${c.skill != null ? `${r.profession} ${c.skill}` : ''}${c.in_guild ? '' : ' · not in guild'}</span>
@@ -37,6 +40,7 @@ export async function craftingPage(view) {
         </div>`)}</div></div></div>`)}</div>`.s;
     }
     box.querySelectorAll('[data-prof]').forEach((b) => b.onclick = () => { prof = b.dataset.prof; q = ''; draw(); runSearch(); });
+    box.querySelectorAll('[data-reagents]').forEach((b) => b.onclick = () => toggleReagents(b));
   }
 
   function draw() {
@@ -67,4 +71,25 @@ export async function craftingPage(view) {
   }
   draw();
   if (q || prof) await runSearch();
+}
+
+// Reagents (and what it makes), fetched from Blizzard's recipe data when first opened
+const reagentCache = new Map();
+const itemLink = (it) => `https://www.wowhead.com/forever/item=${it.id}`;
+async function toggleReagents(btn) {
+  const id = Number(btn.dataset.reagents);
+  const box = document.getElementById(`rg-${id}`);
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; btn.textContent = '+'; return; }
+  box.hidden = false; btn.textContent = '−';
+  if (!reagentCache.has(id)) {
+    box.innerHTML = '<div class="small dim">Loading reagents…</div>';
+    try { reagentCache.set(id, await api(`/tradeskills/recipe/${id}`)); } catch (e) { reagentCache.set(id, { error: e.message }); }
+  }
+  const d = reagentCache.get(id);
+  box.innerHTML = d.error ? html`<div class="small dim">${d.error}</div>`.s
+    : html`${d.makes ? html`<div class="small" style="margin-bottom:8px">Makes <a href="${itemLink(d.makes)}" target="_blank" rel="noopener">${d.makes.name}</a>${d.makes.quantity > 1 ? ` ×${d.makes.quantity}` : ''}</div>` : ''}
+      ${d.reagents?.length ? html`<div class="reagent-list">${d.reagents.map((r) => html`<a class="reagent" href="${itemLink(r)}" target="_blank" rel="noopener"><b>${r.quantity}×</b> ${r.name}</a>`)}</div>`
+        : html`<div class="small dim">No reagents listed.</div>`}`.s;
+  try { window.$WowheadPower?.refreshLinks(); } catch { /* tooltips are optional */ }
 }

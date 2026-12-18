@@ -375,6 +375,7 @@ router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => 
 router.get('/tradeskills', requireRole('member'), (req, res) => res.json(require('./tradeskills').overview()));
 router.get('/tradeskills/status', requireRole('member'), (req, res) => res.json(require('./tradeskills').info()));
 router.get('/tradeskills/search', requireRole('member'), (req, res) => res.json(require('./tradeskills').search(str(req.query.q, 80), str(req.query.p, 40) || null)));
+router.get('/tradeskills/recipe/:id', requireRole('member'), wrap(async (req, res) => res.json(await require('./tradeskills').recipe(int(req.params.id)))));
 router.post('/tradeskills/sync', requireRole('admin'), (req, res) => { require('./tradeskills').sync().catch(() => {}); res.json({ ok: true }); });
 
 // ================= AI access (MCP connector) =================

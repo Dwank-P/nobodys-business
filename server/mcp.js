@@ -74,6 +74,8 @@ function buildServer(ctx) {
   });
   tool('crafting_search', { title: 'Who can craft it', description: 'Searches every guild member\'s known recipes (from the armory) and lists who can make it, with their skill.', inputSchema: { recipe: z.string().describe('Part of a recipe name, e.g. "Supreme Power" or "Crusader"'), profession: z.string().optional() }, annotations: RO }, async ({ recipe, profession }) =>
     text(await api('GET', `/tradeskills/search?${new URLSearchParams({ q: recipe, ...(profession ? { p: profession } : {}) })}`)));
+  tool('recipe_details', { title: 'Recipe reagents', description: 'Reagents for a recipe and what it makes (ids from crafting_search).', inputSchema: { recipe_id: z.number().int() }, annotations: RO }, async ({ recipe_id }) =>
+    text(await api('GET', `/tradeskills/recipe/${recipe_id}`)));
   tool('armory_lookup', {
     title: 'Armory lookup', annotations: RO,
     description: `Blizzard's WoW: Forever armory for one character, raw. Endpoints: ${ARMORY_ENDPOINTS.join(', ')}.`,
@@ -111,6 +113,10 @@ function buildServer(ctx) {
         counts: { users: get('SELECT COUNT(*) n FROM users').n, pending_users: get("SELECT COUNT(*) n FROM users WHERE role = 'pending'").n, characters: get('SELECT COUNT(*) n FROM characters').n,
           upcoming_raids: get("SELECT COUNT(*) n FROM raids WHERE starts_at > datetime('now') AND status != 'cancelled'").n },
       });
+    });
+    tool('armory_data', { title: 'Blizzard game data', description: 'Raw Blizzard game data for WoW: Forever (recipes, items, professions…), e.g. /data/wow/recipe/9980 or /data/wow/profession/171.', inputSchema: { path: z.string().regex(/^\/data\/wow\/[a-z0-9/_-]+$/i) }, annotations: RO }, async ({ path }) => {
+      const s = JSON.stringify(await require('./armory').data(getSettings().guild_region || getSettings().region || 'us', path), null, 1);
+      return text(s.length > 60000 ? `${s.slice(0, 60000)}\n… (cut)` : s);
     });
     tool('recent_logs', { title: 'Server logs', description: 'The last lines the server printed, newest last. Secrets are masked.', inputSchema: { lines: z.number().int().min(1).max(500).default(150), contains: z.string().optional() }, annotations: RO }, async ({ lines, contains }) => {
       const q = contains?.toLowerCase();

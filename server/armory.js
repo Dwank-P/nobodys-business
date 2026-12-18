@@ -119,7 +119,7 @@ async function equipment(name, surname, region = 'us') {
 // Blizzard puts in any member's character profile, and read that guild's /roster.
 const BLIZZ_CLASS = { 1: 'Warrior', 2: 'Paladin', 3: 'Hunter', 4: 'Rogue', 5: 'Priest', 7: 'Shaman', 8: 'Mage', 9: 'Warlock', 11: 'Druid' };
 
-async function getHref(region, href) {
+async function getHref(region, href, notFound = 'The armory has no roster for that guild yet.') {
   const r = region === 'eu' ? 'eu' : 'us';
   const token = await getToken(r);
   const u = new URL(href);
@@ -127,9 +127,19 @@ async function getHref(region, href) {
   if (!u.searchParams.get('namespace')) u.searchParams.set('namespace', NAMESPACE_TMPL.replace('{region}', r));
   u.searchParams.set('locale', r === 'eu' ? 'en_GB' : 'en_US');
   const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.status === 404) { const e = new Error('The armory has no roster for that guild yet.'); e.status = 404; throw e; }
+  if (res.status === 404) { const e = new Error(notFound); e.status = 404; throw e; }
   if (!res.ok) throw new Error(`Armory request failed (${res.status})`);
   return res.json();
+}
+
+// Game data (recipes, items…) for Forever: the namespace comes from the links the armory itself gives out
+// (e.g. static-1.60.1_70399-forever-us), so it always matches the current game version.
+let staticNs = null;
+const rememberNamespace = (href) => { const m = String(href || '').match(/namespace=(static-[^&]*forever[^&]*)/); if (m) staticNs = m[1]; };
+async function data(region, pathPart) {
+  const r = region === 'eu' ? 'eu' : 'us';
+  const ns = staticNs ? staticNs.replace(/-(us|eu)$/, `-${r}`) : `static-forever-${r}`;
+  return getHref(r, `https://${r}.api.blizzard.com${pathPart}?namespace=${ns}`, 'Blizzard has no data for that.');
 }
 
 // Finds the guild of one of its members: returns { name, href }
@@ -172,4 +182,4 @@ async function talents(name, surname, region = 'us') {
 // Any profile path, raw (the AI access connector uses this to see what the armory offers)
 const raw = (region, p) => apiGet(region === 'eu' ? 'eu' : 'us', p);
 
-module.exports = { enabled, lookup, equipment, talents, raw, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };
+module.exports = { enabled, lookup, equipment, talents, raw, data, rememberNamespace, getHref, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };

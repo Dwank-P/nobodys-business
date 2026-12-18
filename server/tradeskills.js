@@ -23,7 +23,11 @@ CREATE TABLE IF NOT EXISTS crafter_recipes (
   PRIMARY KEY (crafter_id, recipe_id)
 );
 CREATE INDEX IF NOT EXISTS idx_crafter_recipes_name ON crafter_recipes(name);
+CREATE TABLE IF NOT EXISTS recipe_details (
+  recipe_id INTEGER PRIMARY KEY, data TEXT, error TEXT, fetched_at TEXT NOT NULL
+);
 `);
+try { db.exec('ALTER TABLE crafter_recipes ADD COLUMN href TEXT'); } catch { /* already there */ }
 
 let status = { state: 'idle', error: null, checked_at: null, characters: 0, with_professions: 0, failed: 0 };
 try { status = { ...status, ...JSON.parse(getSettings().tradeskills_state || '{}') }; } catch { /* */ }
@@ -62,7 +66,11 @@ async function syncOne(t) {
           const tier = (pr.tiers || [])[0] || {};
           run('INSERT OR REPLACE INTO crafter_skills (crafter_id, profession, skill, max_skill, secondary) VALUES (?,?,?,?,?)', c.id, prof, tier.skill_points ?? null, tier.max_skill_points ?? null, secondary);
           for (const tr of pr.tiers || []) {
-            for (const r of tr.known_recipes || []) if (r.id && r.name) run('INSERT OR REPLACE INTO crafter_recipes (crafter_id, recipe_id, name, profession) VALUES (?,?,?,?)', c.id, r.id, r.name, prof);
+            for (const r of tr.known_recipes || []) {
+              if (!r.id || !r.name) continue;
+              armory.rememberNamespace(r.key?.href);
+              run('INSERT OR REPLACE INTO crafter_recipes (crafter_id, recipe_id, name, profession, href) VALUES (?,?,?,?,?)', c.id, r.id, r.name, prof, r.key?.href || null);
+            }
           }
         }
       }
@@ -127,6 +135,33 @@ function overview() {
   return [...out.values()];
 }
 
+// Reagents and what a recipe makes, from Blizzard's recipe data (fetched when first asked for, kept a week)
+async function recipe(recipeId) {
+  const id = Number(recipeId);
+  const cached = get('SELECT * FROM recipe_details WHERE recipe_id = ?', id);
+  if (cached && Date.now() - new Date(cached.fetched_at).getTime() < 7 * 864e5 && (cached.data || Date.now() - new Date(cached.fetched_at).getTime() < 6 * 3600e3)) {
+    return cached.data ? JSON.parse(cached.data) : { recipe_id: id, error: cached.error };
+  }
+  const row = get('SELECT name, profession, href FROM crafter_recipes WHERE recipe_id = ? AND href IS NOT NULL LIMIT 1', id) || get('SELECT name, profession FROM crafter_recipes WHERE recipe_id = ? LIMIT 1', id);
+  const region = getSettings().guild_region || getSettings().region || 'us';
+  try {
+    const d = row?.href ? await armory.getHref(region, row.href, 'Blizzard has no data for this recipe.') : await armory.data(region, `/data/wow/recipe/${id}`);
+    const item = (x) => (x ? { id: x.id, name: x.name } : null);
+    const crafted = d.crafted_item || d.alliance_crafted_item || d.horde_crafted_item || null;
+    const out = {
+      recipe_id: id, name: d.name || row?.name, profession: row?.profession || null,
+      makes: crafted ? { ...item(crafted), quantity: d.crafted_quantity?.value ?? d.crafted_quantity?.minimum ?? 1 } : null,
+      reagents: (d.reagents || []).map((r) => ({ ...item(r.reagent), quantity: r.quantity ?? 1 })).filter((r) => r.id),
+      rank: d.rank ?? null,
+    };
+    run('INSERT OR REPLACE INTO recipe_details (recipe_id, data, error, fetched_at) VALUES (?,?,NULL,?)', id, JSON.stringify(out), new Date().toISOString());
+    return out;
+  } catch (e) {
+    run('INSERT OR REPLACE INTO recipe_details (recipe_id, data, error, fetched_at) VALUES (?,NULL,?,?)', id, e.message, new Date().toISOString());
+    return { recipe_id: id, error: e.status === 404 ? 'Blizzard has no reagent data for this recipe.' : e.message };
+  }
+}
+
 const info = () => ({ ...status, armory_enabled: armory.enabled() });
 
 function start() {
@@ -136,4 +171,4 @@ function start() {
   setInterval(() => { if (due()) sync().catch(() => {}); }, 3600e3);
 }
 
-module.exports = { sync, search, overview, info, start, targets };
+module.exports = { sync, search, overview, info, start, targets, recipe };
