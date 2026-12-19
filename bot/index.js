@@ -282,7 +282,7 @@ function craftMessage(q) {
   ].join('\n');
   embed.addFields({ name: 'Status', value: status });
   if (SITE_URL) embed.setURL(`${SITE_URL}/crafting?q=${encodeURIComponent(q.recipe_name)}`);
-  const open = q.state === 'open' || q.state === 'pending';
+  const open = ['open', 'pending', 'posting'].includes(q.state);
   const components = open ? [new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`cr:${q.id}:crafted`).setLabel('Crafted').setEmoji('🔨').setStyle(ButtonStyle.Success).setDisabled(!!q.crafter_done_at),
     new ButtonBuilder().setCustomId(`cr:${q.id}:received`).setLabel('Received').setEmoji('📦').setStyle(ButtonStyle.Success).setDisabled(!!q.requester_done_at),
@@ -336,7 +336,16 @@ async function craftReminders(client) {
 }
 // Discord doesn't let bots make group DMs, so a request opens a private thread in the crafting channel with just
 // the requester and the crafter (and the bot). The same two people reuse their thread for later requests.
-async function syncCraftRequests(client) {
+let craftRun = null; let craftAgain = false;
+function syncCraftRequests(client) {
+  if (craftRun) { craftAgain = true; return craftRun; }
+  craftRun = (async () => {
+    try { do { craftAgain = false; await postCraftRequests(client); } while (craftAgain); }
+    finally { craftRun = null; }
+  })();
+  return craftRun;
+}
+async function postCraftRequests(client) {
   let list;
   try { list = await api('GET', '/craft-requests'); } catch { return; }
   for (const q of list) {
@@ -525,7 +534,16 @@ async function setupGuild(client, guildId, opts = {}) {
   return done;
 }
 
-async function sync(client) {
+let syncRun = null; let syncAgain = false;
+function sync(client) {
+  if (syncRun) { syncAgain = true; return syncRun; }
+  syncRun = (async () => {
+    try { do { syncAgain = false; await syncOnce(client); } while (syncAgain); }
+    finally { syncRun = null; }
+  })();
+  return syncRun;
+}
+async function syncOnce(client) {
   await syncRecipeChannel(client);
   await syncCraftRequests(client);
   await craftReminders(client);

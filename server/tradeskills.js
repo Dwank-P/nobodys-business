@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS recipe_details (
 `);
 try { db.exec('ALTER TABLE crafter_recipes ADD COLUMN href TEXT'); } catch { /* already there */ }
 // request tracking: each side marks it done; both = completed. Or the crafter declines / the requester cancels.
-for (const col of ['dirty INTEGER NOT NULL DEFAULT 0', 'message_id TEXT', 'crafter_done_at TEXT', 'requester_done_at TEXT', 'completed_at TEXT', 'closed_at TEXT', 'reminded_at TEXT', 'reminders INTEGER NOT NULL DEFAULT 0']) {
+for (const col of ['claimed_at TEXT', 'dirty INTEGER NOT NULL DEFAULT 0', 'message_id TEXT', 'crafter_done_at TEXT', 'requester_done_at TEXT', 'completed_at TEXT', 'closed_at TEXT', 'reminded_at TEXT', 'reminders INTEGER NOT NULL DEFAULT 0']) {
   try { db.exec(`ALTER TABLE craft_requests ADD COLUMN ${col}`); } catch { /* already there */ }
 }
 db.exec("UPDATE craft_requests SET state = 'open' WHERE state = 'sent'");
@@ -195,14 +195,22 @@ function request(user, recipeId, crafterName, note) {
   return { id, crafter_player: owner.display_name };
 }
 // For the bot: requests waiting to be posted, with everything it needs
+// For the bot: requests waiting to be posted, with everything it needs. Each is handed out once ("posting");
+// if the bot never reports back (restart mid-post), it's handed out again after 5 minutes.
 function pendingRequests() {
+  const ids = tx(() => {
+    const rows = all("SELECT id FROM craft_requests WHERE state = 'pending' OR (state = 'posting' AND claimed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes')) ORDER BY id LIMIT 20");
+    for (const r of rows) run("UPDATE craft_requests SET state = 'posting', claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", r.id);
+    return rows.map((r) => r.id);
+  });
+  if (!ids.length) return [];
   return all(`SELECT q.*, a.discord_id AS requester_discord, a.display_name AS requester_name, b.discord_id AS crafter_discord, b.display_name AS crafter_player,
       s.skill, s.max_skill, t.thread_id AS existing_thread, t.channel_id AS existing_channel
     FROM craft_requests q JOIN users a ON a.id = q.requester_id JOIN users b ON b.id = q.crafter_user_id
     LEFT JOIN crafters c ON (c.name || CASE WHEN c.surname != '' THEN ' ' || c.surname ELSE '' END) = q.crafter_name
     LEFT JOIN crafter_skills s ON s.crafter_id = c.id AND s.profession = q.profession
     LEFT JOIN craft_threads t ON t.pair = (CASE WHEN a.discord_id < b.discord_id THEN a.discord_id || '|' || b.discord_id ELSE b.discord_id || '|' || a.discord_id END)
-    WHERE q.state = 'pending' ORDER BY q.id LIMIT 20`).map((q) => {
+    WHERE q.id IN (${ids.map(() => '?').join(',')}) GROUP BY q.id ORDER BY q.id`, ...ids).map((q) => {
     const det = get('SELECT data FROM recipe_details WHERE recipe_id = ?', q.recipe_id)?.data;
     return { ...q, channel_id: getSettings().craft_channel_id, details: det ? JSON.parse(det) : null };
   });
@@ -234,7 +242,7 @@ function act(id, by, action) {
   const isCrafter = by.userId ? by.userId === q.crafter_user_id : by.discordId === q.crafter_discord;
   const isRequester = by.userId ? by.userId === q.requester_id : by.discordId === q.requester_discord;
   if (!isCrafter && !isRequester) throw new HttpError(403, 'Only the crafter or the person who asked can update this request.');
-  if (!['open', 'pending'].includes(q.state)) throw new HttpError(409, `This request is already ${q.state}.`);
+  if (!['open', 'pending', 'posting'].includes(q.state)) throw new HttpError(409, `This request is already ${q.state}.`);
   const now = new Date().toISOString();
   if (action === 'crafted') {
     if (!isCrafter) throw new HttpError(403, 'Only the crafter can mark it crafted.');

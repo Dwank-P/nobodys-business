@@ -81,10 +81,10 @@ export async function craftingPage(view) {
   // ---- requests: asked by you, and asked of you ----
   async function drawRequests(box) {
     const list = await api('/tradeskills/requests');
-    const STATE = { pending: ['amber', 'Sending'], open: ['amber', 'Open'], completed: ['green', 'Completed'], declined: ['', 'Declined'], cancelled: ['', 'Cancelled'] };
+    const STATE = { pending: ['amber', 'Sending'], posting: ['amber', 'Sending'], open: ['amber', 'Open'], completed: ['green', 'Completed'], declined: ['', 'Declined'], cancelled: ['', 'Cancelled'] };
     const row = (r) => {
       const [cls, label] = STATE[r.state] || ['', r.state];
-      const open = r.state === 'open' || r.state === 'pending';
+      const open = ['open', 'pending', 'posting'].includes(r.state);
       return html`<tr><td><b>${r.recipe}</b><div class="small dim">${r.profession || ''}</div></td>
         <td>${r.mine_as === 'requester' ? html`${r.crafter} <span class="dim small">(${r.crafter_player})</span>` : r.requester}</td>
         <td><span class="badge ${cls}">${label}</span>${open ? html`<div class="small dim" style="margin-top:4px">${r.crafter_done ? 'crafted ✓' : 'not crafted yet'} · ${r.requester_done ? 'received ✓' : 'not received yet'}</div>` : ''}</td>
@@ -167,7 +167,7 @@ async function requestCraft(btn) {
         await new Promise((res) => setTimeout(res, 2000));
         const st = await api(`/tradeskills/request/${r.id}`).catch(() => null);
         if (st?.state === 'failed') { toast(`The bot couldn't send it: ${st.error}`, 'err'); break; }
-        if (st?.state === 'sent') break;
+        if (st?.state === 'open') break;
       }
     } catch (e) { toast(e.message, 'err'); }
     busy(btn, false);
