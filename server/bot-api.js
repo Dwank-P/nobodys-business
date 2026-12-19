@@ -146,6 +146,8 @@ router.post('/channels', (req, res) => {
         String(c.id), String(c.name || '').slice(0, 100), c.category ? String(c.category).slice(0, 100) : null, Number(c.position) || 0, c.can_post ? 1 : 0, c.can_thread ? 1 : 0);
     }
   });
+  if (Array.isArray(req.body.skipped)) require('./db').setSetting('discord_skipped_channels', JSON.stringify(req.body.skipped.slice(0, 200).map((c) => ({ name: String(c.name || '').slice(0, 100), kind: String(c.kind || ''), category: c.category ? String(c.category).slice(0, 100) : null }))));
+  if (Array.isArray(req.body.perms)) require('./db').setSetting('discord_bot_perms', JSON.stringify(req.body.perms.slice(0, 10)));
   res.json({ ok: true, count: list.length });
 });
 

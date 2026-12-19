@@ -106,6 +106,15 @@ function buildServer(ctx) {
 
   // ---------- admins ----------
   if (atLeast('admin')) {
+    tool('discord_channels', { title: 'Discord channels', description: 'Channels the bot sees (whether it can post or open private threads, hidden from pickers), forum/voice channels it skips, permissions its role is missing, and which channels the site uses.', inputSchema: {}, annotations: RO }, async () => {
+      const st = getSettings();
+      const d = await api('GET', '/admin/discord');
+      const name = (id) => (id ? (d.channels.find((c) => c.id === id)?.name || `unknown channel ${id}`) : null);
+      return text({ bot: d.status?.state, servers: (d.status?.guilds || []).map((g) => g.name), missing_permissions: d.bot_perms,
+        using: { raid_signups: name(st.discord_channel_id), crafting_requests: name(st.craft_channel_id), recipe_search: name(st.recipe_channel_id) },
+        channels: d.channels.map((c) => ({ name: c.name, category: c.category, bot_can_post: c.can_post, bot_can_open_threads: c.can_thread, hidden_from_pickers: c.hidden })),
+        skipped: d.skipped_channels });
+    });
     tool('site_status', { title: 'Site status', description: 'Settings (no secrets), Discord bot, sim server, game data and BiS sync, guild roster and crafting sync, counts.', inputSchema: {}, annotations: RO }, async () => {
       const s = getSettings();
       const ds = require('./datasync'); const bis = ds.status();

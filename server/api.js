@@ -304,6 +304,8 @@ router.get('/admin/discord', requireRole('admin'), (req, res) => {
   res.json({
     ...discord.adminInfo(reqOrigin(req)),
     default_channel_id: getSettings().discord_channel_id || null,
+    skipped_channels: (() => { try { return JSON.parse(getSettings().discord_skipped_channels || '[]'); } catch { return []; } })(),
+    bot_perms: (() => { try { return JSON.parse(getSettings().discord_bot_perms || '[]'); } catch { return []; } })(),
     channels: all('SELECT * FROM discord_channels ORDER BY category IS NOT NULL, category, position, name').map((c) => ({ ...c, can_post: !!c.can_post, can_thread: !!c.can_thread, hidden: hidden.has(c.id) })),
   });
 });

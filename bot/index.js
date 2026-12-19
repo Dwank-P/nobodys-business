@@ -567,11 +567,15 @@ async function reportChannels(client) {
     if (!guilds.length) { await api('POST', '/channels', { channels: [] }); return; }
     const out = [];
     const roles = [];
+    const skipped = []; // forum and voice channels: can't hold the bot's posts or private threads
+    const perms = [];
     for (const g of guilds) {
       const guild = await g.fetch?.() || g;
       const me = guild.members.me || (await guild.members.fetchMe().catch(() => null));
       const chans = await guild.channels.fetch();
+      const KIND = { [ChannelType.GuildForum]: 'forum', [ChannelType.GuildVoice]: 'voice', [ChannelType.GuildStageVoice]: 'stage', [ChannelType.GuildMedia]: 'media' };
       for (const c of chans.values()) {
+        if (c && KIND[c.type]) { skipped.push({ id: c.id, name: c.name, kind: KIND[c.type], category: c.parent?.name || null }); continue; }
         if (!c || (c.type !== ChannelType.GuildText && c.type !== ChannelType.GuildAnnouncement)) continue;
         const perms = me ? c.permissionsFor(me) : null;
         const canPost = !!perms && perms.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory]);
@@ -579,13 +583,14 @@ async function reportChannels(client) {
         const canThread = c.type === ChannelType.GuildText && !!perms && perms.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.SendMessagesInThreads]);
         out.push({ id: c.id, name: guilds.length > 1 ? `${c.name} (${guild.name})` : c.name, category: c.parent?.name || null, position: (c.parent?.rawPosition ?? -1) * 1000 + c.rawPosition, can_post: canPost, can_thread: canThread });
       }
+      if (me) perms.push({ guild: guild.name, missing: SETUP_PERMS.filter(([k]) => !me.permissions.has(PermissionFlagsBits[k])).map(([, l]) => l) });
       const rs = await guild.roles.fetch();
       for (const r of rs.values()) {
         if (r.id === guild.id || r.managed) continue; // skip @everyone and bot/integration roles
         roles.push({ id: r.id, guild_id: guild.id, name: guilds.length > 1 ? `${r.name} (${guild.name})` : r.name, color: r.hexColor, position: r.position });
       }
     }
-    await api('POST', '/channels', { channels: out, roles });
+    await api('POST', '/channels', { channels: out, roles, skipped, perms });
   } catch (e) { console.warn('[bot] channel report failed:', e.message); }
 }
 const reportSoon = (client) => { clearTimeout(channelTimer); channelTimer = setTimeout(() => reportChannels(client), 3000); };
