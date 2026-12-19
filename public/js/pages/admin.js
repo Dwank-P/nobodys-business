@@ -1,6 +1,7 @@
 import { state, api, can, loadMeta } from '../store.js';
 import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText, relTime } from '../ui.js';
 import { activityRow } from './dashboard.js';
+import { openChannelSetup } from '../discord-setup.js';
 import { loadChannels, channelPicker, channelField, bindChannelRefresh, postWhenField, bindPostWhen, readPostWhen } from '../components.js';
 import { navigate, rerenderShell } from '../app.js';
 
@@ -256,14 +257,10 @@ async function discordSection(view, head) {
         ${st.state === 'online' && servers.length ? html`<div class="card" id="autosetup">
           <div class="card-h"><h3 class="grow">Set up channels for me</h3></div>
           <div class="card-b stack" style="gap:10px">
-            <div class="small muted">The bot makes a category with these channels in <b>${servers[0].name}</b>, sets their permissions and points the site at them. Channels it already made are reused and their permissions fixed; nothing else in your server is touched.</div>
-            <label class="field">Category name<input id="as-cat" value="${state.meta.settings.guild_name || "Nobody's Business"}" maxlength="100" /></label>
-            <label class="chan-row"><input type="checkbox" id="as-signups" checked /><span class="grow"><b>#raid-signups</b> <span class="small dim">read-only; raid posts with signup buttons</span></span></label>
-            <label class="chan-row"><input type="checkbox" id="as-crafting" checked /><span class="grow"><b>#crafting-requests</b> <span class="small dim">read-only; private request threads open here</span></span></label>
-            <label class="chan-row"><input type="checkbox" id="as-recipes" checked /><span class="grow"><b>#recipe-search</b> <span class="small dim">/search here; the bot pins a how-to and clears other messages</span></span></label>
-            <label class="field">Who can see them
-              <select id="as-role"><option value="">Everyone in the server</option>${(d.roles || []).map((r) => html`<option value="${r.id}">Only @${r.name}</option>`)}</select></label>
-            <div class="row"><button class="btn primary" id="as-go">${icon('bolt')}Set up channels</button><span class="small dim grow" id="as-out"></span></div>
+            <div class="small muted">The bot creates categories and channels in <b>${servers[0].name}</b> with the right permissions, and the site starts using them. You choose the names.</div>
+            <ul class="setup-list small"><li><b>Crafting</b> category: a <b>#search</b> channel for /search and a read-only <b>#requests</b> channel for private request threads.</li>
+              <li><b>Sign ups</b> category: channels you name, e.g. one per raid, each posting that raid's signups.</li></ul>
+            <div class="row"><button class="btn primary" id="as-go">${icon('bolt')}Set up channels…</button><span class="small dim grow" id="as-out"></span></div>
           </div></div>` : ''}
 
         <div class="card">
@@ -321,16 +318,7 @@ async function discordSection(view, head) {
       await api('/settings', { method: 'PUT', body: { recipe_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));
       await loadMeta(); toast(e.target.value ? 'Recipe search channel saved. The bot posts its how-to there shortly' : 'Recipe search channel turned off');
     });
-    q('#as-go')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget; busy(btn);
-      try {
-        const r = await api('/admin/discord/setup-server', { method: 'POST', body: {
-          category: q('#as-cat').value, role_id: q('#as-role').value || null,
-          channels: { signups: q('#as-signups').checked, crafting: q('#as-crafting').checked, recipes: q('#as-recipes').checked } } });
-        toast([r.created.length ? `Created ${r.created.join(', ')}` : '', r.updated.length ? `Fixed ${r.updated.join(', ')}` : ''].filter(Boolean).join('. ') || 'All set');
-        await loadMeta(); await reload();
-      } catch (err) { toast(err.message, 'err'); busy(btn, false); }
-    });
+    q('#as-go')?.addEventListener('click', () => openChannelSetup({ onDone: reload }));
     q('#craftchan')?.addEventListener('change', async (e) => {
       await api('/settings', { method: 'PUT', body: { craft_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));
       await loadMeta(); toast(e.target.value ? 'Crafting requests channel saved' : 'Crafting requests turned off');

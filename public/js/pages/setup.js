@@ -1,6 +1,7 @@
 // First-run setup: every step to get the site fully working, with links, live status and the fields to paste keys into
 import { api, loadMeta, state } from '../store.js';
 import { html, render, icon, toast, busy, copyText } from '../ui.js';
+import { openChannelSetup } from '../discord-setup.js';
 
 export async function setupPage(view) {
   let timer = null;
@@ -60,8 +61,8 @@ export async function setupPage(view) {
           : html`<div class="small dim">Save the bot token first.</div>`}`)}
 
       ${box(5, 'channels', 'Channels', false, html`
-        <div class="small muted">One click: the bot makes a category with <b>#raid-signups</b>, <b>#crafting-requests</b> and <b>#recipe-search</b>, sets who can do what in each, and the site starts using them. You can also pick existing channels on the Discord page.</div>
-        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="autosetup" ${st.bot_invited.done ? '' : 'disabled'}>${icon('bolt')}Set up channels for me</button>
+        <div class="small muted">The bot creates a <b>Crafting</b> category (<b>#search</b> and <b>#requests</b>) and a <b>Sign ups</b> category with the channels you name, sets who can do what in each, and the site starts using them. Or pick existing channels on the Discord page.</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="autosetup" ${st.bot_invited.done ? '' : 'disabled'}>${icon('bolt')}Set up channels…</button>
           <a class="btn" href="/admin/discord" data-link>Pick channels myself</a></div>
         <div class="small dim">${['signups', 'crafting', 'recipes'].map((k) => `${{ signups: 'Raid signups', crafting: 'Crafting requests', recipes: 'Recipe search' }[k]}: ${st.channels[k] ? '✓' : 'not set'}`).join(' · ')}</div>`)}
 
@@ -95,7 +96,7 @@ export async function setupPage(view) {
     save('#savesec', () => { const v = q('#sec').value.trim(); if (!v) throw new Error('Paste the client secret first'); return api('/admin/discord', { method: 'PUT', body: { client_secret: v } }); }, 'Sign in with Discord is on');
     save('#savebz', () => api('/admin/blizzard', { method: 'PUT', body: { client_id: q('#bzid').value, client_secret: q('#bzsec').value } }), 'Blizzard keys work and are saved');
     save('#gset', async () => { const v = q('#gchar').value.trim(); if (!v) throw new Error('Type a character who is in the guild'); const r = await api('/admin/guild', { method: 'PUT', body: { character: v } }); if (r.state === 'error') throw new Error(r.error); }, 'Guild found. Reading its roster and professions now');
-    save('#autosetup', () => api('/admin/discord/setup-server', { method: 'POST', body: { category: state.meta.settings.guild_name, channels: { signups: true, crafting: true, recipes: true } } }), 'Channels ready');
+    q('#autosetup')?.addEventListener('click', () => openChannelSetup({ onDone: draw }));
   };
   await draw();
   // keep ticks live while the bot starts or joins a server

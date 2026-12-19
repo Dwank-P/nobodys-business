@@ -649,3 +649,8 @@ input[type=color] { padding: 2px; height: 38px; }
 .setup-card.done { opacity: .82; }
 .setup-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; }
 .setup-list b { color: var(--text); }
+
+.dimmed { opacity: .45; pointer-events: none; }
+.su-row > label { display: inline-flex; align-items: center; gap: 5px; flex: none; margin: 0; }
+.su-row input[type=radio] { width: auto; height: auto; margin: 0; flex: none; }
+.su-row .su-del { flex: none; }

@@ -365,12 +365,34 @@ router.post('/admin/sims/update', requireRole('admin'), async (req, res) => {
 router.get('/sims/status', (req, res) => { const i = require('./sims').info(); res.json({ mode: i.mode, state: i.state, version: i.version }); });
 
 // One click: the bot makes a category with signup, crafting and recipe search channels, sets their permissions, and the site uses them
+// One click: the bot makes categories and channels from a layout, sets their permissions, and the site uses them.
+// body: { role_id, crafting: { category, search, requests } | null, signups: { category, channels: [{ name, instance_id, default }] } | null }
 router.post('/admin/discord/setup-server', requireRole('admin'), async (req, res) => {
   const b = req.body || {};
-  const r = await discord.setupGuild({ category: b.category, role_id: b.role_id || null, channels: b.channels || {} });
-  if (r.channels.signups && (b.make_default !== false)) setSetting('discord_channel_id', r.channels.signups);
+  const groups = [];
+  const nm = (v, d) => (String(v ?? '').trim() || d).slice(0, 100);
+  if (b.crafting) {
+    const ch = [];
+    if (b.crafting.search !== false) ch.push({ key: 'recipes', name: nm(b.crafting.search, 'search'), kind: 'recipes' });
+    if (b.crafting.requests !== false) ch.push({ key: 'crafting', name: nm(b.crafting.requests, 'requests'), kind: 'crafting' });
+    groups.push({ category: nm(b.crafting.category, 'Crafting'), channels: ch });
+  }
+  const signupRows = Array.isArray(b.signups?.channels) ? b.signups.channels.filter((c) => String(c.name || '').trim()).slice(0, 20) : [];
+  if (b.signups && signupRows.length) {
+    groups.push({ category: nm(b.signups.category, 'Sign ups'), channels: signupRows.map((c, i) => ({ key: `signup-${i}`, name: c.name, kind: 'signups' })) });
+  }
+  if (!groups.length) throw new HttpError(400, 'Pick at least one thing to set up.');
+  const r = await discord.setupGuild({ role_id: b.role_id || null, groups });
   if (r.channels.crafting) setSetting('craft_channel_id', r.channels.crafting);
   if (r.channels.recipes) { setSetting('recipe_channel_id', r.channels.recipes); setSetting('recipe_howto_message_id', ''); }
+  signupRows.forEach((c, i) => {
+    const id = r.channels[`signup-${i}`]; if (!id) return;
+    if (c.default) setSetting('discord_channel_id', id);
+    if (int(c.instance_id)) run('UPDATE instances SET discord_channel_id = ? WHERE id = ?', id, int(c.instance_id));
+  });
+  if (signupRows.length && !signupRows.some((c) => c.default) && r.channels['signup-0'] && !getSettings().discord_channel_id) setSetting('discord_channel_id', r.channels['signup-0']);
+  // channels the site uses are never hidden from pickers
+  const hidden = discord.hiddenChannels(); Object.values(r.channels).forEach((id) => hidden.delete(id)); discord.setHiddenChannels([...hidden]);
   audit(req.user.id, 'discord.setup', `${[...r.created, ...r.updated].join(', ') || 'nothing to change'} in ${r.guild}`);
   res.json(r);
 });

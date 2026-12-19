@@ -4,7 +4,7 @@
 const {
   Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, EmbedBuilder,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags, ChannelType, PermissionFlagsBits,
-  ModalBuilder, TextInputBuilder, TextInputStyle,
+  ModalBuilder, TextInputBuilder, TextInputStyle, PermissionsBitField,
 } = require('discord.js');
 
 // Config is set by createBot() (the website starts the bot in-process), or from env when run standalone.
@@ -471,42 +471,55 @@ async function setupGuild(client, guildId, opts = {}) {
   if (missing.length) throw Object.assign(new Error(`The bot's role is missing: ${missing.join(', ')}. Re-invite it with the invite link (it asks for these), or add them to its role in Server Settings → Roles.`), { status: 400, missing });
   const reason = 'Nobody\'s Business setup';
   const chans = await guild.channels.fetch();
-  const catName = String(opts.category || 'Nobody\'s Business').slice(0, 100);
+  const slugify = (n) => String(n || '').trim().toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
   const done = { guild: guild.name, created: [], updated: [], channels: {} };
-  let cat = chans.find((c) => c?.type === ChannelType.GuildCategory && c.name.toLowerCase() === catName.toLowerCase());
-  if (!cat) { cat = await guild.channels.create({ name: catName, type: ChannelType.GuildCategory, reason }); done.created.push(catName); }
   const viewer = /^\d{5,25}$/.test(String(opts.role_id || '')) && guild.roles.cache.get(String(opts.role_id)) ? String(opts.role_id) : null;
   const everyone = guild.roles.everyone.id;
   const base = [P.ViewChannel, P.SendMessages, P.EmbedLinks, P.ReadMessageHistory, P.ManageMessages, P.AttachFiles];
-  const SPECS = {
-    signups: { name: 'raid-signups', topic: 'Raid signups: press the buttons on a raid to sign up.',
+  // what each kind of channel lets people (and the bot) do
+  const KINDS = {
+    signups: { topic: 'Raid signups: press the buttons on a raid to sign up.',
       people: { allow: [P.ViewChannel, P.ReadMessageHistory, P.UseApplicationCommands], deny: [P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads] }, bot: base },
-    crafting: { name: 'crafting-requests', topic: 'Crafting requests open as private threads here, just for the crafter and the person asking.',
+    crafting: { topic: 'Crafting requests open as private threads here, just for the crafter and the person asking.',
       people: { allow: [P.ViewChannel, P.ReadMessageHistory, P.SendMessagesInThreads], deny: [P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads] }, bot: [...base, P.CreatePrivateThreads, P.SendMessagesInThreads, P.ManageThreads] },
-    recipes: { name: 'recipe-search', topic: 'Type /search and a recipe or item to find who can craft it.',
+    recipes: { topic: 'Type /search and a recipe or item to find who can craft it.',
       people: { allow: [P.ViewChannel, P.ReadMessageHistory, P.SendMessages, P.UseApplicationCommands], deny: [P.CreatePublicThreads, P.CreatePrivateThreads, P.AddReactions] }, bot: base },
   };
-  const want = Object.keys(SPECS).filter((k) => opts.channels?.[k] !== false);
-  for (const key of want) {
-    const spec = SPECS[key];
-    const overwrites = viewer
-      ? [{ id: everyone, deny: [P.ViewChannel] }, { id: viewer, allow: spec.people.allow, deny: spec.people.deny }]
-      : [{ id: everyone, allow: spec.people.allow, deny: spec.people.deny }];
-    overwrites.push({ id: me.id, allow: spec.bot });
-    let ch = chans.find((c) => c?.type === ChannelType.GuildText && c.parentId === cat.id && c.name === spec.name);
-    if (!ch) {
-      ch = await guild.channels.create({ name: spec.name, type: ChannelType.GuildText, parent: cat.id, topic: spec.topic, permissionOverwrites: overwrites, reason });
-      done.created.push(`#${spec.name}`);
-    } else {
-      for (const o of overwrites) {
-        const opt = {};
-        for (const f of o.allow || []) opt[new (require('discord.js').PermissionsBitField)(f).toArray()[0]] = true;
-        for (const f of o.deny || []) opt[new (require('discord.js').PermissionsBitField)(f).toArray()[0]] = false;
-        await ch.permissionOverwrites.edit(o.id, opt, { reason });
+  const named = (bits) => Object.fromEntries(new PermissionsBitField(bits).toArray().map((k) => [k, true]));
+  // opts.groups: [{ category, channels: [{ key, name, kind }] }]
+  for (const g of opts.groups || []) {
+    const catName = String(g.category || '').trim().slice(0, 100);
+    let cat = null;
+    if (catName) {
+      cat = chans.find((c) => c?.type === ChannelType.GuildCategory && c.name.toLowerCase() === catName.toLowerCase());
+      if (!cat) {
+        cat = await guild.channels.create({ name: catName, type: ChannelType.GuildCategory, reason,
+          permissionOverwrites: viewer ? [{ id: everyone, deny: [P.ViewChannel] }, { id: viewer, allow: [P.ViewChannel] }, { id: me.id, allow: [P.ViewChannel] }] : [{ id: me.id, allow: [P.ViewChannel] }] });
+        chans.set(cat.id, cat); done.created.push(catName);
+      } else {
+        await cat.permissionOverwrites.edit(me.id, { ViewChannel: true }, { reason }).catch(() => {});
       }
-      done.updated.push(`#${spec.name}`);
     }
-    done.channels[key] = ch.id;
+    for (const c of g.channels || []) {
+      const kind = KINDS[c.kind]; const name = slugify(c.name);
+      if (!kind || !name) continue;
+      const overwrites = viewer
+        ? [{ id: everyone, deny: [P.ViewChannel] }, { id: viewer, allow: kind.people.allow, deny: kind.people.deny }]
+        : [{ id: everyone, allow: kind.people.allow, deny: kind.people.deny }];
+      overwrites.push({ id: me.id, allow: kind.bot });
+      let ch = chans.find((x) => x?.type === ChannelType.GuildText && (x.parentId || null) === (cat?.id || null) && x.name === name);
+      if (!ch) {
+        ch = await guild.channels.create({ name, type: ChannelType.GuildText, parent: cat?.id, topic: kind.topic, permissionOverwrites: overwrites, reason });
+        chans.set(ch.id, ch); done.created.push(`#${name}`);
+      } else {
+        for (const o of overwrites) {
+          const opt = { ...Object.fromEntries(new PermissionsBitField(o.deny || []).toArray().map((k) => [k, false])), ...named(o.allow || []) };
+          await ch.permissionOverwrites.edit(o.id, opt, { reason });
+        }
+        done.updated.push(`#${name}`);
+      }
+      done.channels[c.key] = ch.id;
+    }
   }
   await reportChannels(client);
   return done;

@@ -45,7 +45,7 @@ character on the guild's armory roster (plus site characters outside the guild) 
 
 The owner lands on **Setup guide** until everything is done (or they hide it). It walks through the site address, the Discord app and bot token, sign in with Discord, inviting the bot, channels, the Blizzard API keys and finding the guild on the armory, with links and live ticks. Blizzard keys can be pasted there instead of set as environment variables (environment wins if both are set).
 
-**Set up channels for me** (Setup guide, or Admin → Discord) has the bot create a category with `#raid-signups`, `#crafting-requests` and `#recipe-search`, set their permissions (optionally visible to one role only) and point the site at them. Run it again to fix permissions; existing channels are reused. The bot needs Manage Channels and Manage Roles; the invite link asks for them, and opening it again updates an existing bot.
+**Set up channels…** (Setup guide, or Admin → Discord) asks for a layout: a **Crafting** category with a search channel and a requests channel, and a **Sign ups** category with channels you name, each optionally tied to a raid instance, one marked as the default. The bot creates them with the right permissions (optionally visible to one role only) and the site starts using them. Categories and channels with the same names are reused and their permissions fixed. The bot needs Manage Channels and Manage Roles; the invite link asks for them, and opening it again updates an existing bot.
 
 ### Recipe search in Discord
 
