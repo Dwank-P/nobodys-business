@@ -194,7 +194,7 @@ export async function copyText(text) {
 
 // A user's picture, or their initials when they haven't uploaded one
 export const userAvatar = (u, cls = 'avatar') => (u?.avatar_url
-  ? raw(`<span class="${cls} has-img"><img src="${esc(u.avatar_url)}" alt="" loading="lazy" /></span>`)
+  ? raw(`<span class="${cls} has-img" data-i="${esc(initials(u.display_name || '?'))}"><img src="${esc(u.avatar_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="const s=this.parentNode;s.classList.remove('has-img');s.textContent=s.dataset.i" /></span>`)
   : raw(`<span class="${cls}">${esc(initials(u?.display_name || '?'))}</span>`));
 
 // Shrinks a picture in the browser to a square of `box` pixels (cropped to fill), as WebP (PNG if WebP can't be made)

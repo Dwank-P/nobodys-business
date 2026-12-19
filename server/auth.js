@@ -59,7 +59,8 @@ function publicUser(u) {
     id: u.id, username: u.username, display_name: u.display_name, role: u.role, title: u.title || null,
     discord_id: u.discord_id, discord_name: u.discord_name, is_shadow: !!u.is_shadow,
     created_at: u.created_at, last_seen: u.last_seen,
-    avatar_url: u.avatar_file ? `/uploads/${u.avatar_file}` : null,
+    avatar_url: u.avatar_file ? `/uploads/${u.avatar_file}` : u.discord_avatar || null,
+    avatar_source: u.avatar_file ? 'upload' : u.discord_avatar ? 'discord' : null,
   };
 }
 

@@ -29,8 +29,8 @@ export async function profilePage(view) {
           <div class="field full">Picture
             <div class="row" style="gap:12px;margin-top:6px">${userAvatar(me, 'avatar avatar-lg')}
               <label class="btn sm">${icon('upload')}Upload picture<input type="file" id="avfile" accept="image/png,image/jpeg,image/webp,image/gif" hidden /></label>
-              ${me.avatar_url ? html`<button type="button" class="btn sm ghost" id="avremove">Remove</button>` : ''}
-              <span class="hint">Any size; it's cropped to a square and shrunk.</span></div></div>
+              ${me.avatar_source === 'upload' ? html`<button type="button" class="btn sm ghost" id="avremove">${me.discord_id ? 'Use my Discord picture' : 'Remove'}</button>` : ''}
+              <span class="hint">${me.avatar_source === 'discord' ? 'Using your Discord picture. Upload one to use something else here.' : "Any size; it's cropped to a square and shrunk."}</span></div></div>
           <label class="field full">Display name<input name="display_name" value="${me.display_name}" maxlength="48" /></label>
           ${me.username ? html`<label class="field">Current password<input name="current_password" type="password" autocomplete="current-password" /></label>
           <label class="field">New password<input name="new_password" type="password" autocomplete="new-password" minlength="8" /></label>` : html`<div class="full small muted">You sign in with Discord, so there is no password to manage.</div>`}
@@ -41,7 +41,7 @@ export async function profilePage(view) {
     </div>`);
   agentsCard(view.querySelector('#agents'));
   const setAvatar = async (body) => {
-    try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? 'Picture removed' : 'Picture updated'); rerenderShell(); }
+    try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? (state.me.discord_id ? 'Back to your Discord picture' : 'Picture removed') : 'Picture updated'); rerenderShell(); }
     catch (err) { toast(err.message, 'err'); }
   };
   view.querySelector('#avfile').onchange = async (e) => {

@@ -108,6 +108,11 @@ function applyRole(user, access, why = 'Discord roles') {
   return { ...user, role };
 }
 
+// A Discord user's picture: their own avatar, or Discord's default one
+function avatarUrl(userId, hash) {
+  if (hash) return `https://cdn.discordapp.com/avatars/${userId}/${hash}.${String(hash).startsWith('a_') ? 'gif' : 'png'}?size=128`;
+  try { return `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(userId) >> 22n) % 6n)}.png`; } catch { return null; }
+}
 async function memberFromBot(userId) {
   const gid = guildId();
   if (!bot || !gid || !bot.getMember) return null;
@@ -126,14 +131,16 @@ async function refreshChannels() {
 let syncing = false;
 async function syncAllMembers() {
   const a = accessSettings();
-  if (syncing || !bot || !a.guild_id || (!a.role_sync && !a.require_member)) return { synced: 0, skipped: true };
+  if (syncing || !bot || !guildId()) return { synced: 0, skipped: true };
+  const roles = !!(a.guild_id && (a.role_sync || a.require_member));
   syncing = true;
   let n = 0;
   try {
-    const users = all("SELECT * FROM users WHERE discord_id IS NOT NULL AND role != 'owner' AND role_locked = 0");
+    const users = all('SELECT * FROM users WHERE discord_id IS NOT NULL');
     for (const u of users) {
       const m = await memberFromBot(u.discord_id);
-      if (m) { applyRole(u, resolveAccess(m), 'Discord sync'); n++; }
+      if (m?.avatar && m.avatar !== u.discord_avatar) run('UPDATE users SET discord_avatar = ? WHERE id = ?', m.avatar, u.id);
+      if (m && roles && u.role !== 'owner' && !u.role_locked) { applyRole(u, resolveAccess(m), 'Discord sync'); n++; }
       await new Promise((r) => setTimeout(r, 250)); // stay well under Discord's rate limits
     }
   } finally { syncing = false; }
@@ -198,5 +205,5 @@ function setHiddenChannels(ids) {
 
 module.exports = {
   start, restart, configured, loginEnabled, clientId, secret, siteUrl, inviteUrl, adminInfo, saveSettings, hiddenChannels, setHiddenChannels,
-  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, syncAllMembers, refreshChannels, setupGuild, status: () => status,
+  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
 };

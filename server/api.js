@@ -146,12 +146,13 @@ router.get('/auth/discord/callback', async (req, res) => {
     const acc = discord.accessSettings();
     if (acc.guild_id && (acc.require_member || acc.role_sync)) {
       const mr = await fetch(`https://discord.com/api/users/@me/guilds/${acc.guild_id}/member`, { headers: { Authorization: `Bearer ${access_token}` } });
-      if (mr.ok) { const m = await mr.json(); member = { inGuild: true, roles: m.roles || [], nick: m.nick || null }; }
+      if (mr.ok) { const m = await mr.json(); member = { inGuild: true, roles: m.roles || [], nick: m.nick || null, avatar: m.avatar ? `https://cdn.discordapp.com/guilds/${acc.guild_id}/users/${d.id}/avatars/${m.avatar}.${m.avatar.startsWith('a_') ? 'gif' : 'png'}?size=128` : null }; }
       else if (mr.status === 404) member = { inGuild: false, roles: [] };
       else member = await discord.memberFromBot(d.id); // e.g. rate limited: ask the bot instead
     }
     const access = discord.resolveAccess(member);
     if (member?.nick) display = member.nick;
+    const dAvatar = member?.avatar || discord.avatarUrl(d.id, d.avatar);
 
     // Linking from the profile page while signed in
     if (mode === 'link' && req.user) {
@@ -164,7 +165,7 @@ router.get('/auth/discord/callback', async (req, res) => {
           run('DELETE FROM users WHERE id = ?', other.id);
         });
       }
-      run('UPDATE users SET discord_id = ?, discord_name = ? WHERE id = ?', d.id, dName, req.user.id);
+      run('UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ? WHERE id = ?', d.id, dName, dAvatar, req.user.id);
       audit(req.user.id, 'discord.link', dName);
       discord.applyRole(get('SELECT * FROM users WHERE id = ?', req.user.id), access);
       return res.redirect('/profile?linked=1');
@@ -197,6 +198,7 @@ router.get('/auth/discord/callback', async (req, res) => {
       const r = run('INSERT INTO users (display_name, discord_id, discord_name, role, role_locked) VALUES (?,?,?,?,?)', display, d.id, dName, role, locked);
       audit(r.lastInsertRowid, 'user.register', `${role} via Discord`);
     }
+    run('UPDATE users SET discord_avatar = ? WHERE discord_id = ?', dAvatar, d.id);
     u = get('SELECT * FROM users WHERE discord_id = ?', d.id);
     const { token, exp } = auth.createSession(u.id);
     const secure = auth.secureFlag(req);

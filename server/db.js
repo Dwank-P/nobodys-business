@@ -274,6 +274,7 @@ addColumn('instances', 'discord_channel_id', 'TEXT');
 addColumn('discord_channels', 'can_thread', 'INTEGER NOT NULL DEFAULT 0'); // bot can open private threads there (crafting requests)
 addColumn('users', 'title', 'TEXT');
 addColumn('users', 'avatar_file', 'TEXT'); // uploaded profile picture (in the uploads folder)
+addColumn('users', 'discord_avatar', 'TEXT'); // their Discord picture (server picture if set), used when they haven't uploaded one
 addColumn('bosses', 'npc_id', 'INTEGER'); // WoWSims/Blizzard NPC id, links the boss to its loot
 addColumn('instances', 'zone_id', 'INTEGER'); // WoWSims/Blizzard zone id
 addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer

@@ -814,7 +814,7 @@ function createBot(cfg = {}) {
       if (!guild) return null;
       try {
         const m = await guild.members.fetch({ user: userId, force: true });
-        return { inGuild: true, roles: [...m.roles.cache.keys()].filter((id) => id !== guild.id), nick: m.nickname || null };
+        return { inGuild: true, roles: [...m.roles.cache.keys()].filter((id) => id !== guild.id), nick: m.nickname || null, avatar: m.displayAvatarURL({ size: 128, extension: 'png' }) };
       } catch (e) {
         if (e.code === 10007 || e.code === 10013) return { inGuild: false, roles: [] }; // Unknown Member / Unknown User
         return null;
