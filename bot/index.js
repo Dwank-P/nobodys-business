@@ -424,7 +424,9 @@ async function reportChannels(client) {
         if (!c || (c.type !== ChannelType.GuildText && c.type !== ChannelType.GuildAnnouncement)) continue;
         const perms = me ? c.permissionsFor(me) : null;
         const canPost = !!perms && perms.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory]);
-        out.push({ id: c.id, name: guilds.length > 1 ? `${c.name} (${guild.name})` : c.name, category: c.parent?.name || null, position: (c.parent?.rawPosition ?? -1) * 1000 + c.rawPosition, can_post: canPost });
+        // crafting requests only need private threads, so a read-only channel works
+        const canThread = c.type === ChannelType.GuildText && !!perms && perms.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.SendMessagesInThreads]);
+        out.push({ id: c.id, name: guilds.length > 1 ? `${c.name} (${guild.name})` : c.name, category: c.parent?.name || null, position: (c.parent?.rawPosition ?? -1) * 1000 + c.rawPosition, can_post: canPost, can_thread: canThread });
       }
       const rs = await guild.roles.fetch();
       for (const r of rs.values()) {

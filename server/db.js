@@ -271,6 +271,7 @@ function addColumn(table, col, def) {
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 addColumn('instances', 'discord_channel_id', 'TEXT');
+addColumn('discord_channels', 'can_thread', 'INTEGER NOT NULL DEFAULT 0'); // bot can open private threads there (crafting requests)
 addColumn('users', 'title', 'TEXT');
 addColumn('users', 'avatar_file', 'TEXT'); // uploaded profile picture (in the uploads folder)
 addColumn('bosses', 'npc_id', 'INTEGER'); // WoWSims/Blizzard NPC id, links the boss to its loot

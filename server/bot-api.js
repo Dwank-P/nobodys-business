@@ -108,8 +108,8 @@ router.post('/channels', (req, res) => {
     run('DELETE FROM discord_channels');
     for (const c of list) {
       if (!/^\d{5,25}$/.test(String(c.id))) continue;
-      run('INSERT INTO discord_channels (id, name, category, position, can_post) VALUES (?,?,?,?,?)',
-        String(c.id), String(c.name || '').slice(0, 100), c.category ? String(c.category).slice(0, 100) : null, Number(c.position) || 0, c.can_post ? 1 : 0);
+      run('INSERT INTO discord_channels (id, name, category, position, can_post, can_thread) VALUES (?,?,?,?,?,?)',
+        String(c.id), String(c.name || '').slice(0, 100), c.category ? String(c.category).slice(0, 100) : null, Number(c.position) || 0, c.can_post ? 1 : 0, c.can_thread ? 1 : 0);
     }
   });
   res.json({ ok: true, count: list.length });

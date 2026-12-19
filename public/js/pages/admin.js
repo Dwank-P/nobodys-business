@@ -268,8 +268,8 @@ async function discordSection(view, head) {
                 <select id="defchan"><option value="">None</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${d.default_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
                 <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>
               <label class="field">Crafting requests channel
-                <select id="craftchan"><option value="">Off</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${state.meta.settings.craft_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
-                <span class="hint">When someone presses Request on the Crafting page, the bot opens a private thread here with them and the crafter. Give the bot's role "Create Private Threads" and "Send Messages in Threads" in this channel.</span></label>`}
+                <select id="craftchan"><option value="">Off</option>${d.channels.map((c) => html`<option value="${c.id}" ${state.meta.settings.craft_channel_id === c.id ? 'selected' : ''} ${c.can_thread || state.meta.settings.craft_channel_id === c.id ? '' : 'disabled'}># ${c.name}${c.can_thread ? '' : ' (bot can\'t make private threads here)'}</option>`)}</select>
+                <span class="hint">When someone presses Request on the Crafting page, the bot opens a private thread here with them and the crafter. Use a normal text channel (not a forum). The bot's role needs View Channel, Create Private Threads and Send Messages in Threads there; it doesn't need Send Messages. Channel missing? The bot can't see it. Press Refresh from Discord after changing permissions.</span></label>`}
           </div>
         </div>
       </div>
