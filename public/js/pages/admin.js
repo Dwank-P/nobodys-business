@@ -11,7 +11,7 @@ export async function adminPage(view, section = 'settings') {
   }
   const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['data', 'Game data'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
     html`<a href="/admin${k === 'settings' ? '' : `/${k}`}" data-link class="${section === k ? 'on' : ''}">${l}</a>`)}</div>`;
-  const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div></div>${tabs}`;
+  const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div>${state.me.role === 'owner' ? html`<div class="actions"><a class="btn sm" href="/setup" data-link>${icon('bolt')}Setup guide</a></div>` : ''}</div>${tabs}`;
   if (section === 'discord') return discordSection(view, head);
   if (section === 'data') return dataSection(view, head);
   if (section === 'specs') return specsSection(view, head);
@@ -233,7 +233,7 @@ async function discordSection(view, head) {
                   : html`<div class="row" style="margin-top:8px"><input type="password" id="tok" placeholder="${d.token_set ? `Saved (${d.token_hint}). Paste a new one to replace it` : 'Bot token'}" autocomplete="off" style="flex:1" />
                     <button class="btn primary" id="savetok">Save</button>${d.token_set ? html`<button class="btn ghost" id="rmtok" title="Remove token">${icon('trash')}</button>` : ''}</div>`}`)}
               ${step(3, servers.length > 0, 'Add the bot to your server', html`${d.invite_url ? html`<a class="btn discord-btn" style="height:36px;margin-top:8px;display:inline-flex" href="${d.invite_url}" target="_blank" rel="noopener">${icon('discord')}Add bot to server</a>
-                <div class="hint" style="margin-top:6px">Pick your server and Authorise. It gets only View Channels, Send Messages, Embed Links and Read Message History.</div>` : 'Available once the token is saved.'}`)}
+                <div class="hint" style="margin-top:6px">Pick your server and Authorise. Besides posting, it asks for Manage Channels and Manage Roles (so it can set up its own channels below), Manage Messages (to keep #recipe-search tidy) and private threads (for crafting requests). Already added before this? Open the link again to give it the new permissions.</div>` : 'Available once the token is saved.'}`)}
               ${st.state === 'error' || st.state === 'reconnecting' ? html`<button class="btn sm" id="restart">${icon('refresh')}Retry connection</button>` : ''}
             </div>
           </div>
@@ -253,6 +253,19 @@ async function discordSection(view, head) {
           </div>
         </div>
 
+        ${st.state === 'online' && servers.length ? html`<div class="card" id="autosetup">
+          <div class="card-h"><h3 class="grow">Set up channels for me</h3></div>
+          <div class="card-b stack" style="gap:10px">
+            <div class="small muted">The bot makes a category with these channels in <b>${servers[0].name}</b>, sets their permissions and points the site at them. Channels it already made are reused and their permissions fixed; nothing else in your server is touched.</div>
+            <label class="field">Category name<input id="as-cat" value="${state.meta.settings.guild_name || "Nobody's Business"}" maxlength="100" /></label>
+            <label class="chan-row"><input type="checkbox" id="as-signups" checked /><span class="grow"><b>#raid-signups</b> <span class="small dim">read-only; raid posts with signup buttons</span></span></label>
+            <label class="chan-row"><input type="checkbox" id="as-crafting" checked /><span class="grow"><b>#crafting-requests</b> <span class="small dim">read-only; private request threads open here</span></span></label>
+            <label class="chan-row"><input type="checkbox" id="as-recipes" checked /><span class="grow"><b>#recipe-search</b> <span class="small dim">/search here; the bot pins a how-to and clears other messages</span></span></label>
+            <label class="field">Who can see them
+              <select id="as-role"><option value="">Everyone in the server</option>${(d.roles || []).map((r) => html`<option value="${r.id}">Only @${r.name}</option>`)}</select></label>
+            <div class="row"><button class="btn primary" id="as-go">${icon('bolt')}Set up channels</button><span class="small dim grow" id="as-out"></span></div>
+          </div></div>` : ''}
+
         <div class="card">
           <div class="card-h"><h3 class="grow">Channels</h3><span class="small dim">${d.channels.length} text channels</span>${st.state === 'online' ? html`<button class="btn sm" id="chanrefresh" title="Re-read channels and roles from Discord now">${icon('refresh')}Refresh from Discord</button>` : ''}</div>
           <div class="card-b stack" style="gap:12px">
@@ -261,15 +274,18 @@ async function discordSection(view, head) {
               ${[...groups.entries()].map(([g, list]) => html`<div><div class="pool-section" style="padding:0 0 6px">${g}</div>
                 ${list.map((c) => html`<label class="chan-row"><input type="checkbox" data-chan="${c.id}" ${c.hidden ? '' : 'checked'} />
                   <span class="grow"># ${c.name}</span>
-                  ${c.can_post ? html`<span class="badge green">Bot can post</span>` : html`<span class="badge red" title="In Discord: channel settings → Permissions → add the bot's role with View Channel, Send Messages, Embed Links and Read Message History">No access</span>`}
+                  ${c.can_post ? html`<span class="badge green">Bot can post</span>` : c.can_thread ? html`<span class="badge green" title="Read-only for the bot, but it can open private threads: fine for crafting requests">Threads only</span>` : html`<span class="badge red" title="In Discord: channel settings → Permissions → add the bot's role with View Channel, Send Messages, Embed Links and Read Message History">No access</span>`}
                 </label>`)}</div>`)}
-              ${d.channels.some((c) => !c.can_post && !c.hidden) ? html`<div class="hint">For “No access” channels: in Discord, open the channel's settings → Permissions → add the bot's role and allow View Channel, Send Messages, Embed Links and Read Message History. The list updates by itself within a few seconds (and every 2 minutes), or press Refresh from Discord.</div>` : ''}
+              ${d.channels.some((c) => !c.can_post && !c.can_thread && !c.hidden) ? html`<div class="hint">For “No access” channels: in Discord, open the channel's settings → Permissions → add the bot's role and allow View Channel, Send Messages, Embed Links and Read Message History. The list updates by itself within a few seconds (and every 2 minutes), or press Refresh from Discord.</div>` : ''}
               <label class="field">Default raid channel
                 <select id="defchan"><option value="">None</option>${d.channels.filter((c) => !c.hidden).map((c) => html`<option value="${c.id}" ${d.default_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select>
                 <span class="hint">Used when a raid and its instance don't pick one. Per-raid-type channels are under Raid instances.</span></label>
               <label class="field">Crafting requests channel
                 <select id="craftchan"><option value="">Off</option>${d.channels.map((c) => html`<option value="${c.id}" ${state.meta.settings.craft_channel_id === c.id ? 'selected' : ''} ${c.can_thread || state.meta.settings.craft_channel_id === c.id ? '' : 'disabled'}># ${c.name}${c.can_thread ? '' : ' (bot can\'t make private threads here)'}</option>`)}</select>
-                <span class="hint">When someone presses Request on the Crafting page, the bot opens a private thread here with them and the crafter. Use a normal text channel (not a forum). The bot's role needs View Channel, Create Private Threads and Send Messages in Threads there; it doesn't need Send Messages. Channel missing? The bot can't see it. Press Refresh from Discord after changing permissions.</span></label>`}
+                <span class="hint">When someone presses Request on the Crafting page, the bot opens a private thread here with them and the crafter. Use a normal text channel (not a forum). The bot's role needs View Channel, Create Private Threads and Send Messages in Threads there; it doesn't need Send Messages. Channel missing? The bot can't see it. Press Refresh from Discord after changing permissions.</span></label>
+              <label class="field">Recipe search channel
+                <select id="recipechan"><option value="">Off</option>${d.channels.map((c) => html`<option value="${c.id}" ${state.meta.settings.recipe_channel_id === c.id ? 'selected' : ''}># ${c.name}</option>`)}</select>
+                <span class="hint">The bot pins a how-to for <b>/search</b> here and removes anything else people type, so it stays a clean place to look up crafters. /search works in any channel too. The bot needs Manage Messages here to tidy up.</span></label>`}
           </div>
         </div>
       </div>
@@ -298,6 +314,20 @@ async function discordSection(view, head) {
       try { await api('/discord/channels/refresh', { method: 'POST', body: {} }); await loadChannels(true); toast('Channels and roles refreshed'); }
       catch (err) { toast(err.message, 'err'); }
       reload();
+    });
+    q('#recipechan')?.addEventListener('change', async (e) => {
+      await api('/settings', { method: 'PUT', body: { recipe_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));
+      await loadMeta(); toast(e.target.value ? 'Recipe search channel saved. The bot posts its how-to there shortly' : 'Recipe search channel turned off');
+    });
+    q('#as-go')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget; busy(btn);
+      try {
+        const r = await api('/admin/discord/setup-server', { method: 'POST', body: {
+          category: q('#as-cat').value, role_id: q('#as-role').value || null,
+          channels: { signups: q('#as-signups').checked, crafting: q('#as-crafting').checked, recipes: q('#as-recipes').checked } } });
+        toast([r.created.length ? `Created ${r.created.join(', ')}` : '', r.updated.length ? `Fixed ${r.updated.join(', ')}` : ''].filter(Boolean).join('. ') || 'All set');
+        await loadMeta(); await reload();
+      } catch (err) { toast(err.message, 'err'); busy(btn, false); }
     });
     q('#craftchan')?.addEventListener('change', async (e) => {
       await api('/settings', { method: 'PUT', body: { craft_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));

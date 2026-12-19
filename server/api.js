@@ -218,7 +218,7 @@ router.get('/meta', (req, res) => {
     me: publicUser(req.user),
     classes,
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
-    settings: { craft_channel_id: s.craft_channel_id || null, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
+    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
@@ -361,6 +361,57 @@ router.post('/admin/sims/update', requireRole('admin'), async (req, res) => {
   res.json(await require('./sims').update({ force: !!req.body.force }));
 });
 router.get('/sims/status', (req, res) => { const i = require('./sims').info(); res.json({ mode: i.mode, state: i.state, version: i.version }); });
+
+// One click: the bot makes a category with signup, crafting and recipe search channels, sets their permissions, and the site uses them
+router.post('/admin/discord/setup-server', requireRole('admin'), async (req, res) => {
+  const b = req.body || {};
+  const r = await discord.setupGuild({ category: b.category, role_id: b.role_id || null, channels: b.channels || {} });
+  if (r.channels.signups && (b.make_default !== false)) setSetting('discord_channel_id', r.channels.signups);
+  if (r.channels.crafting) setSetting('craft_channel_id', r.channels.crafting);
+  if (r.channels.recipes) { setSetting('recipe_channel_id', r.channels.recipes); setSetting('recipe_howto_message_id', ''); }
+  audit(req.user.id, 'discord.setup', `${[...r.created, ...r.updated].join(', ') || 'nothing to change'} in ${r.guild}`);
+  res.json(r);
+});
+
+// ================= First-run setup =================
+function setupSteps(req) {
+  const st = getSettings();
+  const d = discord.adminInfo(reqOrigin(req));
+  const g = require('./guild').info();
+  const steps = {
+    site: { done: !!(process.env.SITE_URL || st.site_url), env: !!process.env.SITE_URL, url: process.env.SITE_URL || st.site_url || `${req.protocol}://${req.get('host')}` },
+    discord_app: { done: !!(d.token_set && d.client_id), token_set: d.token_set, token_source: d.token_source, client_id: d.client_id, redirect_url: d.redirect_url },
+    discord_login: { done: !!d.secret_set, secret_set: d.secret_set, secret_source: d.secret_source },
+    bot_invited: { done: (d.status.guilds || []).length > 0, invite_url: d.invite_url, state: d.status.state, guilds: d.status.guilds || [] },
+    channels: { done: !!(st.discord_channel_id && st.craft_channel_id && st.recipe_channel_id), signups: st.discord_channel_id || null, crafting: st.craft_channel_id || null, recipes: st.recipe_channel_id || null },
+    blizzard: { done: armory.enabled(), source: armory.keySource() },
+    guild: { done: !!g.configured, guild: g.guild || null },
+  };
+  return { steps, dismissed: st.setup_dismissed === '1', complete: Object.values(steps).every((x) => x.done) };
+}
+router.get('/admin/setup', requireRole('owner'), (req, res) => res.json(setupSteps(req)));
+router.put('/admin/setup', requireRole('owner'), (req, res) => {
+  if (req.body.dismissed !== undefined) setSetting('setup_dismissed', req.body.dismissed ? '1' : '0');
+  if (req.body.site_url !== undefined) {
+    if (process.env.SITE_URL) throw new HttpError(400, 'SITE_URL is set on the server, so change it there.');
+    const v = String(req.body.site_url).trim().replace(/\/+$/, '');
+    if (!/^https?:\/\/[^/\s]+$/.test(v)) throw new HttpError(400, 'Enter just the address, like https://raid.example.com');
+    setSetting('site_url', v); audit(req.user.id, 'settings.update', `Site address: ${v}`);
+  }
+  res.json({ ok: true });
+});
+router.put('/admin/blizzard', requireRole('owner'), async (req, res) => {
+  if (process.env.BLIZZARD_CLIENT_ID) throw new HttpError(400, 'The Blizzard keys are set on the server (environment), so they can\'t be changed here.');
+  if (req.body.remove) { setSetting('blizzard_client_id', ''); setSetting('blizzard_client_secret', ''); armory.resetToken(); audit(req.user.id, 'settings.update', 'Removed the Blizzard API keys'); return res.json({ ok: true }); }
+  const id = String(req.body.client_id || '').trim(); const secret = String(req.body.client_secret || '').trim();
+  if (!/^[a-f0-9]{20,64}$/i.test(id) || secret.length < 20) throw new HttpError(400, 'Paste the Client ID and Client Secret from your client on develop.battle.net.');
+  let ok;
+  try { ok = await armory.testKeys(id, secret); } catch { throw new HttpError(502, 'Couldn\'t reach Battle.net to check the keys. Check the server has internet access and try again.'); }
+  if (!ok) throw new HttpError(400, 'Battle.net turned those keys down. Check you copied the full Client ID and Secret.');
+  setSetting('blizzard_client_id', id); setSetting('blizzard_client_secret', secret); armory.resetToken();
+  audit(req.user.id, 'settings.update', 'Set the Blizzard API keys');
+  res.json({ ok: true });
+});
 
 router.put('/admin/discord/channels', requireRole('admin'), (req, res) => {
   discord.setHiddenChannels(Array.isArray(req.body.hidden) ? req.body.hidden : []);
@@ -989,7 +1040,8 @@ router.post('/raids/:id/discord/roster', (req, res) => {
 
 // ================= Admin: settings, classes, specs, instances =================
 router.put('/settings', requireRole('admin'), (req, res) => {
-  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id'];
+  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id'];
+  if (req.body.recipe_channel_id !== undefined) setSetting('recipe_howto_message_id', ''); // the bot posts its how-to in the new channel
   for (const k of allowed) if (req.body[k] !== undefined) {
     let v = str(req.body[k], 100);
     if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');

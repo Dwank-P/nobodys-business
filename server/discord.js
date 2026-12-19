@@ -8,7 +8,9 @@ const { getSettings, setSetting, all, get, run, audit } = require('./db');
 // Shared secret for the bot's internal API. Generated per run unless set (only needed for a standalone bot container).
 if (!process.env.BOT_API_TOKEN) process.env.BOT_API_TOKEN = crypto.randomBytes(24).toString('hex');
 
-const BOT_PERMISSIONS = '84992'; // View Channels, Send Messages, Embed Links, Read Message History
+// View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Use Application Commands, Manage Messages (tidy #recipe-search),
+// Create Private Threads, Send Messages in Threads, Manage Threads (crafting requests), Manage Channels and Manage Roles (one-click channel setup)
+const BOT_PERMISSIONS = '363193297936';
 let bot = null;
 let port = 3000;
 let status = { state: 'off' };
@@ -112,6 +114,10 @@ async function memberFromBot(userId) {
   return bot.getMember(gid, userId);
 }
 
+async function setupGuild(opts) {
+  if (!bot || !bot.setupGuild) throw Object.assign(new Error('The bot isn\'t running. Add its token first.'), { status: 400 });
+  return bot.setupGuild(opts);
+}
 async function refreshChannels() {
   if (!bot || !bot.refreshChannels) return false;
   return bot.refreshChannels();
@@ -192,5 +198,5 @@ function setHiddenChannels(ids) {
 
 module.exports = {
   start, restart, configured, loginEnabled, clientId, secret, siteUrl, inviteUrl, adminInfo, saveSettings, hiddenChannels, setHiddenChannels,
-  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, syncAllMembers, refreshChannels, status: () => status,
+  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, syncAllMembers, refreshChannels, setupGuild, status: () => status,
 };

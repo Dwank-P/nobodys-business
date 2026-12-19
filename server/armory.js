@@ -4,13 +4,24 @@
 // Profile API namespace: profile-forever-{region}.
 const { get } = require('./db');
 
-const CLIENT_ID = process.env.BLIZZARD_CLIENT_ID;
-const CLIENT_SECRET = process.env.BLIZZARD_CLIENT_SECRET;
+// Keys come from the environment, or from the site's settings (pasted on the setup page)
+const setting = (k) => { try { return get('SELECT value FROM settings WHERE key = ?', k)?.value || ''; } catch { return ''; } };
+const clientId = () => process.env.BLIZZARD_CLIENT_ID || setting('blizzard_client_id');
+const clientSecret = () => process.env.BLIZZARD_CLIENT_SECRET || setting('blizzard_client_secret');
+const keySource = () => (process.env.BLIZZARD_CLIENT_ID ? 'env' : setting('blizzard_client_id') ? 'site' : null);
 const NAMESPACE_TMPL = process.env.BLIZZARD_NAMESPACE || 'profile-forever-{region}';
 
 let tokenCache = { token: null, exp: 0 };
 
-const enabled = () => !!(CLIENT_ID && CLIENT_SECRET);
+const enabled = () => !!(clientId() && clientSecret());
+const resetToken = () => { tokenCache = { token: null, exp: 0 }; };
+// Tries the keys by asking Battle.net for a token
+async function testKeys(id, secret) {
+  const res = await fetch('https://oauth.battle.net/token', {
+    method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials',
+  });
+  return res.ok;
+}
 
 function slug(name, surname) {
   const s = [name, surname].filter(Boolean).join('-');
@@ -41,7 +52,7 @@ async function getToken(region) {
   const res = await fetch(`${host}/token`, {
     method: 'POST',
     headers: {
-      Authorization: 'Basic ' + Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64'),
+      Authorization: 'Basic ' + Buffer.from(`${clientId()}:${clientSecret()}`).toString('base64'),
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: 'grant_type=client_credentials',
@@ -182,4 +193,5 @@ async function talents(name, surname, region = 'us') {
 // Any profile path, raw (the AI access connector uses this to see what the armory offers)
 const raw = (region, p) => apiGet(region === 'eu' ? 'eu' : 'us', p);
 
-module.exports = { enabled, lookup, equipment, talents, raw, data, rememberNamespace, getHref, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };
+module.exports = {
+  keySource, testKeys, resetToken, enabled, lookup, equipment, talents, raw, data, rememberNamespace, getHref, armoryUrl, parseCharacterInput, slug, findGuild, guildRoster };

@@ -41,7 +41,17 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 character on the guild's armory roster (plus site characters outside the guild) and makes them searchable: type
 "Supreme Power" or "Crusader" to see who knows it and their skill. Characters appear after they log out.
 
-#### Crafting requests and stats
+#### First-run setup
+
+The owner lands on **Setup guide** until everything is done (or they hide it). It walks through the site address, the Discord app and bot token, sign in with Discord, inviting the bot, channels, the Blizzard API keys and finding the guild on the armory, with links and live ticks. Blizzard keys can be pasted there instead of set as environment variables (environment wins if both are set).
+
+**Set up channels for me** (Setup guide, or Admin → Discord) has the bot create a category with `#raid-signups`, `#crafting-requests` and `#recipe-search`, set their permissions (optionally visible to one role only) and point the site at them. Run it again to fix permissions; existing channels are reused. The bot needs Manage Channels and Manage Roles; the invite link asks for them, and opening it again updates an existing bot.
+
+### Recipe search in Discord
+
+`/search <recipe>` (with suggestions) shows what a recipe makes, its reagents and everyone in the guild who knows it, privately to the person asking. Picking a crafter asks for an optional note and sends a request, the same as the Request button on the site. In the recipe search channel the bot pins a how-to and removes everything else people type.
+
+### Crafting requests and stats
 
 - **Request** on a crafter opens a private thread with the crafter and the person asking. Set the channel under Admin → Discord → Crafting requests channel. The bot needs *Create Private Threads* and *Send Messages in Threads* there. Discord doesn't let bots start group DMs, so a thread is used instead, and the same pair always reuses one thread.
 - The thread message has **Crafted** (crafter), **Received** (requester), **Decline** and **Cancel request** buttons. A request completes when both sides confirm. If only one side has confirmed, the bot pings the other after a day, then every two days, up to three times. Declined and cancelled requests are closed and get no follow-ups.

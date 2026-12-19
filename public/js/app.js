@@ -14,6 +14,7 @@ import { bossesPage } from './pages/bosses.js';
 import { simsPage } from './pages/sims.js';
 import { craftingPage } from './pages/crafting.js';
 import { mountBell } from './notifications.js';
+import { setupPage } from './pages/setup.js';
 import { bossesIndexPage, bossPage } from './pages/boss.js';
 
 const routes = [
@@ -31,6 +32,7 @@ const routes = [
   [/^\/bosses$/, bossesIndexPage, 'Bosses & loot'],
   [/^\/bosses\/(\d+)$/, bossPage, 'Boss'],
   [/^\/live\/([\w]+)$/, boardPage, 'Live board'],
+  [/^\/setup$/, setupPage, 'Setup'],
 ];
 
 let cleanup = null;
@@ -58,7 +60,7 @@ function shell() {
           ${link('/crafting', 'flask', 'Crafting')}
           ${state.meta.sims_mode !== 'off' ? link('/sims', 'activity', 'Sims') : ''}
           ${state.meta.pending_count ? html`<a href="/members" data-link>${icon('users')}<span>Members</span><span class="badge amber" style="margin-left:auto">${state.meta.pending_count} waiting</span></a>` : link('/members', 'users', 'Members')}
-          ${can('admin') ? html`<div class="section">Guild Admin</div>${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
+          ${can('admin') ? html`<div class="section">Guild Admin</div>${state.me.role === 'owner' && state.meta.settings.setup_open ? html`<a href="/setup" data-link>${icon('bolt')}<span>Setup guide</span><span class="badge amber" style="margin-left:auto">to do</span></a>` : ''}${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
         </nav>
         <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
           ${userAvatar(me)}
@@ -112,6 +114,11 @@ async function route() {
   if (path.startsWith('/invite/')) { toast("You're already signed in."); return navigate('/', { replace: true }); }
   let next = null; try { next = sessionStorage.getItem('rf-next'); sessionStorage.removeItem('rf-next'); } catch { /* */ }
   if (next && next.startsWith('/') && !next.startsWith('//') && next !== location.pathname + location.search) return navigate(next, { replace: true });
+  // the owner lands on the setup guide once per visit until it's done or hidden
+  if (path === '/' && state.me.role === 'owner' && state.meta.settings.setup_open) {
+    let seen = false; try { seen = sessionStorage.getItem('rf-setup-seen') === '1'; sessionStorage.setItem('rf-setup-seen', '1'); } catch { /* */ }
+    if (!seen) return navigate('/setup', { replace: true });
+  }
   if (path === '/login' || path === '/register') return navigate('/', { replace: true });
   if (!document.querySelector('.shell')) shell();
   document.querySelector('.shell').classList.remove('nav-open');

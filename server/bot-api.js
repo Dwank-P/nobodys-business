@@ -2,7 +2,7 @@
 // Internal API used by the Discord bot container. Authenticated with BOT_API_TOKEN.
 const crypto = require('node:crypto');
 const express = require('express');
-const { all, get, run, tx, getSettings, raidChannel } = require('./db');
+const { all, get, run, tx, getSettings, setSetting, audit, raidChannel } = require('./db');
 const svc = require('./service');
 const armory = require('./armory');
 
@@ -77,6 +77,40 @@ router.post('/craft-requests/:id', (req, res) => {
 router.post('/craft-requests/:id/action', (req, res) => {
   try { res.json({ ok: true, request: require('./tradeskills').act(int(req.params.id), { discordId: String(req.body.discord_id) }, String(req.body.action)) }); }
   catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+// ---- recipe search channel and /search ----
+router.get('/recipe-channel', (req, res) => { const st = getSettings(); res.json({ channel_id: st.recipe_channel_id || null, message_id: st.recipe_howto_message_id || null }); });
+router.post('/recipe-channel', (req, res) => { setSetting('recipe_howto_message_id', /^\d{5,25}$/.test(String(req.body.message_id)) ? String(req.body.message_id) : ''); res.json({ ok: true }); });
+router.get('/recipes', (req, res) => res.json(require('./tradeskills').search(String(req.query.q || '').slice(0, 80))
+  .map((r) => ({ recipe_id: r.recipe_id, name: r.name, profession: r.profession, crafters: r.crafters.length }))));
+router.get('/recipes/:id', async (req, res) => {
+  const ts = require('./tradeskills');
+  const id = int(req.params.id);
+  const u = req.query.discord_id ? svc.userForDiscord(String(req.query.discord_id)) : null;
+  const rows = all(`SELECT r.recipe_id, r.name, r.profession, c.name AS cname, c.surname, c.class_name, s.skill, s.max_skill
+    FROM crafter_recipes r JOIN crafters c ON c.id = r.crafter_id LEFT JOIN crafter_skills s ON s.crafter_id = c.id AND s.profession = r.profession
+    WHERE r.recipe_id = ? ORDER BY s.skill DESC, c.name`, id);
+  if (!rows.length) return res.status(404).json({ error: 'Nobody in the guild knows that recipe.' });
+  const owners = new Map(all('SELECT ch.name, COALESCE(ch.surname, \'\') AS surname, u.id, u.display_name, u.discord_id FROM characters ch JOIN users u ON u.id = ch.user_id')
+    .map((o) => [`${o.name}|${o.surname}`.toLowerCase(), o]));
+  const crafters = rows.map((r) => {
+    const o = owners.get(`${r.cname}|${r.surname || ''}`.toLowerCase());
+    return { name: `${r.cname}${r.surname ? ` ${r.surname}` : ''}`, class_name: r.class_name, skill: r.skill, max_skill: r.max_skill, player: o?.display_name || null, reachable: !!o?.discord_id, self: !!(u && o && o.id === u.id) };
+  });
+  let details = null;
+  try { details = await ts.recipe(id); } catch { /* reagents are a bonus */ }
+  const st = getSettings();
+  const problem = !st.craft_channel_id ? 'Requests from Discord aren\'t switched on yet: an admin picks a crafting requests channel on the site.'
+    : !u || u.is_shadow ? `To send requests, sign in to the website with Discord first${process.env.SITE_URL || st.site_url ? `: ${process.env.SITE_URL || st.site_url}` : ''}.` : null;
+  res.json({ recipe: { recipe_id: id, name: rows[0].name, profession: rows[0].profession }, details: details?.details || details || null, crafters, problem });
+});
+router.post('/craft-request', (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id));
+  if (!u || u.is_shadow) return res.status(400).json({ error: 'Sign in to the website with Discord first, so the bot knows who you are.' });
+  if (u.role === 'pending') return res.status(403).json({ error: 'Your website account is still waiting for approval.' });
+  const r = require('./tradeskills').request(u, int(req.body.recipe_id), String(req.body.crafter || ''), String(req.body.note || ''));
+  audit(u.id, 'craft.request', `${req.body.crafter} · recipe ${req.body.recipe_id} (from Discord)`);
+  res.json({ ...r, channel_id: getSettings().craft_channel_id });
 });
 router.get('/craft-requests/reminders', (req, res) => res.json(require('./tradeskills').remindersDue()));
 router.get('/craft-requests/changed', (req, res) => res.json(require('./tradeskills').dirtyRequests()));

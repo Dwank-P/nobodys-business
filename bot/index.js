@@ -4,6 +4,7 @@
 const {
   Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, EmbedBuilder,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags, ChannelType, PermissionFlagsBits,
+  ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 
 // Config is set by createBot() (the website starts the bot in-process), or from env when run standalone.
@@ -49,6 +50,8 @@ const commands = [
     .addIntegerOption((o) => o.setName('raid').setDescription('Raid').setRequired(true).setAutocomplete(true))
     .addStringOption((o) => o.setName('status').setDescription('Status').addChoices(
       { name: 'Signed up', value: 'signed' }, { name: 'Tentative', value: 'tentative' }, { name: 'Late', value: 'late' }, { name: 'Absent', value: 'absent' })),
+  new SlashCommandBuilder().setName('search').setDescription('Find who in the guild can craft a recipe, and ask them')
+    .addStringOption((o) => o.setName('recipe').setDescription('Recipe or item name, e.g. Flask of the Titans').setRequired(true).setAutocomplete(true)),
   new SlashCommandBuilder().setName('armory').setDescription('Get the armory link for a Forever character')
     .addStringOption((o) => o.setName('character').setDescription('First name and surname').setRequired(true)),
 ].map((c) => c.toJSON());
@@ -362,7 +365,155 @@ async function syncCraftRequests(client) {
   }
 }
 
+// ---------- Recipe search channel ----------
+// One channel for /search: the bot keeps a pinned how-to at the top and clears everything else people type there.
+const recipeChan = { channel_id: null, message_id: null, checked: 0 };
+function howtoMessage() {
+  const e = new EmbedBuilder().setColor(0xe2b866).setTitle('🔎 Find a crafter')
+    .setDescription([
+      'Type **`/search`** and a recipe or item name, e.g. `/search Flask of the Titans`, and pick from the suggestions.',
+      '',
+      'You\'ll see what it makes, the reagents, and everyone in the guild who knows it. Pick a crafter to send them a request: the bot opens a private thread with the two of you.',
+      '',
+      'Only you see the results. Other messages in this channel are removed to keep it tidy.',
+    ].join('\n'));
+  if (SITE_URL) e.addFields({ name: 'On the website', value: `[Crafting](${SITE_URL}/crafting): search, your requests and guild stats.` });
+  return { embeds: [e] };
+}
+async function syncRecipeChannel(client) {
+  let cfg; try { cfg = await api('GET', '/recipe-channel'); } catch { return; }
+  const same = cfg.channel_id === recipeChan.channel_id && cfg.message_id === recipeChan.message_id;
+  Object.assign(recipeChan, { channel_id: cfg.channel_id || null, message_id: cfg.message_id || null });
+  if (!cfg.channel_id || (same && Date.now() - recipeChan.checked < 10 * 60e3)) return;
+  recipeChan.checked = Date.now();
+  const ch = await client.channels.fetch(cfg.channel_id).catch(() => null);
+  if (!ch?.isTextBased?.()) return;
+  const msg = cfg.message_id && (await ch.messages.fetch(cfg.message_id).catch(() => null));
+  if (msg) { if (msg.editable) await msg.edit(howtoMessage()).catch(() => {}); return; }
+  const sent = await ch.send(howtoMessage()).catch((e) => { console.warn('[bot] recipe how-to post failed:', e.message); return null; });
+  if (!sent) return;
+  await sent.pin().catch(() => {});
+  recipeChan.message_id = sent.id;
+  await api('POST', '/recipe-channel', { message_id: sent.id }).catch(() => {});
+}
+async function onRecipeChannelMessage(client, m) {
+  if (!recipeChan.channel_id || m.channelId !== recipeChan.channel_id || m.id === recipeChan.message_id) return;
+  if (m.author?.id === client.user.id && !m.system) return; // the bot's own nudges clean themselves up
+  await m.delete().catch(() => {});
+  if (m.system || m.author?.bot) return;
+  const nudge = await m.channel.send({ content: `<@${m.author.id}> this channel is for **/search**, e.g. \`/search Flask of the Titans\`.`, allowedMentions: { users: [m.author.id] } }).catch(() => null);
+  if (nudge) setTimeout(() => nudge.delete().catch(() => {}), 8000);
+}
+
+// /search: the recipe card, with a crafter picker that opens a request
+function recipeCard(card) {
+  const r = card.recipe; const d = card.details;
+  const e = new EmbedBuilder().setColor(0xe2b866).setTitle(r.name.slice(0, 250)).setDescription([r.profession, d?.makes ? `Makes **${d.makes.name}**${d.makes.quantity > 1 ? ` ×${d.makes.quantity}` : ''}` : null].filter(Boolean).join(' · ') || null);
+  if (SITE_URL) e.setURL(`${SITE_URL}/crafting?q=${encodeURIComponent(r.name)}`);
+  if (d?.reagents?.length) e.addFields({ name: 'Reagents', value: d.reagents.map((x) => `${x.quantity}× ${x.name}`).join('\n').slice(0, 1000) });
+  const lines = card.crafters.slice(0, 15).map((c) => `${c.reachable ? '✉️' : '▫️'} **${c.name}**${c.skill ? ` · ${c.skill}` : ''}${c.player ? ` · ${c.player}` : ''}${c.self ? ' (you)' : ''}`);
+  if (card.crafters.length > 15) lines.push(`…and ${card.crafters.length - 15} more`);
+  e.addFields({ name: `Who can craft it (${card.crafters.length})`, value: lines.join('\n').slice(0, 1020) || 'Nobody in the guild knows this one yet.' });
+  const pick = card.crafters.filter((c) => c.reachable && !c.self).slice(0, 25);
+  const foot = card.problem || (pick.length ? '✉️ = can be asked here. Pick one below to send a request.' : 'Nobody who knows it has linked Discord on the site yet, so ask them in game.');
+  e.setFooter({ text: foot.slice(0, 2000) });
+  const components = !card.problem && pick.length ? [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`rq:${r.recipe_id}`).setPlaceholder('Ask a crafter…')
+    .addOptions(pick.map((c) => ({ label: c.name.slice(0, 100), value: c.name.slice(0, 100), description: [c.player, c.skill ? `skill ${c.skill}` : null].filter(Boolean).join(' · ').slice(0, 100) || undefined }))))] : [];
+  return { embeds: [e], components };
+}
+async function onSearch(i) {
+  const q = i.options.getString('recipe');
+  await i.deferReply({ flags: MessageFlags.Ephemeral });
+  try {
+    if (/^\d+$/.test(q)) return i.editReply(recipeCard(await api('GET', `/recipes/${q}?discord_id=${i.user.id}`)));
+    const found = await api('GET', `/recipes?q=${encodeURIComponent(q)}`);
+    if (!found.length) return i.editReply(`Nobody in the guild knows a recipe matching **${q}**. Try a shorter name.`);
+    if (found.length === 1) return i.editReply(recipeCard(await api('GET', `/recipes/${found[0].recipe_id}?discord_id=${i.user.id}`)));
+    return i.editReply({ content: `${found.length > 25 ? 'Lots of' : found.length} recipes match **${q}**. Pick one:`, components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('rs:pick').setPlaceholder('Pick a recipe')
+      .addOptions(found.slice(0, 25).map((r) => ({ label: r.name.slice(0, 100), value: String(r.recipe_id), description: `${r.profession || ''} · ${r.crafters} crafter${r.crafters === 1 ? '' : 's'}`.slice(0, 100) }))))] });
+  } catch (e) { return i.editReply(`⚠️ ${e.message}`); }
+}
+async function onRecipeSelect(i) {
+  if (i.customId === 'rs:pick') {
+    await i.deferUpdate();
+    try { return i.editReply({ content: '', ...recipeCard(await api('GET', `/recipes/${i.values[0]}?discord_id=${i.user.id}`)) }); }
+    catch (e) { return i.editReply({ content: `⚠️ ${e.message}`, components: [], embeds: [] }); }
+  }
+  // rq:<recipe id> → a crafter was picked: ask for an optional note
+  const recipeId = i.customId.split(':')[1];
+  const crafter = i.values[0];
+  const modal = new ModalBuilder().setCustomId(`rm:${recipeId}:${crafter}`.slice(0, 100)).setTitle(`Ask ${crafter}`.slice(0, 45))
+    .addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('note').setLabel('Note (optional)').setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('e.g. I have the mats, free after 8pm').setRequired(false).setMaxLength(300)));
+  return i.showModal(modal);
+}
+async function onRequestModal(i) {
+  const [, recipeId, ...rest] = i.customId.split(':');
+  const crafter = rest.join(':');
+  try {
+    const r = await api('POST', '/craft-request', { discord_id: i.user.id, discord_name: i.user.username, recipe_id: Number(recipeId), crafter, note: i.fields.getTextInputValue('note') || '' });
+    await i.reply(eph(`📨 Request sent to **${crafter}** (${r.crafter_player}). A private thread with the two of you opens in <#${r.channel_id}> in a moment.`));
+    syncCraftRequests(i.client).catch(() => {});
+  } catch (e) { return i.reply(eph(`⚠️ ${e.message}`)); }
+}
+
+// ---------- One-click server setup ----------
+// Creates (or fixes up) a category with the site's channels and their permissions. Needs Manage Channels and Manage Roles.
+const SETUP_PERMS = [['ViewChannel', 'View Channels'], ['SendMessages', 'Send Messages'], ['EmbedLinks', 'Embed Links'], ['ReadMessageHistory', 'Read Message History'],
+  ['ManageChannels', 'Manage Channels'], ['ManageRoles', 'Manage Roles'], ['ManageMessages', 'Manage Messages'], ['CreatePrivateThreads', 'Create Private Threads'],
+  ['SendMessagesInThreads', 'Send Messages in Threads'], ['ManageThreads', 'Manage Threads']];
+async function setupGuild(client, guildId, opts = {}) {
+  const P = PermissionFlagsBits;
+  const guild = (guildId && client.guilds.cache.get(guildId)) || client.guilds.cache.first();
+  if (!guild) throw Object.assign(new Error('The bot isn\'t in a Discord server yet. Invite it first.'), { status: 400 });
+  const me = guild.members.me || (await guild.members.fetchMe());
+  const missing = SETUP_PERMS.filter(([k]) => !me.permissions.has(P[k])).map(([, l]) => l);
+  if (missing.length) throw Object.assign(new Error(`The bot's role is missing: ${missing.join(', ')}. Re-invite it with the invite link (it asks for these), or add them to its role in Server Settings → Roles.`), { status: 400, missing });
+  const reason = 'Nobody\'s Business setup';
+  const chans = await guild.channels.fetch();
+  const catName = String(opts.category || 'Nobody\'s Business').slice(0, 100);
+  const done = { guild: guild.name, created: [], updated: [], channels: {} };
+  let cat = chans.find((c) => c?.type === ChannelType.GuildCategory && c.name.toLowerCase() === catName.toLowerCase());
+  if (!cat) { cat = await guild.channels.create({ name: catName, type: ChannelType.GuildCategory, reason }); done.created.push(catName); }
+  const viewer = /^\d{5,25}$/.test(String(opts.role_id || '')) && guild.roles.cache.get(String(opts.role_id)) ? String(opts.role_id) : null;
+  const everyone = guild.roles.everyone.id;
+  const base = [P.ViewChannel, P.SendMessages, P.EmbedLinks, P.ReadMessageHistory, P.ManageMessages, P.AttachFiles];
+  const SPECS = {
+    signups: { name: 'raid-signups', topic: 'Raid signups: press the buttons on a raid to sign up.',
+      people: { allow: [P.ViewChannel, P.ReadMessageHistory, P.UseApplicationCommands], deny: [P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads] }, bot: base },
+    crafting: { name: 'crafting-requests', topic: 'Crafting requests open as private threads here, just for the crafter and the person asking.',
+      people: { allow: [P.ViewChannel, P.ReadMessageHistory, P.SendMessagesInThreads], deny: [P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads] }, bot: [...base, P.CreatePrivateThreads, P.SendMessagesInThreads, P.ManageThreads] },
+    recipes: { name: 'recipe-search', topic: 'Type /search and a recipe or item to find who can craft it.',
+      people: { allow: [P.ViewChannel, P.ReadMessageHistory, P.SendMessages, P.UseApplicationCommands], deny: [P.CreatePublicThreads, P.CreatePrivateThreads, P.AddReactions] }, bot: base },
+  };
+  const want = Object.keys(SPECS).filter((k) => opts.channels?.[k] !== false);
+  for (const key of want) {
+    const spec = SPECS[key];
+    const overwrites = viewer
+      ? [{ id: everyone, deny: [P.ViewChannel] }, { id: viewer, allow: spec.people.allow, deny: spec.people.deny }]
+      : [{ id: everyone, allow: spec.people.allow, deny: spec.people.deny }];
+    overwrites.push({ id: me.id, allow: spec.bot });
+    let ch = chans.find((c) => c?.type === ChannelType.GuildText && c.parentId === cat.id && c.name === spec.name);
+    if (!ch) {
+      ch = await guild.channels.create({ name: spec.name, type: ChannelType.GuildText, parent: cat.id, topic: spec.topic, permissionOverwrites: overwrites, reason });
+      done.created.push(`#${spec.name}`);
+    } else {
+      for (const o of overwrites) {
+        const opt = {};
+        for (const f of o.allow || []) opt[new (require('discord.js').PermissionsBitField)(f).toArray()[0]] = true;
+        for (const f of o.deny || []) opt[new (require('discord.js').PermissionsBitField)(f).toArray()[0]] = false;
+        await ch.permissionOverwrites.edit(o.id, opt, { reason });
+      }
+      done.updated.push(`#${spec.name}`);
+    }
+    done.channels[key] = ch.id;
+  }
+  await reportChannels(client);
+  return done;
+}
+
 async function sync(client) {
+  await syncRecipeChannel(client);
   await syncCraftRequests(client);
   await craftReminders(client);
   // Remove posts for raids that were deleted on the website
@@ -512,6 +663,7 @@ async function onCommand(i) {
     const lines = raids.slice(0, 10).map((r) => `**${r.title}** · ${ts(r.starts_at, 'f')} · ${r.signup_count}/${r.size} signed${r.status !== 'open' ? ` · ${r.status}` : ''}${SITE_URL ? ` · [roster](${SITE_URL}/raids/${r.id})` : ''}`);
     return i.reply(eph(lines.join('\n')));
   }
+  if (name === 'search') return onSearch(i);
   if (name === 'signup') return characterPicker(i, i.options.getInteger('raid'), i.options.getString('status') || 'signed');
   if (name === 'armory') {
     const r = await api('GET', `/armory?q=${encodeURIComponent(i.options.getString('character'))}`);
@@ -530,6 +682,12 @@ async function onAutocomplete(i) {
         name: `${r.title} · ${new Date(r.starts_at).toUTCString().slice(0, 22)} UTC`.slice(0, 100), value: r.id,
       })));
     }
+    if (focused.name === 'recipe') {
+      const q = String(focused.value).trim();
+      if (q.length < 2) return i.respond([]);
+      const found = await api('GET', `/recipes?q=${encodeURIComponent(q)}`);
+      return i.respond(found.slice(0, 25).map((r) => ({ name: `${r.name} · ${r.profession || ''} · ${r.crafters} crafter${r.crafters === 1 ? '' : 's'}`.slice(0, 100), value: String(r.recipe_id) })));
+    }
     if (focused.name === 'spec') {
       const specs = await api('GET', '/specs');
       const q = String(focused.value).toLowerCase();
@@ -546,7 +704,9 @@ function createBot(cfg = {}) {
   const onStatus = cfg.onStatus || (() => {});
   const timers = [];
   let stopped = false;
-  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  // GuildMessages (not privileged, no message content) lets the bot tidy the recipe search channel
+  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] });
+  client.on(Events.MessageCreate, (m) => onRecipeChannelMessage(client, m).catch(() => {}));
   const statusNow = (state, extra = {}) => onStatus({
     state, tag: client.user?.tag || null, app_id: client.application?.id || null,
     guilds: [...client.guilds.cache.values()].map((g) => ({ id: g.id, name: g.name, icon: g.iconURL?.({ size: 64 }) || null })), ...extra,
@@ -581,6 +741,8 @@ function createBot(cfg = {}) {
       if (i.isAutocomplete()) return onAutocomplete(i);
       if (i.isChatInputCommand()) return onCommand(i);
       if (i.isButton() && i.customId.startsWith('cr:')) return onCraftButton(i);
+      if (i.isStringSelectMenu() && (i.customId.startsWith('rq:') || i.customId === 'rs:pick')) return onRecipeSelect(i);
+      if (i.isModalSubmit() && i.customId.startsWith('rm:')) return onRequestModal(i);
       if (i.isButton() && i.customId.startsWith('su:')) {
         const [, raidId, status] = i.customId.split(':');
         if (status === 'absent') return doSignup(i, raidId, 'absent');
@@ -623,6 +785,10 @@ function createBot(cfg = {}) {
       }
     },
     // Re-reads the server's channels and roles right now (the site's "Refresh from Discord" buttons)
+    async setupGuild(opts) {
+      if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });
+      return setupGuild(client, GUILD_ID, opts);
+    },
     async refreshChannels() {
       if (!client.isReady()) return false;
       await reportChannels(client);
@@ -654,4 +820,4 @@ function startFromEnv() {
 if (require.main === module) startFromEnv();
 // for tests: point the sync loop at a site without logging in to Discord
 function configure(cfg) { BOT_API_TOKEN = cfg.apiToken; API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, ''); }
-module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton };
+module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton, _setupGuild: setupGuild, _onSearch: onSearch, _onRecipeSelect: onRecipeSelect, _onRequestModal: onRequestModal, _onRecipeChannelMessage: onRecipeChannelMessage, _recipeCard: recipeCard };
