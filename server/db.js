@@ -300,6 +300,13 @@ addColumn('raids', 'roster_post', 'INTEGER NOT NULL DEFAULT 0'); // 1 = post/ref
 addColumn('raids', 'roster_message_id', 'TEXT');
 addColumn('raids', 'roster_channel_id', 'TEXT');
 addColumn('raids', 'series_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = this date's time or notes were changed by hand; series edits leave those alone
+addColumn('characters', 'is_pug', 'INTEGER NOT NULL DEFAULT 0'); // added to a raid from the armory by a leader, not in the guild / on the site
+// Site tour: the highest tour version each member has seen (public/js/tour.js). New accounts start at 0 and get the
+// full tour; accounts that existed before the tour start at 1, so they only see "what's new" from version 2 on.
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'tour_seen')) {
+  db.exec('ALTER TABLE users ADD COLUMN tour_seen INTEGER NOT NULL DEFAULT 0');
+  db.exec('UPDATE users SET tour_seen = 1');
+}
 db.exec('UPDATE raids SET discord_posted_channel_id = discord_channel_id WHERE discord_message_id IS NOT NULL AND discord_posted_channel_id IS NULL');
 
 // ---------- Seed data ----------

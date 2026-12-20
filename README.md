@@ -5,6 +5,8 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 ## Features
 
 - **Raid calendar** with instance banners, composition targets (tanks, healers, DPS), weekly repeats, signup cut-off times and lock/cancel/complete states.
+- **Pugs from the armory**: in a raid's *Add a character* window, the *From the armory* tab looks up anyone on the Forever armory, in the guild or not, and adds them to the raid without a site account. Pugs carry a PUG tag on the roster and are hidden from the guild roster unless you tick *Show pugs*. Guildmates who aren't on the site yet aren't tagged. If a pug joins the site and adds that character, it becomes theirs.
+- **Site tour**: new members get a quick, skippable walkthrough of the tools that ends at adding their character. When features are added, existing members see a short *What's new* covering only what changed since they last looked. Replay it from the profile page.
 - **Drag-and-drop roster builder**: groups of 5, bench, swap players, one-click **auto-fill** from your composition targets, and export as a Discord post, `/inv` macro or CSV.
 - **Signups**: signed, tentative, late or absent, with spec choice per raid and notes for the raid leader. Pages refresh live when people sign up from Discord.
 - **Characters and specs**: main and off spec per character, main/alt flags, guild roster with class and role filters. Admins can edit classes, specs, roles and colours to match Forever.
@@ -189,3 +191,12 @@ npm run bot        # bot (needs the Discord variables)
 ```
 
 Layout: `server/` (Express API, SQLite schema, auth, armory, bot API), `bot/` (discord.js bot), `public/` (no-build vanilla JS front end), `scripts/` (demo data).
+
+### Adding a feature? Add it to the tour
+
+`public/js/tour.js` holds the site tour. For any feature members will notice:
+
+1. Bump `TOUR_VERSION` by one.
+2. Add a step to `STEPS` with `v` set to the new version, where it fits in the full tour (the *Add your character* step stays last). Use `role` for features only some roles can use and `when` for optional ones.
+
+Everyone whose saved tour version is lower sees the new steps once, as *What's new*. New accounts get the full tour.

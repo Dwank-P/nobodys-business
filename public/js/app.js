@@ -14,6 +14,7 @@ import { bossesPage } from './pages/bosses.js';
 import { simsPage } from './pages/sims.js';
 import { craftingPage } from './pages/crafting.js';
 import { mountBell } from './notifications.js';
+import { maybeStartTour } from './tour.js';
 import { setupPage } from './pages/setup.js';
 import { bossesIndexPage, bossPage } from './pages/boss.js';
 
@@ -135,7 +136,7 @@ async function route() {
     document.title = `${title} · ${state.meta.settings.guild_name}`;
     render(view, '<div class="loading"><div class="spinner"></div></div>');
     window.scrollTo(0, 0);
-    try { cleanup = (await page(view, ...m.slice(1))) || null; }
+    try { cleanup = (await page(view, ...m.slice(1))) || null; maybeStartTour(); }
     catch (e) {
       console.error(e);
       render(view, html`<div class="card empty">${icon('alert')}<h3>Something went wrong</h3><p>${e.message}</p><a class="btn" href="/" data-link>Back to dashboard</a></div>`);

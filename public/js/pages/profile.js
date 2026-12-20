@@ -1,6 +1,7 @@
 import { state, api, loadMeta } from '../store.js';
 import { shrinkSquare, userAvatar, html, render, icon, toast, busy, formData, copyText, USER_ROLES } from '../ui.js';
 import { rerenderShell } from '../app.js';
+import { startTour } from '../tour.js';
 
 export async function profilePage(view) {
   const me = state.me;
@@ -38,7 +39,13 @@ export async function profilePage(view) {
         </div>
       </form>
       <div class="card" id="agents" style="margin-top:18px"></div>
+      <div class="card" style="margin-top:18px">
+        <div class="card-h"><h3 class="grow">Site tour</h3></div>
+        <div class="card-b row wrap" style="gap:12px"><div class="small muted" style="flex:1;min-width:200px">A quick walk through the site's tools, ending with adding a character.</div>
+          <button class="btn" id="tour">${icon('map')}Replay the tour</button></div>
+      </div>
     </div>`);
+  view.querySelector('#tour').onclick = () => startTour('full');
   agentsCard(view.querySelector('#agents'));
   const setAvatar = async (body) => {
     try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? (state.me.discord_id ? 'Back to your Discord picture' : 'Picture removed') : 'Picture updated'); rerenderShell(); }

@@ -1,7 +1,7 @@
 import { state, api, can, classById } from '../store.js';
 import { html, render, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, toast, modal, confirmDialog, busy, copyText, relTime } from '../ui.js';
 import { bossPage } from './boss.js';
-import { raidModal, characterModal, classColor, compBar, deleteRaidFlow, seriesModal } from '../components.js';
+import { raidModal, characterModal, classColor, compBar, deleteRaidFlow, seriesModal, portrait } from '../components.js';
 import { navigate } from '../app.js';
 import { activityRow } from './dashboard.js';
 import { newBoardModal } from './strategies.js';
@@ -239,9 +239,9 @@ export async function raidPage(view, id) {
   const teamCount = () => Math.max(1, raid.team_count || 1);
   const groupLabel = (g) => (teamCount() > 1 ? `Team ${Math.ceil(g / perTeam())} · Group ${((g - 1) % perTeam()) + 1}` : `Group ${g}`);
   const chip = (s, { draggable = false, tools = false } = {}) => html`
-    <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
+    <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.is_pug ? `pug${s.guild ? ` <${s.guild}>` : ''}` : s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
       ${roleIcon(s.role)}
-      <div class="info"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${s.full_name}</span><span class="sp">${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
+      <div class="info"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${s.full_name}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
       <span class="st st-${s.status}" title="${STATUS_META[s.status].label}"></span>
       ${tools ? html`<div class="tools">
         ${s.roster_state !== 'bench' ? html`<button data-act="bench" title="Move to bench">${icon('bench')}</button>` : ''}
@@ -436,7 +436,7 @@ export async function raidPage(view, id) {
     const { el, close } = modal({
       title: s.full_name,
       body: html`<div class="stack" style="gap:14px">
-        <div class="row"><span class="cls" style="color:${classColor(s)}">${s.class_name || 'Unknown class'}</span><span class="dim">· played by ${s.player_name || 'unclaimed'}${s.discord_name ? ` (@${s.discord_name})` : ''}</span>
+        <div class="row"><span class="cls" style="color:${classColor(s)}">${s.class_name || 'Unknown class'}</span><span class="dim">· ${s.is_pug ? `pug${s.guild ? ` from <${s.guild}>` : ''}` : `played by ${s.player_name || 'unclaimed'}`}${s.discord_name ? ` (@${s.discord_name})` : ''}</span>
           <a class="btn sm right" href="${s.armory_url}" target="_blank" rel="noopener">${icon('external')}Armory</a></div>
         ${s.note ? html`<div class="card card-b small">“${s.note}”</div>` : ''}
         <div class="form-grid">
@@ -468,22 +468,45 @@ export async function raidPage(view, id) {
     const chars = await api('/characters?scope=all');
     const taken = new Set(raid.signups.map((s) => s.character_id));
     const avail = chars.filter((c) => !taken.has(c.id));
+    const region = state.meta.settings.region;
     const { el, close } = modal({
       title: 'Add a character to this raid',
       body: html`<div class="stack">
-        <div class="search">${icon('search')}<input id="q" placeholder="Search characters or players…" /></div>
-        <div id="res" class="stack" style="gap:6px;max-height:50vh;overflow:auto"></div>
-        <div class="small dim">Not listed? <a href="#" id="newc">Create a character</a> first.</div></div>`,
+        <div class="tabs" style="margin-bottom:4px"><a href="#" class="on" data-src="site">On the site</a><a href="#" data-src="armory">${icon('search')}From the armory (pugs)</a></div>
+        <div data-pane="site" class="stack">
+          <div class="search">${icon('search')}<input id="q" placeholder="Search characters or players…" /></div>
+          <div id="res" class="stack" style="gap:6px;max-height:50vh;overflow:auto"></div>
+          <div class="small dim">Not listed? <a href="#" id="newc">Create a character</a> for a member, or add a pug <a href="#" id="topug">from the armory</a>.</div>
+        </div>
+        <div data-pane="armory" class="stack" style="display:none">
+          <div class="small muted">Anyone on the Forever armory, in the guild or not. They're added to this raid without a site account, marked as a pug. If they join the site later and add the character, it becomes theirs.</div>
+          <div class="row">
+            <div class="search" style="flex:1">${icon('search')}<input id="pq" placeholder="First name and surname, or paste an armory link" autocomplete="off" /></div>
+            <select id="preg" style="width:80px"><option value="us" ${region === 'us' ? 'selected' : ''}>US</option><option value="eu" ${region === 'eu' ? 'selected' : ''}>EU</option></select>
+            <button type="button" class="btn" id="plook">${icon('search')}Look up</button>
+          </div>
+          <div id="pres"></div>
+        </div></div>`,
     });
+    const added = async (r) => { raid = { ...r, can_manage: true, signups_open: raid.signups_open }; close(); toast('Added to signups'); draw(); };
+    const pane = (k) => {
+      el.querySelectorAll('[data-src]').forEach((a) => a.classList.toggle('on', a.dataset.src === k));
+      el.querySelectorAll('[data-pane]').forEach((p) => { p.style.display = p.dataset.pane === k ? '' : 'none'; });
+      el.querySelector(k === 'site' ? '#q' : '#pq').focus();
+    };
+    el.querySelectorAll('[data-src]').forEach((a) => a.onclick = (e) => { e.preventDefault(); pane(a.dataset.src); });
+    el.querySelector('#topug').onclick = (e) => { e.preventDefault(); pane('armory'); };
+
+    // ---- characters already on the site (members, and pugs added before) ----
     const res = el.querySelector('#res');
     const show = (term = '') => {
       const tq = term.toLowerCase();
       const list = avail.filter((c) => !tq || c.full_name.toLowerCase().includes(tq) || (c.owner_name || '').toLowerCase().includes(tq)).slice(0, 60);
       res.innerHTML = list.length ? list.map((c) => html`<button class="pchip" style="--cc:${classColor(c)};cursor:pointer;text-align:left" data-cid="${c.id}">
-          ${c.main_role ? roleIcon(c.main_role) : ''}<div class="info"><span class="nm">${c.full_name}</span><span class="sp">${c.main_spec_name || ''} ${c.class_name || ''} · ${c.owner_name || 'unclaimed'}</span></div></button>`.s).join('')
+          ${c.main_role ? roleIcon(c.main_role) : ''}<div class="info"><span class="nm">${c.full_name}</span><span class="sp">${c.main_spec_name || ''} ${c.class_name || ''} · ${c.is_pug ? 'pug' : c.owner_name || 'unclaimed'}</span></div></button>`.s).join('')
         : '<div class="small muted">No matching characters.</div>';
       res.querySelectorAll('[data-cid]').forEach((b) => b.onclick = async () => {
-        try { raid = { ...(await api(`/raids/${id}/signups`, { method: 'POST', body: { character_id: Number(b.dataset.cid) } })), can_manage: true, signups_open: raid.signups_open }; close(); toast('Added to signups'); draw(); }
+        try { await added(await api(`/raids/${id}/signups`, { method: 'POST', body: { character_id: Number(b.dataset.cid) } })); }
         catch (e) { toast(e.message, 'err'); }
       });
     };
@@ -494,6 +517,54 @@ export async function raidPage(view, id) {
       characterModal({ users, forUserId: null, onSaved: addSignupModal });
     };
     show();
+
+    // ---- anyone from the armory ----
+    const pq = el.querySelector('#pq');
+    const pres = el.querySelector('#pres');
+    const specSel = (clsId, sel) => (classById(clsId)?.specs || []).map((sp) => html`<option value="${sp.id}" ${sp.id === sel ? 'selected' : ''}>${sp.name} · ${ROLE_META[sp.role].label}</option>`);
+    const lookup = async () => {
+      const q = pq.value.trim();
+      if (!q) return;
+      const btn = el.querySelector('#plook'); busy(btn);
+      let d;
+      try { d = await api(`/armory/lookup?q=${encodeURIComponent(q)}&region=${el.querySelector('#preg').value}`); }
+      catch (e) { toast(e.message, 'err'); busy(btn, false); return; }
+      busy(btn, false);
+      if (d.region) el.querySelector('#preg').value = d.region;
+      const known = d.existing ? chars.find((c) => c.id === d.existing.id) : null;
+      const inRaid = known && taken.has(known.id);
+      const clsId = known?.class_id || d.class_id || null;
+      const cc = classById(clsId)?.color || '#999';
+      const who = known && !known.is_pug && known.owner_name ? html`<span class="badge green">On the site · ${known.owner_name}</span>`
+        : d.in_guild ? html`<span class="badge blue">In the guild</span>` : d.found ? html`<span class="badge amber">Pug</span>` : '';
+      const info = d.found
+        ? html`<div class="small muted">Level ${d.level ?? '?'} ${d.race || ''} ${d.class_name || ''}${d.spec_name ? ` · ${d.spec_name}` : ''}</div>
+            <div class="small dim">${d.guild ? `<${d.guild}>` : 'No guild'}${d.item_level ? ` · ilvl ${d.item_level}` : ''}</div>`
+        : html`<div class="small muted">${d.configured === false ? 'Armory lookups are off on this server, so pick the class yourself.' : `${d.error || 'Not found on the armory.'} You can still add them: pick the class.`}</div>`;
+      pres.innerHTML = html`<div class="stack" style="gap:12px">
+        <div class="lookup-preview">${portrait({ ...d, class_color: cc, full_name: `${d.name} ${d.surname}` })}
+          <div style="flex:1;min-width:0"><div class="row" style="gap:8px;flex-wrap:wrap"><b style="color:${cc}">${d.name} ${d.surname}</b>${who}</div>${info}</div>
+          <a class="btn sm" href="${d.armory_url}" target="_blank" rel="noopener">${icon('external')}Armory</a></div>
+        ${inRaid ? html`<div class="small" style="color:var(--amber)">${icon('alert', 'role-ic')} Already in this raid.</div>` : html`
+        <div class="form-grid">
+          ${clsId ? '' : html`<label class="field">Class<select id="pcls"><option value="">Pick a class…</option>${state.meta.classes.map((c) => html`<option value="${c.id}">${c.name}</option>`)}</select></label>`}
+          <label class="field">Spec for this raid<select id="pspec">${clsId ? specSel(clsId, known?.main_spec_id || d.spec_id) : html`<option value="">Pick a class first</option>`}</select></label>
+        </div>
+        <div><button class="btn primary" id="padd">${icon('plus')}Add ${d.name} to the raid</button></div>`}</div>`.s;
+      const pcls = pres.querySelector('#pcls');
+      pcls?.addEventListener('change', () => { pres.querySelector('#pspec').innerHTML = pcls.value ? html`${specSel(Number(pcls.value))}`.s : '<option value="">Pick a class first</option>'; });
+      pres.querySelector('#padd')?.addEventListener('click', async (e) => {
+        if (pcls && !pcls.value) return toast('Pick their class first.', 'err');
+        busy(e.currentTarget);
+        try {
+          await added(await api(`/raids/${id}/signups/pug`, { method: 'POST', body: {
+            name: d.name, surname: d.surname, region: el.querySelector('#preg').value,
+            class_id: pcls ? Number(pcls.value) : undefined, spec_id: Number(pres.querySelector('#pspec').value) || undefined } }));
+        } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+      });
+    };
+    el.querySelector('#plook').onclick = lookup;
+    pq.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } });
   }
 
   function exportRoster() {
@@ -540,7 +611,7 @@ export async function raidPage(view, id) {
         <td><span class="row" style="gap:6px">${roleIcon(s.role)}${s.spec_name || '—'}</span></td>
         <td><span class="badge ${STATUS_META[s.status].badge}"><span class="dot"></span>${STATUS_META[s.status].label}</span></td>
         <td>${s.roster_state === 'roster' ? html`<span class="badge gold">${groupLabel(s.group_no)}</span>` : s.roster_state === 'bench' ? html`<span class="badge">Bench</span>` : html`<span class="dim">—</span>`}</td>
-        <td>${s.player_name || html`<span class="dim">unclaimed</span>`}${s.source === 'discord' ? html` <span class="discord" title="Signed up via Discord">${icon('discord', 'role-ic')}</span>` : ''}</td>
+        <td>${s.is_pug ? html`<b class="pug-tag">PUG</b>${s.guild ? html` <span class="dim small">&lt;${s.guild}&gt;</span>` : ''}` : s.player_name || html`<span class="dim">unclaimed</span>`}${s.source === 'discord' ? html` <span class="discord" title="Signed up via Discord">${icon('discord', 'role-ic')}</span>` : ''}</td>
         <td class="small muted" style="max-width:220px">${s.note || ''}</td>
         <td class="small dim nowrap">${relTime(s.created_at)}</td>
         <td class="nowrap"><a class="btn sm icon ghost" href="${s.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a>${mgr ? html`<button class="btn sm icon ghost" data-menu="${s.id}" title="Edit">${icon('edit')}</button>` : ''}</td>

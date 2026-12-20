@@ -6,7 +6,7 @@ import { simPathFor } from './sims.js';
 export async function charactersPage(view) {
   let scope = new URLSearchParams(location.search).get('scope') || 'mine';
   let autoAdd = new URLSearchParams(location.search).get('add') === '1';
-  let filters = { q: '', cls: new Set(), role: '' };
+  let filters = { q: '', cls: new Set(), role: '', pugs: false };
   let chars = [];
   let users = null;
 
@@ -17,7 +17,7 @@ export async function charactersPage(view) {
 
   function filtered() {
     const q = filters.q.toLowerCase();
-    return chars.filter((c) => (!q || c.full_name.toLowerCase().includes(q) || (c.owner_name || '').toLowerCase().includes(q) || (c.guild || '').toLowerCase().includes(q))
+    return chars.filter((c) => (scope !== 'all' || filters.pugs || !c.is_pug) && (!q || c.full_name.toLowerCase().includes(q) || (c.owner_name || '').toLowerCase().includes(q) || (c.guild || '').toLowerCase().includes(q))
       && (!filters.cls.size || filters.cls.has(c.class_id))
       && (!filters.role || c.main_role === filters.role || c.off_role === filters.role));
   }
@@ -27,7 +27,7 @@ export async function charactersPage(view) {
     render(view, html`
       <div class="page-head">
         <div><h1>${scope === 'mine' ? 'My characters' : 'Guild roster'}</h1>
-          <div class="sub">${scope === 'mine' ? 'Your characters, specs and armory links.' : `${chars.length} characters across the guild.`}</div></div>
+          <div class="sub">${scope === 'mine' ? 'Your characters, specs and armory links.' : `${chars.filter((c) => !c.is_pug).length} characters across the guild.`}</div></div>
         <div class="actions">
           <div class="btn-group"><button class="btn sm ${scope === 'mine' ? 'on' : ''}" data-scope="mine">Mine</button><button class="btn sm ${scope === 'all' ? 'on' : ''}" data-scope="all">Whole guild</button></div>
           ${state.me.role !== 'pending' ? html`<button class="btn primary" id="add">${icon('plus')}Add character</button>` : ''}
@@ -36,7 +36,7 @@ export async function charactersPage(view) {
       ${scope === 'all' ? html`<div class="card card-b stack" style="margin-bottom:18px;gap:12px">
         <div class="row wrap"><div class="search" style="flex:1;min-width:220px">${icon('search')}<input id="q" placeholder="Search by name, player or guild" value="${filters.q}" /></div>
           <div class="btn-group">${[['', 'All roles'], ...Object.entries(ROLE_META).map(([k, v]) => [k, v.plural])].map(([k, l]) => html`<button class="btn sm ${filters.role === k ? 'on' : ''}" data-role="${k}">${k ? roleIcon(k) : ''}${l}</button>`)}</div></div>
-        <div class="chips">${state.meta.classes.map((c) => html`<span class="chip ${filters.cls.has(c.id) ? 'on' : ''}" data-cls="${c.id}"><span class="cls-dot" style="background:${c.color}"></span>${c.name}</span>`)}</div>
+        <div class="chips">${state.meta.classes.map((c) => html`<span class="chip ${filters.cls.has(c.id) ? 'on' : ''}" data-cls="${c.id}"><span class="cls-dot" style="background:${c.color}"></span>${c.name}</span>`)}${chars.some((c) => c.is_pug) ? html`<span class="chip ${filters.pugs ? 'on' : ''}" id="pugs" title="Characters added to raids from the armory">Show pugs (${chars.filter((c) => c.is_pug).length})</span>` : ''}</div>
       </div>` : ''}
       ${!list.length ? html`<div class="card empty">${icon('sword')}<h3>${chars.length ? 'No characters match' : 'No characters yet'}</h3><p class="muted">${scope === 'mine' ? 'Add your main and alts so you can sign up for raids.' : ''}</p></div>`
         : scope === 'all' ? tableView(list) : html`<div class="char-grid">${list.map(card)}</div>`}`);
@@ -48,6 +48,7 @@ export async function charactersPage(view) {
     const q = view.querySelector('#q');
     q?.addEventListener('input', () => { filters.q = q.value; const pos = q.selectionStart; draw(); const n = view.querySelector('#q'); n.focus(); n.setSelectionRange(pos, pos); });
     view.querySelectorAll('[data-role]').forEach((b) => b.onclick = () => { filters.role = b.dataset.role; draw(); });
+    view.querySelector('#pugs')?.addEventListener('click', () => { filters.pugs = !filters.pugs; draw(); });
     view.querySelectorAll('[data-cls]').forEach((b) => b.onclick = () => { const id = Number(b.dataset.cls); filters.cls.has(id) ? filters.cls.delete(id) : filters.cls.add(id); draw(); });
     bindActions();
   }
@@ -87,7 +88,7 @@ export async function charactersPage(view) {
         <td><span class="row" style="gap:6px">${c.main_role ? roleIcon(c.main_role) : ''}${c.main_spec_name || '—'}</span></td>
         <td><span class="row" style="gap:6px">${c.off_role ? roleIcon(c.off_role) : ''}${c.off_spec_name || html`<span class="dim">—</span>`}</span></td>
         <td>${c.level || html`<span class="dim">—</span>`}</td>
-        <td>${c.owner_name || html`<span class="dim">Unclaimed</span>`}${c.owner_discord ? html` <span class="discord small">@${c.owner_discord}</span>` : ''}</td>
+        <td>${c.is_pug ? html`<b class="pug-tag">PUG</b>` : c.owner_name || html`<span class="dim">Unclaimed</span>`}${c.owner_discord ? html` <span class="discord small">@${c.owner_discord}</span>` : ''}</td>
         <td class="nowrap"><a class="btn sm icon ghost" href="${c.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a>
           ${mineOrLead(c) ? html`<button class="btn sm icon ghost" data-edit="${c.id}" title="Edit">${icon('edit')}</button><button class="btn sm icon ghost" data-del="${c.id}" title="Remove">${icon('trash')}</button>` : ''}</td>
       </tr>`)}</tbody></table></div>`;

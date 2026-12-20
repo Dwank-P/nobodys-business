@@ -247,6 +247,13 @@ router.patch('/me', wrap(async (req, res) => {
   res.json({ user: publicUser(get('SELECT * FROM users WHERE id = ?', u.id)) });
 }));
 
+// Site tour: remember the newest tour version this member has seen (finished or skipped)
+router.post('/me/tour', (req, res) => {
+  const v = Math.max(0, Math.min(1000, int(req.body.version) || 0));
+  run('UPDATE users SET tour_seen = ? WHERE id = ?', v, req.user.id);
+  res.json({ tour_seen: v });
+});
+
 router.post('/me/link-code', (req, res) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const code = Array.from(crypto.randomBytes(6), (b) => alphabet[b % alphabet.length]).join('');
@@ -552,7 +559,9 @@ router.get('/armory/lookup', wrap(async (req, res) => {
   if (!armory.enabled()) return res.json({ ...base, found: null, configured: false, existing });
   try {
     const d = await armory.lookup(p.name, p.surname, region);
-    res.json({ ...d, found: true, configured: true, existing });
+    const gname = (getSettings().guild_armory_name || '').toLowerCase();
+    const inGuild = !!(gname && d.guild && d.guild.toLowerCase() === gname);
+    res.json({ ...d, found: true, configured: true, existing, in_guild: gname ? inGuild : null });
   } catch (e) {
     res.json({ ...base, found: false, configured: true, error: e.message, existing });
   }
@@ -914,9 +923,41 @@ router.post('/raids/:id/signups', (req, res) => {
   mustManage(req, raid);
   const c = get('SELECT * FROM characters WHERE id = ?', int(req.body.character_id));
   if (!c) throw new HttpError(404, 'Character not found.');
-  const owner = c.user_id ? get('SELECT * FROM users WHERE id = ?', c.user_id) : req.user;
-  res.json(svc.signUp({ raidId: raid.id, user: owner, characterId: c.id, specId: int(req.body.spec_id), status: req.body.status || 'signed', source: 'manager', asManager: true }));
+  const owner = c.user_id ? get('SELECT * FROM users WHERE id = ?', c.user_id) : null;
+  res.json(svc.signUp({ raidId: raid.id, user: owner, characterId: c.id, specId: int(req.body.spec_id), status: req.body.status || 'signed', source: c.is_pug ? 'pug' : 'manager', asManager: true, actorId: req.user.id }));
 });
+// Manager adds anyone from the armory (pugs, friends from other guilds): finds or creates the character, unowned
+router.post('/raids/:id/signups/pug', wrap(async (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const b = req.body;
+  const p = armory.parseCharacterInput(b.input || [b.name, b.surname].filter(Boolean).join(' '));
+  if (!p.name) throw new HttpError(400, 'Type the character\'s first name and surname.');
+  const region = p.region || (b.region === 'eu' ? 'eu' : b.region === 'us' ? 'us' : getSettings().region);
+  let c = get('SELECT * FROM characters WHERE name = ? COLLATE NOCASE AND surname = ? COLLATE NOCASE AND region = ?', p.name, p.surname, region);
+  if (!c) {
+    const made = await svc.createCharacter({ ownerId: null, name: p.name, surname: p.surname, region, class_id: int(b.class_id), main_spec_id: int(b.spec_id), lookup: true, is_pug: true, actorId: req.user.id });
+    c = get('SELECT * FROM characters WHERE id = ?', made.id);
+    // a guildmate who just isn't on the site yet isn't a pug: check the armory guild and the synced guild roster
+    const gname = (getSettings().guild_armory_name || '').toLowerCase();
+    let inGuild = !!(gname && c.guild && c.guild.toLowerCase() === gname);
+    try { inGuild = inGuild || !!get('SELECT 1 FROM guild_roster WHERE name = ? COLLATE NOCASE AND surname = ? COLLATE NOCASE', c.name, c.surname || ''); } catch { /* no roster table yet */ }
+    if (inGuild) { run('UPDATE characters SET is_pug = 0 WHERE id = ?', c.id); c.is_pug = 0; }
+  }
+  if (!c.class_id) {
+    // armory lookups off or not found: the leader picks the class
+    if (!int(b.class_id)) {
+      if (c.is_pug && !c.user_id && !get('SELECT 1 FROM signups WHERE character_id = ?', c.id)) run('DELETE FROM characters WHERE id = ?', c.id); // don't leave a half-made pug behind
+      throw new HttpError(400, 'Couldn\'t read the class from the armory. Pick the class and spec, then add them.');
+    }
+    run('UPDATE characters SET class_id = ?, main_spec_id = ? WHERE id = ?', int(b.class_id), svc.validSpec(int(b.spec_id), int(b.class_id)), c.id);
+    c = get('SELECT * FROM characters WHERE id = ?', c.id);
+  }
+  if (get('SELECT 1 FROM signups WHERE raid_id = ? AND character_id = ?', raid.id, c.id)) throw new HttpError(409, `${[c.name, c.surname].filter(Boolean).join(' ')} is already in this raid.`);
+  const owner = c.user_id ? get('SELECT * FROM users WHERE id = ?', c.user_id) : null;
+  const specId = int(b.spec_id) && get('SELECT 1 FROM specs WHERE id = ? AND class_id = ?', int(b.spec_id), c.class_id) ? int(b.spec_id) : null;
+  res.json(svc.signUp({ raidId: raid.id, user: owner, characterId: c.id, specId, status: 'signed', source: c.is_pug ? 'pug' : 'manager', asManager: true, actorId: req.user.id }));
+}));
 
 router.patch('/signups/:id', (req, res) => {
   const s = get('SELECT * FROM signups WHERE id = ?', int(req.params.id));

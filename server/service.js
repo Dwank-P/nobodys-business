@@ -24,6 +24,7 @@ function decorateChar(c) {
   c.armory_url = armory.armoryUrl(c.name, c.surname, c.region);
   c.full_name = [c.name, c.surname].filter(Boolean).join(' ');
   c.is_main = !!c.is_main;
+  c.is_pug = !!c.is_pug;
   return c;
 }
 const getCharacter = (id) => decorateChar(get(`${CHAR_SELECT} WHERE c.id = ?`, id));
@@ -42,7 +43,7 @@ function validSpec(specId, classId) {
   return s.id;
 }
 
-async function createCharacter({ ownerId, input, name, surname, region, class_id, main_spec_id, off_spec_id, notes, is_main, lookup = true, actorId }) {
+async function createCharacter({ ownerId, input, name, surname, region, class_id, main_spec_id, off_spec_id, notes, is_main, lookup = true, actorId, is_pug = false }) {
   if (input && !name) {
     const p = armory.parseCharacterInput(input);
     name = p.name; surname = p.surname; region = p.region || region;
@@ -56,7 +57,8 @@ async function createCharacter({ ownerId, input, name, surname, region, class_id
   const existing = get('SELECT * FROM characters WHERE name = ? COLLATE NOCASE AND surname = ? COLLATE NOCASE AND region = ?', name, surname, region);
   if (existing) {
     if (existing.user_id && existing.user_id !== ownerId) throw new HttpError(409, `${name} ${surname} is already claimed by another member.`);
-    if (!existing.user_id) run('UPDATE characters SET user_id = ? WHERE id = ?', ownerId, existing.id);
+    // claiming an unowned character (e.g. a pug who joined the site) makes it theirs and no longer a pug
+    if (!existing.user_id && ownerId) run('UPDATE characters SET user_id = ?, is_pug = 0 WHERE id = ?', ownerId, existing.id);
     return getCharacter(existing.id);
   }
 
@@ -71,12 +73,12 @@ async function createCharacter({ ownerId, input, name, surname, region, class_id
   const offSpec = validSpec(off_spec_id, classId);
   const hasMain = ownerId && get('SELECT 1 FROM characters WHERE user_id = ? AND is_main = 1', ownerId);
 
-  const r = run(`INSERT INTO characters (user_id, name, surname, region, class_id, main_spec_id, off_spec_id, level, race, faction, gender, guild, item_level, avatar_url, armory_spec, is_main, notes, last_synced, sync_error)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  const r = run(`INSERT INTO characters (user_id, name, surname, region, class_id, main_spec_id, off_spec_id, level, race, faction, gender, guild, item_level, avatar_url, armory_spec, is_main, notes, last_synced, sync_error, is_pug)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ownerId || null, data.name || name, data.surname ?? surname, region, classId, mainSpec, offSpec,
     data.level ?? null, data.race ?? null, data.faction ?? null, data.gender ?? null, data.guild ?? null,
     data.item_level ?? null, data.avatar_url ?? null, data.spec_name ?? null,
-    is_main || !hasMain ? 1 : 0, notes || null, data.level != null ? new Date().toISOString() : null, syncError);
+    ownerId && (is_main || !hasMain) ? 1 : 0, notes || null, data.level != null ? new Date().toISOString() : null, syncError, is_pug && !ownerId ? 1 : 0);
   const id = Number(r.lastInsertRowid);
   if (is_main && ownerId) run('UPDATE characters SET is_main = 0 WHERE user_id = ? AND id != ?', ownerId, id);
   audit(actorId ?? ownerId, 'character.create', `${name} ${surname}`.trim());
@@ -104,7 +106,7 @@ const RAID_SELECT = `
 
 function raidSignups(raidId) {
   return all(`
-    SELECT s.*, c.name, c.surname, c.region, c.level, c.item_level, c.avatar_url, c.class_id, c.user_id AS char_user_id,
+    SELECT s.*, c.name, c.surname, c.region, c.level, c.item_level, c.avatar_url, c.class_id, c.user_id AS char_user_id, c.is_pug, c.guild,
            cl.name AS class_name, cl.color AS class_color,
            sp.name AS spec_name, sp.role AS role,
            u.display_name AS player_name, u.discord_name, u.discord_id
@@ -118,6 +120,7 @@ function raidSignups(raidId) {
     s.full_name = [s.name, s.surname].filter(Boolean).join(' ');
     s.armory_url = armory.armoryUrl(s.name, s.surname, s.region);
     s.role = s.role || 'ranged';
+    s.is_pug = !!s.is_pug;
     return s;
   });
 }
@@ -171,7 +174,7 @@ function signupsOpen(raid) {
 
 const STATUSES = ['signed', 'tentative', 'late', 'absent'];
 
-function signUp({ raidId, user, characterId, specId, status = 'signed', note, source = 'web', asManager = false }) {
+function signUp({ raidId, user, characterId, specId, status = 'signed', note, source = 'web', asManager = false, actorId = null }) {
   const raid = get('SELECT * FROM raids WHERE id = ?', raidId);
   if (!raid) throw new HttpError(404, 'Raid not found.');
   if (!STATUSES.includes(status)) throw new HttpError(400, 'Invalid status.');
@@ -207,7 +210,7 @@ function signUp({ raidId, user, characterId, specId, status = 'signed', note, so
     }
     bumpRaid(raidId);
   });
-  audit(user?.id, `signup.${status}`, `${char.name} ${char.surname}`.trim(), raidId);
+  audit(actorId ?? user?.id, `signup.${status}`, `${char.name} ${char.surname}`.trim() + (char.is_pug ? ' (pug)' : ''), raidId);
   return getRaid(raidId);
 }
 
