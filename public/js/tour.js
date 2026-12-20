@@ -24,7 +24,7 @@ const STEPS = [
   { v: 1, target: nav('/raids'), title: 'Raids',
     body: 'Every scheduled raid in a calendar. Open one to sign up with a character and spec, mark yourself tentative or late, and see the roster once leaders fill it. You can also sign up from the raid posts in Discord.' },
   { v: 2, role: 'raid_leader', target: nav('/raids'), title: 'Fill raids with pugs',
-    body: 'On a raid\'s Roster tab, "Add a character" now has a "From the armory" tab. Look up anyone on the Forever armory, in the guild or not, and add them straight to the raid. They show a PUG tag, and need no site account.' },
+    body: 'On a raid\'s Roster tab, "Add a character" now finds anyone on the Forever armory too. Type a first name and surname (or paste an armory link); if they aren\'t on the site, the armory result appears and you can add them straight to the raid. They show a PUG tag, and need no site account.' },
   { v: 1, target: nav('/bosses'), title: 'Bosses & loot',
     body: 'Each raid boss with its loot, who has those items on a best-in-slot list, and notes from the raid leaders, plus your own private notes.' },
   { v: 1, target: nav('/strategies'), title: 'Strategy boards',

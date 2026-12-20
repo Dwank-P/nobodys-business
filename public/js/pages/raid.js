@@ -472,76 +472,58 @@ export async function raidPage(view, id) {
     const { el, close } = modal({
       title: 'Add a character to this raid',
       body: html`<div class="stack">
-        <div class="tabs" style="margin-bottom:4px"><a href="#" class="on" data-src="site">On the site</a><a href="#" data-src="armory">${icon('search')}From the armory (pugs)</a></div>
-        <div data-pane="site" class="stack">
-          <div class="search">${icon('search')}<input id="q" placeholder="Search characters or players…" /></div>
-          <div id="res" class="stack" style="gap:6px;max-height:50vh;overflow:auto"></div>
-          <div class="small dim">Not listed? <a href="#" id="newc">Create a character</a> for a member, or add a pug <a href="#" id="topug">from the armory</a>.</div>
+        <div class="row">
+          <div class="search" style="flex:1">${icon('search')}<input id="q" placeholder="Search characters, or type a name or armory link for a pug…" autocomplete="off" /></div>
+          <select id="preg" style="width:80px" title="Armory region"><option value="us" ${region === 'us' ? 'selected' : ''}>US</option><option value="eu" ${region === 'eu' ? 'selected' : ''}>EU</option></select>
         </div>
-        <div data-pane="armory" class="stack" style="display:none">
-          <div class="small muted">Anyone on the Forever armory, in the guild or not. They're added to this raid without a site account, marked as a pug. If they join the site later and add the character, it becomes theirs.</div>
-          <div class="row">
-            <div class="search" style="flex:1">${icon('search')}<input id="pq" placeholder="First name and surname, or paste an armory link" autocomplete="off" /></div>
-            <select id="preg" style="width:80px"><option value="us" ${region === 'us' ? 'selected' : ''}>US</option><option value="eu" ${region === 'eu' ? 'selected' : ''}>EU</option></select>
-            <button type="button" class="btn" id="plook">${icon('search')}Look up</button>
-          </div>
-          <div id="pres"></div>
-        </div></div>`,
+        <div id="res" class="stack" style="gap:6px;max-height:42vh;overflow:auto"></div>
+        <div id="arm"></div>
+        <div class="small dim">Not on the site? Type their first name and surname (or paste an armory link) to add them as a pug, in the guild or not. Or <a href="#" id="newc">create a character</a> for a member.</div>
+      </div>`,
     });
     const added = async (r) => { raid = { ...r, can_manage: true, signups_open: raid.signups_open }; close(); toast('Added to signups'); draw(); };
-    const pane = (k) => {
-      el.querySelectorAll('[data-src]').forEach((a) => a.classList.toggle('on', a.dataset.src === k));
-      el.querySelectorAll('[data-pane]').forEach((p) => { p.style.display = p.dataset.pane === k ? '' : 'none'; });
-      el.querySelector(k === 'site' ? '#q' : '#pq').focus();
-    };
-    el.querySelectorAll('[data-src]').forEach((a) => a.onclick = (e) => { e.preventDefault(); pane(a.dataset.src); });
-    el.querySelector('#topug').onclick = (e) => { e.preventDefault(); pane('armory'); };
-
-    // ---- characters already on the site (members, and pugs added before) ----
+    const q = el.querySelector('#q');
     const res = el.querySelector('#res');
-    const show = (term = '') => {
-      const tq = term.toLowerCase();
-      const list = avail.filter((c) => !tq || c.full_name.toLowerCase().includes(tq) || (c.owner_name || '').toLowerCase().includes(tq)).slice(0, 60);
-      res.innerHTML = list.length ? list.map((c) => html`<button class="pchip" style="--cc:${classColor(c)};cursor:pointer;text-align:left" data-cid="${c.id}">
+    const arm = el.querySelector('#arm');
+    const norm = (t) => t.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    // a full name ("First Surname") or an armory link is something we can look up
+    const lookupable = (t) => /armory\/character\//i.test(t) || norm(t).split(' ').length >= 2;
+
+    const showSite = (term) => {
+      const tq = norm(term);
+      const list = avail.filter((c) => !tq || norm(c.full_name).includes(tq) || (c.owner_name || '').toLowerCase().includes(tq)).slice(0, 60);
+      res.innerHTML = list.map((c) => html`<button class="pchip" style="--cc:${classColor(c)};cursor:pointer;text-align:left" data-cid="${c.id}">
           ${c.main_role ? roleIcon(c.main_role) : ''}<div class="info"><span class="nm">${c.full_name}</span><span class="sp">${c.main_spec_name || ''} ${c.class_name || ''} · ${c.is_pug ? 'pug' : c.owner_name || 'unclaimed'}</span></div></button>`.s).join('')
-        : '<div class="small muted">No matching characters.</div>';
+        || (tq && !lookupable(term) ? '<div class="small muted">No characters on the site match. Add their surname to look them up on the armory.</div>' : '');
       res.querySelectorAll('[data-cid]').forEach((b) => b.onclick = async () => {
         try { await added(await api(`/raids/${id}/signups`, { method: 'POST', body: { character_id: Number(b.dataset.cid) } })); }
         catch (e) { toast(e.message, 'err'); }
       });
+      return list;
     };
-    el.querySelector('#q').addEventListener('input', (e) => show(e.target.value));
-    el.querySelector('#newc').onclick = async (e) => {
-      e.preventDefault(); close();
-      const users = can('raid_leader') ? await api('/users') : null;
-      characterModal({ users, forUserId: null, onSaved: addSignupModal });
-    };
-    show();
 
-    // ---- anyone from the armory ----
-    const pq = el.querySelector('#pq');
-    const pres = el.querySelector('#pres');
     const specSel = (clsId, sel) => (classById(clsId)?.specs || []).map((sp) => html`<option value="${sp.id}" ${sp.id === sel ? 'selected' : ''}>${sp.name} · ${ROLE_META[sp.role].label}</option>`);
-    const lookup = async () => {
-      const q = pq.value.trim();
-      if (!q) return;
-      const btn = el.querySelector('#plook'); busy(btn);
+    let seq = 0;
+    const lookup = async (term) => {
+      const my = ++seq;
+      arm.innerHTML = html`<div class="small muted">${icon('search', 'role-ic')} Looking up “${term}” on the armory…</div>`.s;
       let d;
-      try { d = await api(`/armory/lookup?q=${encodeURIComponent(q)}&region=${el.querySelector('#preg').value}`); }
-      catch (e) { toast(e.message, 'err'); busy(btn, false); return; }
-      busy(btn, false);
+      try { d = await api(`/armory/lookup?q=${encodeURIComponent(term)}&region=${el.querySelector('#preg').value}`); }
+      catch (e) { if (my === seq) arm.innerHTML = html`<div class="small" style="color:var(--red)">${e.message}</div>`.s; return; }
+      if (my !== seq) return; // they kept typing
       if (d.region) el.querySelector('#preg').value = d.region;
       const known = d.existing ? chars.find((c) => c.id === d.existing.id) : null;
       const inRaid = known && taken.has(known.id);
+      if (known && !inRaid) { arm.innerHTML = ''; return; } // already listed above
       const clsId = known?.class_id || d.class_id || null;
       const cc = classById(clsId)?.color || '#999';
-      const who = known && !known.is_pug && known.owner_name ? html`<span class="badge green">On the site · ${known.owner_name}</span>`
-        : d.in_guild ? html`<span class="badge blue">In the guild</span>` : d.found ? html`<span class="badge amber">Pug</span>` : '';
+      const who = d.in_guild ? html`<span class="badge blue">In the guild</span>` : d.found ? html`<span class="badge amber">Pug</span>` : '';
       const info = d.found
         ? html`<div class="small muted">Level ${d.level ?? '?'} ${d.race || ''} ${d.class_name || ''}${d.spec_name ? ` · ${d.spec_name}` : ''}</div>
             <div class="small dim">${d.guild ? `<${d.guild}>` : 'No guild'}${d.item_level ? ` · ilvl ${d.item_level}` : ''}</div>`
         : html`<div class="small muted">${d.configured === false ? 'Armory lookups are off on this server, so pick the class yourself.' : `${d.error || 'Not found on the armory.'} You can still add them: pick the class.`}</div>`;
-      pres.innerHTML = html`<div class="stack" style="gap:12px">
+      arm.innerHTML = html`<div class="stack" style="gap:12px">
+        <div class="small dim" style="text-transform:uppercase;letter-spacing:.05em">From the armory</div>
         <div class="lookup-preview">${portrait({ ...d, class_color: cc, full_name: `${d.name} ${d.surname}` })}
           <div style="flex:1;min-width:0"><div class="row" style="gap:8px;flex-wrap:wrap"><b style="color:${cc}">${d.name} ${d.surname}</b>${who}</div>${info}</div>
           <a class="btn sm" href="${d.armory_url}" target="_blank" rel="noopener">${icon('external')}Armory</a></div>
@@ -551,20 +533,43 @@ export async function raidPage(view, id) {
           <label class="field">Spec for this raid<select id="pspec">${clsId ? specSel(clsId, known?.main_spec_id || d.spec_id) : html`<option value="">Pick a class first</option>`}</select></label>
         </div>
         <div><button class="btn primary" id="padd">${icon('plus')}Add ${d.name} to the raid</button></div>`}</div>`.s;
-      const pcls = pres.querySelector('#pcls');
-      pcls?.addEventListener('change', () => { pres.querySelector('#pspec').innerHTML = pcls.value ? html`${specSel(Number(pcls.value))}`.s : '<option value="">Pick a class first</option>'; });
-      pres.querySelector('#padd')?.addEventListener('click', async (e) => {
+      const pcls = arm.querySelector('#pcls');
+      pcls?.addEventListener('change', () => { arm.querySelector('#pspec').innerHTML = pcls.value ? html`${specSel(Number(pcls.value))}`.s : '<option value="">Pick a class first</option>'; });
+      arm.querySelector('#padd')?.addEventListener('click', async (e) => {
         if (pcls && !pcls.value) return toast('Pick their class first.', 'err');
         busy(e.currentTarget);
         try {
           await added(await api(`/raids/${id}/signups/pug`, { method: 'POST', body: {
             name: d.name, surname: d.surname, region: el.querySelector('#preg').value,
-            class_id: pcls ? Number(pcls.value) : undefined, spec_id: Number(pres.querySelector('#pspec').value) || undefined } }));
+            class_id: pcls ? Number(pcls.value) : undefined, spec_id: Number(arm.querySelector('#pspec').value) || undefined } }));
         } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
       });
     };
-    el.querySelector('#plook').onclick = lookup;
-    pq.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } });
+
+    // Search the site as you type; if a full name or link matches nobody on the site, look it up on the armory
+    let timer = null;
+    const update = (now = false) => {
+      clearTimeout(timer);
+      const term = q.value.trim();
+      showSite(term);
+      const exact = chars.find((c) => norm(c.full_name) === norm(term));
+      if (!term || !lookupable(term) || exact) {
+        seq++;
+        arm.innerHTML = exact && taken.has(exact.id) ? html`<div class="small" style="color:var(--amber)">${icon('alert', 'role-ic')} ${exact.full_name} is already in this raid.</div>`.s : '';
+        return;
+      }
+      timer = setTimeout(() => lookup(term), now ? 0 : 600);
+    };
+    q.addEventListener('input', () => update());
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(true); } });
+    el.querySelector('#preg').addEventListener('change', () => update(true));
+    el.querySelector('#newc').onclick = async (e) => {
+      e.preventDefault(); close();
+      const users = can('raid_leader') ? await api('/users') : null;
+      characterModal({ users, forUserId: null, onSaved: addSignupModal });
+    };
+    showSite('');
+    q.focus();
   }
 
   function exportRoster() {

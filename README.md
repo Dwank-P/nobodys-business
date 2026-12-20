@@ -5,7 +5,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 ## Features
 
 - **Raid calendar** with instance banners, composition targets (tanks, healers, DPS), weekly repeats, signup cut-off times and lock/cancel/complete states.
-- **Pugs from the armory**: in a raid's *Add a character* window, the *From the armory* tab looks up anyone on the Forever armory, in the guild or not, and adds them to the raid without a site account. Pugs carry a PUG tag on the roster and are hidden from the guild roster unless you tick *Show pugs*. Guildmates who aren't on the site yet aren't tagged. If a pug joins the site and adds that character, it becomes theirs.
+- **Pugs from the armory**: in a raid's *Add a character* window, typing a full name or pasting an armory link that matches nobody on the site looks up anyone on the Forever armory, in the guild or not, and adds them to the raid without a site account. Pugs carry a PUG tag on the roster and are hidden from the guild roster unless you tick *Show pugs*. Guildmates who aren't on the site yet aren't tagged. If a pug joins the site and adds that character, it becomes theirs.
 - **Site tour**: new members get a quick, skippable walkthrough of the tools that ends at adding their character. When features are added, existing members see a short *What's new* covering only what changed since they last looked. Replay it from the profile page.
 - **Drag-and-drop roster builder**: groups of 5, bench, swap players, one-click **auto-fill** from your composition targets, and export as a Discord post, `/inv` macro or CSV.
 - **Signups**: signed, tentative, late or absent, with spec choice per raid and notes for the raid leader. Pages refresh live when people sign up from Discord.
