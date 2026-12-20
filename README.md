@@ -58,7 +58,7 @@ Slash commands: `/nb`, `/nb import`, `/nb upgrades`, `/nb invite`, `/nb arrange`
 
 **String format** (`server/addonexport.js` and `addon/NobodysBusiness/Decode.lua`): varints and a string table, results stored column by column, raw DEFLATE, then 91 printable characters (no `|`, `"` or `\`) at 13 bits per 2 characters. That's about 8% shorter than base64 on top of the compression. An Adler-32 checksum catches a bad paste.
 
-**Releasing**: push a tag like `addon-v1.0.0`. The `Release addon` workflow builds the zip, creates a GitHub release, and uploads to CurseForge when the `CF_API_KEY` secret and the project id (`## X-Curse-Project-ID` in the TOC, or a `CF_PROJECT_ID` variable) are set. The game version defaults to `1.60.1` (Forever); override with a `CF_GAME_VERSION` variable. Changes under `addon/` don't rebuild the site image.
+**Releasing**: on GitHub, Actions → **Release addon** → **Run workflow** with a version (e.g. `1.0.0`), or push a tag like `addon-v1.0.0`. The workflow builds the zip, creates a GitHub release, and uploads to CurseForge when the `CF_API_KEY` secret and the project id (`## X-Curse-Project-ID` in the TOC, or a `CF_PROJECT_ID` variable) are set. The game version defaults to `1.60.1` (Forever); override with a `CF_GAME_VERSION` variable. Changes under `addon/` don't rebuild the site image.
 
 ### First-run setup
 
