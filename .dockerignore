@@ -4,3 +4,6 @@ data
 .git
 *.db
 *.db-*
+addon
+dist
+tools/addon-release.js

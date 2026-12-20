@@ -76,7 +76,7 @@ export async function raidPage(view, id) {
       </div>
 
       <div class="tabs">
-        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
+        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
           html`<a href="?tab=${k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`)}
       </div>
       <div id="tab"></div>`);
@@ -90,6 +90,7 @@ export async function raidPage(view, id) {
     else if (tab === 'comp') drawComp(t);
     else if (tab === 'managers') drawManagers(t);
     else if (tab === 'night') drawNight(t);
+    else if (tab === 'addon') drawAddon(t);
     if (window.innerWidth < 1000) view.querySelector('#top-grid').style.gridTemplateColumns = '1fr';
   }
 
@@ -169,6 +170,47 @@ export async function raidPage(view, id) {
       try { raid = { ...(await api(`/raids/${id}/signup`, { method: 'DELETE' })), can_manage: raid.can_manage, signups_open: raid.signups_open }; toast('Signup withdrawn'); draw(); }
       catch (e) { toast(e.message, 'err'); }
     });
+  }
+
+  // ---------------- Companion addon: prepared upgrade sims and the import string ----------------
+  let addonPoll = null;
+  async function drawAddon(t) {
+    clearTimeout(addonPoll);
+    if (!t.isConnected) return;
+    let a;
+    try { a = await api(`/raids/${raid.id}/addon`); } catch (e) { render(t, html`<div class="card empty">${e.message}</div>`); return; }
+    const st = a.status; const ex = a.export;
+    const mgr = can('raid_leader') || raid.managers?.some((m) => m.id === state.me.id);
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
+    const saved = ex.base64_length ? Math.round((1 - ex.length / (ex.base64_length + 5)) * 100) : 0;
+    render(t, html`<div class="grid g-2" style="align-items:start">
+      <div class="card">
+        <div class="card-h"><h3 class="grow">Upgrade sims</h3>${st.running ? html`<span class="badge amber"><span class="dot"></span>Simming</span>` : st.prepared_at ? html`<span class="badge green">Ready</span>` : ''}</div>
+        <div class="card-b stack" style="gap:10px">
+          <div class="small muted">Sims every boss drop of this raid for each player who has it on a BiS list (their armory gear, with and without the item), so the addon can show who it helps and by how much. Healers get BiS ranks only.</div>
+          ${st.running ? html`<div class="progress"><span style="width:${pct}%"></span></div><div class="small dim">${st.done} of ${st.total} sims done${st.errors ? ` · ${st.errors} couldn't run` : ''}. You can leave this page; it keeps going.</div>`
+            : html`<div class="small">${st.prepared_at ? html`<b>${st.results}</b> results, prepared ${relTime(st.prepared_at)}${st.errors ? html` · <span class="dim">${st.errors} couldn't run</span>` : ''}` : html`<span class="dim">Not prepared yet.</span>`}</div>`}
+          ${mgr ? html`<div><button class="btn ${st.prepared_at ? '' : 'primary'}" id="ax-prep" ${st.running ? 'disabled' : ''}>${icon('bolt')}${st.prepared_at ? 'Sim again' : 'Prepare upgrades'}</button></div>
+            <div class="hint">Run it once the roster is set; it takes a few minutes. Run it again after gear changes.</div>` : ''}
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3 class="grow">Addon import string</h3><button class="btn sm" id="ax-copy">${icon('copy')}Copy</button></div>
+        <div class="card-b stack" style="gap:10px">
+          <textarea id="ax-text" readonly rows="6" style="font-family:ui-monospace,monospace;font-size:11.5px;word-break:break-all">${ex.text}</textarea>
+          <div class="small dim">${ex.length.toLocaleString()} characters · ${ex.players} players · ${ex.items} items with ${ex.results} results · ${saved}% shorter than base64 (${ex.bytes.toLocaleString()} bytes packed to ${ex.compressed.toLocaleString()})</div>
+          <div class="small muted">In game: <b>/nb</b> → <b>Import</b> tab → paste → <b>Import</b>. The string includes the roster with groups, teams, raid leader and assists, so <b>Invite team</b> and <b>Arrange groups</b> work straight away.</div>
+          <div class="small"><a href="https://github.com/Dwank-P/nobodys-business/releases" target="_blank" rel="noopener">Get the addon ${icon('external')}</a></div>
+        </div>
+      </div></div>`);
+    t.querySelector('#ax-copy').onclick = () => copyText(ex.text);
+    t.querySelector('#ax-text').onclick = (e) => e.target.select();
+    t.querySelector('#ax-prep')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { await api(`/raids/${raid.id}/addon/prepare`, { method: 'POST', body: {} }); drawAddon(t); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    });
+    if (st.running) addonPoll = setTimeout(() => drawAddon(t), 2500);
   }
 
   // ---------------- Raid night ----------------

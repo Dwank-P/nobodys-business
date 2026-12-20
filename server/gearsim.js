@@ -235,4 +235,4 @@ function start(raidId, itemId) {
 }
 const getJob = (id) => jobs.get(id) || null;
 
-module.exports = { start, getJob, simmable, candidates, slotsFor, buildRequest, runSim, baseFor, itemDb };
+module.exports = { start, getJob, simmable, candidates, slotsFor, buildRequest, runSim, baseFor, itemDb, playerSetup, swapped };

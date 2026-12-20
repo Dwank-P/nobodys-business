@@ -1,0 +1,14 @@
+## Interface: 16001, 16002, 16003, 16100
+## Title: |cffe2b866Nobody's Business|r
+## Notes: Raid roster invites, group setup and prepared gear upgrade sims from your guild's Nobody's Business site.
+## Author: Dwank-P
+## Version: @project-version@
+## IconTexture: Interface\AddOns\NobodysBusiness\Media\icon
+## SavedVariables: NobodysBusinessDB
+## X-Website: https://github.com/Dwank-P/nobodys-business
+
+Libs\LibStub\LibStub.lua
+Libs\LibDeflate\LibDeflate.lua
+Decode.lua
+Core.lua
+UI.lua

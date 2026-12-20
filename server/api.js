@@ -1002,6 +1002,19 @@ router.post('/raids/:id/gearsim', requireRole('member'), (req, res) => {
   const job = require('./gearsim').start(raid.id, int(req.body.item_id));
   res.json(job);
 });
+// Companion addon: sim the raid's loot for its players, and the import string
+router.post('/raids/:id/addon/prepare', requireRole('member'), (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  const st = require('./addonexport').prepare(raid.id);
+  audit(req.user.id, 'raid.addon_sims', raid.title);
+  res.json(st);
+});
+router.get('/raids/:id/addon', requireRole('member'), (req, res) => {
+  const raid = loadRaid(req);
+  const ax = require('./addonexport');
+  res.json({ status: ax.status(raid.id), export: ax.exportString(raid.id) });
+});
 router.get('/gearsim/:job', requireRole('member'), (req, res) => {
   const job = require('./gearsim').getJob(String(req.params.job));
   if (!job) throw new HttpError(404, 'That sim has finished and expired. Run it again.');

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # the companion addon releases on its own (addon.yml); changing only it doesn't rebuild the site
+    paths-ignore: ['addon/**', 'tools/addon-release.js', '.github/workflows/addon.yml']
   workflow_dispatch:
 
 permissions:

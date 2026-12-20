@@ -41,7 +41,26 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 character on the guild's armory roster (plus site characters outside the guild) and makes them searchable: type
 "Supreme Power" or "Crusader" to see who knows it and their skill. Characters appear after they log out.
 
-#### First-run setup
+#### Companion addon (WoW Forever)
+
+`addon/NobodysBusiness` is an in-game companion. On the site, open a raid → **Addon**:
+
+- **Prepare upgrades** sims every boss drop of the raid for each rostered player whose spec has it on a BiS list (their armory gear, with and without the item; each player's baseline is simmed once and reused). Tanks are measured in threat, healers get BiS ranks only. It runs in the background on the built-in WoWSims.
+- **Addon import string**: the raid, roster (teams, groups, raid leader, assists) and those results in one short string. In game: `/nb` → Import → paste.
+
+In game, the window (move it by the title, resize from the corner, Esc closes) has:
+
+- **Roster**: groups as on the site, who's in your group, online or offline (from the guild list). **Invite team** (forms the raid, skips offline people and lists them), **Arrange groups**, **Promote assists**, **Pass lead**. Click a name to invite one person.
+- **Upgrades**: raid loot by boss with who it helps and by how much, search, and "Only mine". Item tooltips anywhere in the game show the same lines.
+- **Import**: paste box and options (how invite names are spelled, tooltips, minimap button).
+
+Slash commands: `/nb`, `/nb import`, `/nb upgrades`, `/nb invite`, `/nb arrange`, `/nb reset` (window position), `/nb minimap`.
+
+**String format** (`server/addonexport.js` and `addon/NobodysBusiness/Decode.lua`): varints and a string table, results stored column by column, raw DEFLATE, then 91 printable characters (no `|`, `"` or `\`) at 13 bits per 2 characters. That's about 8% shorter than base64 on top of the compression. An Adler-32 checksum catches a bad paste.
+
+**Releasing**: push a tag like `addon-v1.0.0`. The `Release addon` workflow builds the zip, creates a GitHub release, and uploads to CurseForge when the `CF_API_KEY` secret and the project id (`## X-Curse-Project-ID` in the TOC, or a `CF_PROJECT_ID` variable) are set. The game version defaults to `1.60.1` (Forever); override with a `CF_GAME_VERSION` variable. Changes under `addon/` don't rebuild the site image.
+
+### First-run setup
 
 The owner lands on **Setup guide** until everything is done (or they hide it). It walks through the site address, the Discord app and bot token, sign in with Discord, inviting the bot, channels, the Blizzard API keys and finding the guild on the armory, with links and live ticks. Blizzard keys can be pasted there instead of set as environment variables (environment wins if both are set).
 
