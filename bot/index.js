@@ -842,8 +842,8 @@ async function onNotifyButton(i) {
   return i.update({ content: text, components: [] });
 }
 // ---------- soft reserves ----------
-// "Soft reserve" on a raid post: pick a boss, then items from its loot (reserves from other bosses are kept until
-// the limit, oldest dropped first); "Clear" removes them all.
+// "Soft reserve" on a raid post: pick a boss, then items from its loot, up to the limit. At the limit the boss picker
+// goes away and a menu offers to remove a reserve instead; "Clear" removes them all.
 async function onSoftRes(i) {
   const [kind, raidId, bossIdx] = i.customId.split(':');
   let d;
@@ -852,11 +852,21 @@ async function onSoftRes(i) {
   if (!d.open) return i.reply(eph('Soft reserves are closed for this raid.'));
   const nameOf = new Map(d.bosses.flatMap((b) => b.items.map((it) => [it.id, it.name])));
   const view = (mine, note = '') => {
-    const rows = [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`srb:${raidId}`).setPlaceholder('Pick a boss')
-      .addOptions(d.bosses.slice(0, 25).map((b, k) => ({ label: b.name.slice(0, 100), value: String(k), description: `${b.items.length} items` }))))];
+    const full = mine.length >= d.count;
+    const rows = [];
+    if (!full) {
+      rows.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`srb:${raidId}`).setPlaceholder('Pick a boss to reserve from')
+        .addOptions(d.bosses.slice(0, 25).map((b, k) => ({ label: b.name.slice(0, 100), value: String(k), description: `${b.items.length} items` })))));
+    } else {
+      // at the limit: offer to remove one instead of asking for more
+      rows.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`srr:${raidId}`).setPlaceholder('Remove a reserve to pick something else')
+        .setMinValues(1).setMaxValues(mine.length)
+        .addOptions(mine.slice(0, 25).map((id) => ({ label: (nameOf.get(id) || `Item ${id}`).slice(0, 100), value: String(id) })))));
+    }
     rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`src:${raidId}`).setLabel('Clear my reserves').setStyle(ButtonStyle.Secondary).setDisabled(!mine.length)));
     const list = mine.length ? mine.map((id) => `• ${nameOf.get(id) || `Item ${id}`}`).join('\n') : '_None yet._';
-    return { content: `📌 **Soft reserves for ${d.raid_title}** as **${d.character}** (${mine.length}/${d.count})\n${list}${note ? `\n\n${note}` : ''}`, components: rows };
+    const status = full ? `✅ All ${d.count} reserve${d.count === 1 ? '' : 's'} used.` : '';
+    return { content: `📌 **Soft reserves for ${d.raid_title}** as **${d.character}** (${mine.length}/${d.count})\n${list}${[note, status].filter(Boolean).map((x) => `\n\n${x}`).join('')}`, components: rows };
   };
   const save = async (items) => { const r = await api('PUT', '/softres', { discord_id: i.user.id, raid_id: Number(raidId), items }); sync(i.client); return r.items; };
   try {
@@ -865,19 +875,27 @@ async function onSoftRes(i) {
     if (kind === 'srb') {
       const b = d.bosses[Number(i.values[0])];
       if (!b) return i.update(view(d.mine));
+      // only as many as are left: reserves from other bosses stay
+      const here = new Set(b.items.map((x) => x.id));
+      const others = d.mine.filter((id) => !here.has(id)).length;
+      const room = d.count - others;
+      if (room <= 0) return i.update(view(d.mine));
       const select = new StringSelectMenuBuilder().setCustomId(`sri:${raidId}:${i.values[0]}`).setPlaceholder(`Reserve from ${b.name}`.slice(0, 150))
-        .setMinValues(0).setMaxValues(Math.min(d.count, b.items.length, 25))
+        .setMinValues(0).setMaxValues(Math.min(room, b.items.length, 25))
         .addOptions(b.items.slice(0, 25).map((it) => ({ label: it.name.slice(0, 100), value: String(it.id), default: d.mine.includes(it.id) })));
-      return i.update({ content: `📌 Pick up to ${d.count} from **${b.name}** (your reserves from other bosses stay, up to ${d.count} in all):`, components: [new ActionRowBuilder().addComponents(select)] });
+      return i.update({ content: `📌 Pick up to ${room} from **${b.name}**${others ? (others === 1 ? ' (your other reserve stays)' : ` (your other ${others} reserves stay)`) : ''}:`, components: [new ActionRowBuilder().addComponents(select)] });
     }
     if (kind === 'sri') {
       const b = d.bosses[Number(bossIdx)];
       const here = new Set(b ? b.items.map((x) => x.id) : []);
       const picked = i.values.map(Number);
-      // keep reserves from other bosses, newest picks first, up to the limit
       const others = d.mine.filter((id) => !here.has(id));
-      const items = [...picked, ...others].slice(0, d.count);
-      return i.update(view(await save(items), items.length < picked.length + others.length ? `Only ${d.count} allowed: the oldest were dropped.` : 'Saved.'));
+      const items = [...others, ...picked].slice(0, d.count);
+      return i.update(view(await save(items), 'Saved.'));
+    }
+    if (kind === 'srr') {
+      const drop = new Set(i.values.map(Number));
+      return i.update(view(await save(d.mine.filter((id) => !drop.has(id))), `Removed ${drop.size}. Pick a boss to reserve something else.`));
     }
   } catch (e) { return (i.deferred || i.replied ? i.followUp(eph(`⚠️ ${e.message}`)) : i.reply(eph(`⚠️ ${e.message}`))).catch(() => {}); }
 }
@@ -1038,7 +1056,7 @@ function createBot(cfg = {}) {
       if (i.isButton() && i.customId.startsWith('rn:')) return onNotifyButton(i);
       if (i.isButton() && i.customId.startsWith('rm:')) return onReminderButton(i);
       if (i.isButton() && (i.customId.startsWith('sr:') || i.customId.startsWith('src:'))) return onSoftRes(i);
-      if (i.isStringSelectMenu() && (i.customId.startsWith('srb:') || i.customId.startsWith('sri:'))) return onSoftRes(i);
+      if (i.isStringSelectMenu() && (i.customId.startsWith('srb:') || i.customId.startsWith('sri:') || i.customId.startsWith('srr:'))) return onSoftRes(i);
       if (i.isStringSelectMenu() && (i.customId.startsWith('rq:') || i.customId === 'rs:pick')) return onRecipeSelect(i);
       if (i.isModalSubmit() && i.customId.startsWith('rm:')) return onRequestModal(i);
       if (i.isButton() && i.customId.startsWith('su:')) {
