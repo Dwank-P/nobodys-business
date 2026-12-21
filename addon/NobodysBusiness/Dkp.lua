@@ -23,7 +23,7 @@ ns.fmtPoints = fmt
 local function changed() if ns.OnDkpChanged then ns.OnDkpChanged() end end
 
 -- ---------- who's who ----------
--- the site's name for an in-game name ("Peace", "Peace-Handle"...): roster first, then every character with points
+-- the site's name for an in-game name ("Mira", "Mira-Ashford"...): roster first, then every character with points
 function ns.DkpName(gameName)
 	local n = norm(gameName)
 	-- my own site name, as a manager told me

@@ -179,7 +179,7 @@ function addCharForm() {
     ${added.length ? html`<div class="tour-added">${added.map((c) => html`<div class="row" style="gap:8px">${portrait(c, 'width:26px;height:26px;font-size:11px;border-radius:7px')}
       <span><b style="color:${classColor(c)}">${c.full_name}</b> <span class="small muted">${[c.main_spec_name, c.class_name].filter(Boolean).join(' ')}</span></span>
       <span class="badge green" style="margin-left:auto">${icon('check')}Added</span></div>`)}</div>` : ''}
-    <div class="row" style="gap:6px"><input id="tc-q" list="tc-guild" autocomplete="off" placeholder="${added.length ? 'Add another (an alt)?' : 'e.g. Peace Handle, or an armory link'}" style="flex:1;min-width:0" />
+    <div class="row" style="gap:6px"><input id="tc-q" list="tc-guild" autocomplete="off" placeholder="${added.length ? 'Add another (an alt)?' : 'e.g. Mira Ashford, or an armory link'}" style="flex:1;min-width:0" />
       <button class="btn sm primary" id="tc-find">Find</button></div>
     <datalist id="tc-guild"></datalist>
     <div id="tc-res"></div></div>`;

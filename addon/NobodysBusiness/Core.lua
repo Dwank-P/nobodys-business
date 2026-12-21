@@ -24,7 +24,7 @@ end
 
 function ns.Print(msg) DEFAULT_CHAT_FRAME:AddMessage("|c" .. ns.GOLD_HEX .. "Nobody's Business:|r " .. tostring(msg)) end
 
--- names compared without case, spaces or dashes ("Peace Handle" = "Peace-Handle" = "peacehandle")
+-- names compared without case, spaces or dashes ("Mira Ashford" = "Mira-Ashford" = "miraashford")
 local function norm(s) return (s or ""):lower():gsub("[%s%-]", "") end
 ns.norm = norm
 

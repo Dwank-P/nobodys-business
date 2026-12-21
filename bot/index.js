@@ -740,7 +740,7 @@ const fill = (text, vars) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => 
 function welcomeMessage(cfg, member, guild) {
   const vars = { name: member.displayName || member.user?.username || 'there', server: guild?.name || cfg.guild_name || 'our', site: cfg.site_url || '', guild: cfg.guild_name || guild?.name || '' };
   const parts = [fill(cfg.message, vars)];
-  if (cfg.ask_main) parts.push('', '**What\'s your main character\'s name?** Reply here with the first name and surname (for example `Peace Handle`) and I\'ll look it up.');
+  if (cfg.ask_main) parts.push('', '**What\'s your main character\'s name?** Reply here with the first name and surname (for example `Mira Ashford`) and I\'ll look it up.');
   parts.push('', 'For a list of commands, type **/help** anywhere on the server, or **help** here.');
   const rows = [];
   if (cfg.site_url) rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Open the website').setStyle(ButtonStyle.Link).setURL(cfg.site_url)));
@@ -774,11 +774,11 @@ async function onDirectMessage(client, m) {
   if (!cfg?.enabled && !cfg?.ask_main) return;
   const words = text.replace(/[^\p{L}\s'-]/gu, ' ').trim().split(/\s+/).filter(Boolean);
   if (words.length < 1 || words.length > 3 || text.length > 40) {
-    return m.reply('Send me your main character\'s first name and surname, like `Peace Handle`, or **help** for what I can do.');
+    return m.reply('Send me your main character\'s first name and surname, like `Mira Ashford`, or **help** for what I can do.');
   }
   let d;
   try { d = await api('GET', `/armory?q=${encodeURIComponent(words.slice(0, 2).join(' '))}`); } catch (e) { return m.reply(`⚠️ ${e.message}`); }
-  if (!d.surname) return m.reply('Forever characters have a first name and a surname. Send both, like `Peace Handle`.');
+  if (!d.surname) return m.reply('Forever characters have a first name and a surname. Send both, like `Mira Ashford`.');
   const id = `${d.name}:${d.surname}:${d.region || ''}`.slice(0, 80);
   const buttons = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`wm:yes:${id}`).setLabel("Yes, that's me").setStyle(ButtonStyle.Success),
