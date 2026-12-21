@@ -516,6 +516,45 @@ function setupSteps(req) {
   };
   return { steps, dismissed: st.setup_dismissed === '1', complete: Object.values(steps).every((x) => x.done) };
 }
+// ---- backups (owner) ----
+router.get('/admin/backups', requireRole('owner'), (req, res) => { const b = require('./backup'); res.json({ ...b.settings(), backups: b.list() }); });
+router.post('/admin/backups', requireRole('owner'), (req, res) => {
+  const b = require('./backup');
+  const name = b.create('manual'); b.prune();
+  audit(req.user.id, 'backup.create', name);
+  res.json({ name, backups: b.list() });
+});
+router.get('/admin/backups/:name', requireRole('owner'), (req, res) => {
+  const f = require('./backup').fileOf(req.params.name);
+  if (!f) throw new HttpError(404, 'Backup not found.');
+  res.download(f, req.params.name);
+});
+router.delete('/admin/backups/:name', requireRole('owner'), (req, res) => {
+  const b = require('./backup'); const f = b.fileOf(req.params.name);
+  if (!f) throw new HttpError(404, 'Backup not found.');
+  require('fs').rmSync(f, { force: true });
+  audit(req.user.id, 'backup.delete', req.params.name);
+  res.json({ backups: b.list() });
+});
+// restore: stages the backup (one saved here, or an uploaded file), backs up the current data, then restarts the app
+function restoreAndRestart(req, res, buf, label) {
+  const b = require('./backup');
+  const info = b.stageRestore(buf);
+  try { b.create('prerestore'); } catch { /* the data is also copied aside on start */ }
+  audit(req.user.id, 'backup.restore', label);
+  res.json({ ok: true, files: info.files, restarting: true });
+  setTimeout(() => { console.log('[backup] Restarting to restore', label); process.exit(0); }, 800);
+}
+router.post('/admin/backups/:name/restore', requireRole('owner'), (req, res) => {
+  const f = require('./backup').fileOf(req.params.name);
+  if (!f) throw new HttpError(404, 'Backup not found.');
+  restoreAndRestart(req, res, require('fs').readFileSync(f), req.params.name);
+});
+router.post('/admin/backups-upload', requireRole('owner'), require('express').raw({ type: 'application/octet-stream', limit: '300mb' }), (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Choose a backup file.');
+  restoreAndRestart(req, res, req.body, 'uploaded file');
+});
+
 router.get('/admin/setup', requireRole('owner'), (req, res) => res.json(setupSteps(req)));
 router.put('/admin/setup', requireRole('owner'), (req, res) => {
   if (req.body.dismissed !== undefined) setSetting('setup_dismissed', req.body.dismissed ? '1' : '0');
@@ -1242,8 +1281,10 @@ router.post('/raids/:id/discord/roster', (req, res) => {
 
 // ================= Admin: settings, classes, specs, instances =================
 router.put('/settings', requireRole('admin'), (req, res) => {
+  if (['backup_enabled', 'backup_hour', 'backup_keep'].some((k) => req.body[k] !== undefined) && req.user.role !== 'owner') throw new HttpError(403, 'Only the owner can change backups.');
   const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id',
-    'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled'];
+    'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
+    'backup_enabled', 'backup_hour', 'backup_keep'];
   if (req.body.recipe_channel_id !== undefined) setSetting('recipe_howto_message_id', ''); // the bot posts its how-to in the new channel
   const restartBot = req.body.welcome_enabled !== undefined && String(req.body.welcome_enabled) !== (getSettings().welcome_enabled || '');
   for (const k of allowed) if (req.body[k] !== undefined) {

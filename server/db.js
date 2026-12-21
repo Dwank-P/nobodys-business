@@ -6,6 +6,22 @@ const { DatabaseSync } = require('node:sqlite');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+// a backup staged for restore (Admin → Backups) replaces the data before the database opens
+(function applyPendingRestore() {
+  const dir = path.join(DATA_DIR, '.restore');
+  const staged = path.join(dir, 'nobodys-business.db');
+  if (!fs.existsSync(staged)) return;
+  const live = path.join(DATA_DIR, 'nobodys-business.db');
+  if (fs.existsSync(live)) fs.copyFileSync(live, path.join(DATA_DIR, 'nobodys-business.before-restore.db')); // just in case
+  for (const ext of ['-wal', '-shm']) fs.rmSync(live + ext, { force: true });
+  fs.renameSync(staged, live);
+  if (fs.existsSync(path.join(dir, 'uploads'))) {
+    fs.rmSync(path.join(DATA_DIR, 'uploads'), { recursive: true, force: true });
+    fs.renameSync(path.join(dir, 'uploads'), path.join(DATA_DIR, 'uploads'));
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('[backup] Restored the staged backup.');
+})();
 const db = new DatabaseSync(path.join(DATA_DIR, 'nobodys-business.db'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 

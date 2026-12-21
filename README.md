@@ -6,6 +6,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 
 - **Raid calendar** with instance banners, composition targets (tanks, healers, DPS), weekly repeats, signup cut-off times and lock/cancel/complete states.
 - **Welcome DMs and raid notifications**: the bot can greet people who join the Discord server (your message), ask for their main character, look it up on the armory and link it once they confirm, even before they use the site, and optionally set their server nickname to it. If their DMs are closed, it greets them in a channel you pick. People who sign up for a repeating raid can ask for a DM when the next one opens. `/help` lists the bot's commands. All of this is under Admin → Discord → New members & notifications. Welcome DMs need **Server Members Intent** switched on in the Discord Developer Portal (Bot → Privileged Gateway Intents); nicknames need Manage Nicknames.
+- **Backups**: a daily backup of the database and uploaded images, to a folder you choose with `BACKUP_PATH` in the Docker stack. Old backups are cleared after a number of days you set. The owner can back up now, download any backup, and restore one (or an uploaded file) from Guild admin → Backups.
 - **DKP** with an append-only ledger: on-time (counted from an early window), boss, time-in-raid and raid-end points, standby share, open / second-price / static auctions, zero-sum, off-spec bids, minimum bid and steps, anti-snipe, ties, negative limits, caps, alts sharing a balance, and scheduled decay with a floor. Rules are set on the site and sent to the companion addon, which runs points and auctions in the raid and syncs them over guild addon messages. Visibility by role: members can be limited to their own points. `/dkp` in Discord shows your balance.
 - **Pugs from the armory**: in a raid's *Add a character* window, typing a full name or pasting an armory link that matches nobody on the site looks up anyone on the Forever armory, in the guild or not, and adds them to the raid without a site account. Pugs carry a PUG tag on the roster and are hidden from the guild roster unless you tick *Show pugs*. Guildmates who aren't on the site yet aren't tagged. If a pug joins the site and adds that character, it becomes theirs.
 - **Site tour**: new members get a quick, skippable walkthrough of the tools that ends at adding their character. When features are added, existing members see a short *What's new* covering only what changed since they last looked. Replay it from the profile page.
@@ -134,11 +135,7 @@ docker compose up -d --build
 
 Open http://localhost:3000. The first account you register becomes **Site Owner** (or set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` to create it on startup).
 
-Data lives in the `raid-data` Docker volume (a single SQLite file). Back it up with:
-
-```bash
-docker compose cp web:/data/nobodys-business.db ./backup.db
-```
+Data lives in the `raid-data` Docker volume (a single SQLite file). Backups are automatic: see [Backups](#backups).
 
 ### Try it with demo data
 
@@ -180,6 +177,15 @@ The client ID and server are worked out automatically. Members can also add char
 **Channel order:** a raid posts to the channel picked on the raid, else its instance's channel, else the default. Changing a raid's channel moves its post.
 
 Prefer environment variables? `DISCORD_TOKEN` and `DISCORD_CLIENT_SECRET` override what's saved in the site.
+
+## Backups
+
+The site backs itself up once a day: a `.tar.gz` with a consistent copy of the database and the uploaded images (the simulator files are re-downloaded, so they're left out).
+
+- **Where:** set `BACKUP_PATH` in the stack to a folder on the host, e.g. `/srv/backups/nobodys-business`. Leave it empty and backups go to the `raid-backups` Docker volume. The container runs as uid 1000, so if the site says it can't write there, run `sudo chown 1000:1000 /srv/backups/nobodys-business`.
+- **When and how long:** Guild admin → Backups (owner only). Pick the hour (server time, `TZ` in the stack) and how many days to keep. The newest three are always kept.
+- **Restore:** press Restore next to a backup, or upload a downloaded one. The current data is backed up first (a `-prerestore` file), the site restarts, and the restored data is swapped in before it opens. The replaced database is also left in the data folder as `nobodys-business.before-restore.db`.
+- Copy the backup folder somewhere off the server now and then (a NAS or cloud drive). A backup on the same disk won't survive that disk failing.
 
 ## Running behind HTTPS
 

@@ -24,6 +24,8 @@ app.use((req, res, next) => {
 // Basic CSRF defence: state-changing browser requests must be same-origin JSON
 app.use('/api', (req, res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path.startsWith('/bot/')) return next();
+  // backup restore uploads are octet-stream, which a browser can't send cross-site without a preflight
+  if (req.path === '/admin/backups-upload' && req.is('application/octet-stream')) return next();
   if (req.headers['content-type'] && !req.is('application/json')) return res.status(415).json({ error: 'Expected JSON.' });
   next();
 });
@@ -98,4 +100,5 @@ app.listen(port, () => {
   require('./guild').start();
   require('./tradeskills').start();
   require('./dkp').start();
+  require('./backup').start();
 });

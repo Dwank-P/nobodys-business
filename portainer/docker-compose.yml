@@ -11,8 +11,11 @@ services:
       - "${HOST_PORT:-3000}:3000"
     volumes:
       - raid-data:/data
+      # Backups: a folder on the host (e.g. /srv/backups/nobodys-business), or leave it as the named volume
+      - ${BACKUP_PATH:-raid-backups}:/backups
     environment:
       DATA_DIR: /data
+      BACKUP_DIR: /backups
       PORT: "3000"
       TZ: ${TZ:-UTC}
       GUILD_NAME: ${GUILD_NAME:-Nobody's Business}
@@ -27,3 +30,4 @@ services:
 
 volumes:
   raid-data:
+  raid-backups:

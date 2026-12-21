@@ -10,13 +10,14 @@ export async function adminPage(view, section = 'settings') {
     render(view, html`<div class="card empty">${icon('lock')}<h3>Admins only</h3><p>Ask the site owner or an admin for access.</p></div>`);
     return;
   }
-  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['data', 'Game data'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log']].map(([k, l]) =>
+  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['data', 'Game data'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log'], ...(state.me.role === 'owner' ? [['backups', 'Backups']] : [])].map(([k, l]) =>
     html`<a href="/admin${k === 'settings' ? '' : `/${k}`}" data-link class="${section === k ? 'on' : ''}">${l}</a>`)}</div>`;
   const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div>${state.me.role === 'owner' ? html`<div class="actions"><a class="btn sm" href="/setup" data-link>${icon('bolt')}Setup guide</a></div>` : ''}</div>${tabs}`;
   if (section === 'discord') return discordSection(view, head);
   if (section === 'data') return dataSection(view, head);
   if (section === 'specs') return specsSection(view, head);
   if (section === 'instances') return instancesSection(view, head, await loadChannels(true));
+  if (section === 'backups') return backupsSection(view, head);
   if (section === 'activity') {
     const a = await api('/activity?limit=150');
     render(view, html`${head}<div class="card card-b stack" style="gap:12px">${a.map(activityRow)}</div>`);
@@ -601,4 +602,85 @@ async function aiCard(card) {
     if (!(await confirmDialog('Stop this agent?', 'Its link stops working straight away.', { ok: 'Stop agent' }))) return;
     await api(`/admin/agents/${b.dataset.stop}`, { method: 'DELETE' }); aiCard(card);
   });
+}
+
+// ---- Backups (owner) ----
+const fmtSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+async function backupsSection(view, head) {
+  if (state.me.role !== 'owner') { render(view, html`${head}<div class="card empty">${icon('lock')}<h3>Owner only</h3></div>`); return; }
+  const d = await api('/admin/backups');
+  const hours = Array.from({ length: 24 }, (_, h) => h);
+  render(view, html`${head}
+    <div class="grid g-2">
+      <div class="card">
+        <div class="card-h"><h3 class="grow">Automatic backups</h3></div>
+        <div class="card-b stack" style="gap:12px">
+          <label class="row" style="gap:8px"><input type="checkbox" id="b-on" ${d.enabled ? 'checked' : ''} /><b>Back up every day</b></label>
+          <div class="form-grid">
+            <label class="field">At<select id="b-hour">${hours.map((h) => html`<option value="${h}" ${h === d.hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`)}</select><span class="hint">Server time (TZ in the Docker stack)</span></label>
+            <label class="field">Keep for<select id="b-keep">${[3, 7, 14, 30, 60, 90].map((n) => html`<option value="${n}" ${n === d.keep ? 'selected' : ''}>${n} days</option>`)}</select><span class="hint">The newest 3 are always kept</span></label>
+          </div>
+          <div class="small muted">Saved to <code>${d.dir}</code> in the container.${d.dir_set ? ' That folder is set by BACKUP_PATH in your Docker stack.' : html` <b>Set BACKUP_PATH in your Docker stack</b> to keep backups in a folder of your choice, outside the site's data. Until then they're kept with the data.`}</div>
+          ${d.writable ? '' : html`<div class="badge red" style="white-space:normal">The site can't write to the backup folder. On the host, run <code>sudo chown 1000:1000 &lt;your BACKUP_PATH folder&gt;</code>, then press Back up now.</div>`}
+          ${d.last ? html`<div class="small">Last daily backup ${relTime(d.last)}.</div>` : ''}
+          ${d.last_error ? html`<div class="badge red" style="white-space:normal">Last backup failed: ${d.last_error}</div>` : ''}
+          <div class="row" style="gap:8px"><button class="btn primary" id="b-save">Save</button><button class="btn" id="b-now">${icon('download')}Back up now</button></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3 class="grow">Restore</h3></div>
+        <div class="card-b stack" style="gap:10px">
+          <div class="small muted">Restoring replaces everything on the site (raids, characters, DKP, settings, uploaded images) with the backup. The current data is backed up first. The site restarts and is back in a few seconds.</div>
+          <label class="btn">${icon('upload')}Restore from a file…<input type="file" id="b-file" accept=".gz,application/gzip" hidden /></label>
+        </div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <div class="card-h"><h3 class="grow">Backups</h3><span class="small dim">${d.backups.length}</span></div>
+      <div class="card-b stack" style="gap:8px">
+        ${d.backups.length ? d.backups.map((b) => html`<div class="row" style="gap:10px">
+            <span class="grow"><b>${b.name}</b><br /><span class="small dim">${new Date(b.created_at).toLocaleString()} · ${fmtSize(b.size)}</span></span>
+            <a class="btn sm" href="/api/admin/backups/${encodeURIComponent(b.name)}" download>${icon('download')}Download</a>
+            <button class="btn sm" data-restore="${b.name}">Restore</button>
+            <button class="btn sm ghost" data-del="${b.name}" title="Delete">${icon('trash')}</button>
+          </div>`) : html`<div class="small dim">No backups yet.</div>`}
+      </div>
+    </div>`);
+  const q = (s) => view.querySelector(s);
+  const again = () => backupsSection(view, head);
+  q('#b-save').onclick = async (e) => {
+    busy(e.currentTarget);
+    try { await api('/settings', { method: 'PUT', body: { backup_enabled: q('#b-on').checked ? '1' : '0', backup_hour: q('#b-hour').value, backup_keep: q('#b-keep').value } }); toast('Saved'); again(); }
+    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  };
+  q('#b-now').onclick = async (e) => {
+    busy(e.currentTarget);
+    try { const r = await api('/admin/backups', { method: 'POST', body: {} }); toast(`Saved ${r.name}`); again(); }
+    catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+  };
+  const waitForRestart = async () => {
+    toast('Restoring. The site is restarting…');
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try { const r = await fetch('/api/meta'); if (r.ok) { location.reload(); return; } } catch { /* still restarting */ }
+    }
+    toast("The site hasn't come back. Check the container in Portainer.", 'err');
+  };
+  view.querySelectorAll('[data-restore]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmDialog('Restore this backup?', `Everything on the site will be replaced with ${b.dataset.restore}. The current data is backed up first.`, { ok: 'Restore' }))) return;
+    try { await api(`/admin/backups/${encodeURIComponent(b.dataset.restore)}/restore`, { method: 'POST', body: {} }); waitForRestart(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmDialog('Delete this backup?', b.dataset.del, { ok: 'Delete' }))) return;
+    try { await api(`/admin/backups/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' }); again(); } catch (err) { toast(err.message, 'err'); }
+  });
+  q('#b-file').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!(await confirmDialog('Restore from this file?', `Everything on the site will be replaced with ${f.name}. The current data is backed up first.`, { ok: 'Restore' }))) { e.target.value = ''; return; }
+    const r = await fetch('/api/admin/backups-upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || 'Restore failed', 'err'); e.target.value = ''; return; }
+    waitForRestart();
+  };
 }

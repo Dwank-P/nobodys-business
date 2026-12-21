@@ -10,7 +10,7 @@ COPY server ./server
 COPY bot ./bot
 COPY public ./public
 COPY scripts ./scripts
-RUN mkdir -p /data && chown -R node:node /data
+RUN mkdir -p /data /backups && chown -R node:node /data /backups
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

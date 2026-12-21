@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 4;
+export const TOUR_VERSION = 5;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -43,6 +43,8 @@ const STEPS = [
     body: 'Sign up for a repeating raid and you can ask for a Discord message whenever the next one opens. Manage them on your profile. In Discord, <b>/help</b> lists what the bot can do.' },
   { v: 4, role: 'admin', target: nav('/admin/discord'), title: 'Welcome new members',
     body: 'Under Discord → New members & notifications, the bot can DM people who join the server: your welcome, then their main character, looked up on the armory and linked to them before they ever sign in, and optionally their server nickname set to it.' },
+  { v: 5, role: 'owner', target: nav('/admin'), title: 'Backups',
+    body: 'The site now backs itself up every day. Guild admin → <b>Backups</b> has the schedule, a Back up now button, downloads and restore. Set <b>BACKUP_PATH</b> in your Docker stack to choose the folder they go to.' },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',
