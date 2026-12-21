@@ -85,7 +85,6 @@ function raidMessage(r) {
   const color = r.status === 'cancelled' ? 0xe5636a : r.status === 'locked' ? 0xf0ad4e : 0xe2b866;
   const rostered = r.summary.counts.roster > 0;
   const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
-  const where = (g) => (T > 1 ? `T${Math.ceil(g / G)} G${((g - 1) % G) + 1}` : `G${g}`);
   const embed = new EmbedBuilder()
     .setColor(color)
     .setTitle(`${r.status === 'cancelled' ? '~~' : ''}${r.title}${r.status === 'cancelled' ? '~~ (cancelled)' : ''}`)
@@ -100,16 +99,39 @@ function raidMessage(r) {
   if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}`);
 
   const targets = { tank: r.target_tanks, healer: r.target_healers };
-  for (const role of ['tank', 'healer', 'melee', 'ranged']) {
-    const list = active.filter((s) => s.role === role);
-    // the spec icon already says the spec, so the name is only spelled out when there's no icon for it
-    const lines = list.map((s) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${rostered && s.roster_state === 'roster' ? ` · ${where(s.group_no)}` : rostered && s.roster_state === 'bench' ? ' · bench' : ''}`);
-    const count = targets[role] != null ? `${list.length}/${targets[role]}` : `${list.length}`;
-    // custom emojis don't show in field titles, so the role heading sits at the top of the field instead
-    embed.addFields({ name: '\u200b', value: trimList([`${roleIc(role)} **${ROLE_NAME[role]}** (${count})`, ...(lines.length ? lines : ['—'])]), inline: true });
+  // the spec icon already says the spec, so the name is only spelled out when there's no icon for it
+  const line = (s, withGroup) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${withGroup && s.group_no ? ` · G${((s.group_no - 1) % G) + 1}` : ''}`;
+  // one inline field per role; custom emojis don't show in field titles, so the role heading sits at the top of the field
+  const roleFields = (list, { withGroup = false, showTargets = false, skipEmpty = false } = {}) => {
+    for (const role of ['tank', 'healer', 'melee', 'ranged']) {
+      const l = list.filter((x) => x.role === role).sort((a, b) => (a.group_no || 99) - (b.group_no || 99) || (a.position ?? 0) - (b.position ?? 0));
+      if (skipEmpty && !l.length) continue;
+      const count = showTargets && targets[role] != null ? `${l.length}/${targets[role]}` : `${l.length}`;
+      embed.addFields({ name: '\u200b', value: trimList([`${roleIc(role)} **${ROLE_NAME[role]}** (${count})`, ...(l.length ? l.map((x) => line(x, withGroup)) : ['—'])]), inline: true });
+    }
+  };
+  if (!rostered) {
+    roleFields(active, { showTargets: true });
+  } else {
+    // each team as its own block, then whoever isn't assigned yet, then the bench
+    const inTeam = (x, t) => x.roster_state === 'roster' && Math.ceil(x.group_no / G) === t;
+    for (let t = 1; t <= T; t++) {
+      const team = active.filter((x) => inTeam(x, t));
+      if (!team.length && T > 1) continue;
+      embed.addFields({ name: `${T > 1 ? `Team ${t}` : 'Roster'} · ${team.length}/${r.size}`, value: '\u200b', inline: false });
+      roleFields(team, { withGroup: true, skipEmpty: true });
+    }
+    const pool = active.filter((x) => !x.roster_state || x.roster_state === 'pending');
+    if (pool.length) {
+      embed.addFields({ name: `Not assigned yet · ${pool.length}`, value: '\u200b', inline: false });
+      roleFields(pool, { skipEmpty: true });
+    }
+    const bench = active.filter((x) => x.roster_state === 'bench');
+    if (bench.length) embed.addFields({ name: `Bench (${bench.length})`, value: trimList(bench.map((x) => `${specIcon(x)} ${x.full_name}`), 900), inline: false });
   }
   const absent = r.signups.filter((s) => s.status === 'absent');
   if (absent.length) embed.addFields({ name: `Absent (${absent.length})`, value: trimList(absent.map((s) => s.full_name), 500), inline: false });
+  if (embed.data.fields.length > 24) embed.spliceFields(23, embed.data.fields.length - 23, { name: '\u200b', value: 'More on the site.', inline: false });
   embed.addFields({ name: '\u200b', value: `DPS ${r.summary.roles.melee + r.summary.roles.ranged}/${r.target_dps} · Rostered ${r.summary.counts.roster}/${r.size * T}${T > 1 ? ` across ${T} teams` : ''}`, inline: false });
 
   const disabled = r.status !== 'open' || !r.signups_open;

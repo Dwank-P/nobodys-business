@@ -677,3 +677,11 @@ input[type=color] { padding: 2px; height: 38px; }
 .tour-form { margin-top: 12px; display: grid; gap: 8px; }
 .tour-form .lookup-preview { margin-top: 2px; }
 .tour-added { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(79, 212, 107, .05); }
+/* signups table split into teams */
+.signup-table .section-row td { background: var(--bg-2); padding-top: 10px; padding-bottom: 8px; border-top: 1px solid var(--line); }
+.signup-table .section-row .section-title { font-weight: 700; margin-right: 8px; letter-spacing: .02em; }
+.signup-table .section-row.team td { border-left: 3px solid var(--gold); }
+.signup-table .section-row.team .section-title { color: var(--gold-2); font-family: var(--display); font-size: 15px; }
+.signup-table tbody.team-block tr:not(.section-row) td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--gold) 35%, transparent); }
+.signup-table tbody + tbody { border-top: 6px solid transparent; }
+.signup-table .dimmed-row { opacity: .6; }

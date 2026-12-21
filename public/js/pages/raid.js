@@ -608,19 +608,44 @@ export async function raidPage(view, id) {
   function drawSignups(t) {
     const r = raid;
     const mgr = r.can_manage;
-    const sorted = [...r.signups].sort((a, b) => ['signed', 'late', 'tentative', 'absent'].indexOf(a.status) - ['signed', 'late', 'tentative', 'absent'].indexOf(b.status) || ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
-    render(t, sorted.length ? html`<div class="card table-wrap"><table class="table signup-table">
-      <thead><tr><th>Character</th><th>Spec</th><th>Status</th><th>Roster</th><th>Player</th><th>Note</th><th>Signed</th><th></th></tr></thead>
-      <tbody>${sorted.map((s) => html`<tr>
-        <td><span class="row" style="gap:8px"><span class="cls-dot" style="background:${classColor(s)}"></span><span class="cname" style="color:${classColor(s)}">${s.full_name}</span></span></td>
+    const STATUS_ORDER = ['signed', 'late', 'tentative', 'absent'];
+    const byStatusRole = (a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || ROLES.indexOf(a.role) - ROLES.indexOf(b.role);
+    const byGroup = (a, b) => (a.group_no || 99) - (b.group_no || 99) || ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || (a.position ?? 0) - (b.position ?? 0);
+    const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
+    const active = r.signups.filter((s) => s.status !== 'absent');
+    // sections: each team (by group), then not assigned yet, bench, absent
+    const sections = [];
+    if (r.summary.counts.roster) {
+      for (let tm = 1; tm <= T; tm++) {
+        const list = active.filter((s) => s.roster_state === 'roster' && Math.ceil(s.group_no / G) === tm).sort(byGroup);
+        if (list.length || T === 1) sections.push({ title: T > 1 ? `Team ${tm}` : 'Roster', sub: `${list.length}/${r.size} rostered`, list, team: true });
+      }
+      const pool = active.filter((s) => s.roster_state !== 'roster' && s.roster_state !== 'bench').sort(byStatusRole);
+      if (pool.length) sections.push({ title: 'Not assigned yet', sub: `${pool.length}`, list: pool, dim: false });
+      const bench = active.filter((s) => s.roster_state === 'bench').sort(byStatusRole);
+      if (bench.length) sections.push({ title: 'Bench', sub: `${bench.length}`, list: bench });
+    } else {
+      sections.push({ title: null, list: [...active].sort(byStatusRole) });
+    }
+    const absent = r.signups.filter((s) => s.status === 'absent');
+    if (absent.length) sections.push({ title: 'Absent', sub: `${absent.length}`, list: absent, dim: true });
+
+    const row = (s, sec) => html`<tr class="${sec.dim ? 'dimmed-row' : ''}">
+        <td><span class="row" style="gap:8px"><span class="cls-dot" style="background:${classColor(s)}"></span><span class="cname" style="color:${classColor(s)}">${s.full_name}</span>${s.lead_role === 'leader' ? html`<span class="badge gold" title="Raid leader">${icon('crown')}</span>` : s.lead_role === 'assist' ? html`<span class="badge" title="Assist">Assist</span>` : ''}</span></td>
         <td><span class="row" style="gap:6px">${roleIcon(s.role)}${s.spec_name || '—'}</span></td>
         <td><span class="badge ${STATUS_META[s.status].badge}"><span class="dot"></span>${STATUS_META[s.status].label}</span></td>
-        <td>${s.roster_state === 'roster' ? html`<span class="badge gold">${groupLabel(s.group_no)}</span>` : s.roster_state === 'bench' ? html`<span class="badge">Bench</span>` : html`<span class="dim">—</span>`}</td>
+        <td>${s.roster_state === 'roster' ? html`<span class="badge gold">${sec.team ? `Group ${((s.group_no - 1) % G) + 1}` : groupLabel(s.group_no)}</span>` : s.roster_state === 'bench' ? html`<span class="badge">Bench</span>` : html`<span class="dim">—</span>`}</td>
         <td>${s.is_pug ? html`<b class="pug-tag">PUG</b>${s.guild ? html` <span class="dim small">&lt;${s.guild}&gt;</span>` : ''}` : s.player_name || html`<span class="dim">unclaimed</span>`}${s.source === 'discord' ? html` <span class="discord" title="Signed up via Discord">${icon('discord', 'role-ic')}</span>` : ''}</td>
         <td class="small muted" style="max-width:220px">${s.note || ''}</td>
         <td class="small dim nowrap">${relTime(s.created_at)}</td>
         <td class="nowrap"><a class="btn sm icon ghost" href="${s.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a>${mgr ? html`<button class="btn sm icon ghost" data-menu="${s.id}" title="Edit">${icon('edit')}</button>` : ''}</td>
-      </tr>`)}</tbody></table></div>`
+      </tr>`;
+    render(t, r.signups.length ? html`<div class="card table-wrap"><table class="table signup-table">
+      <thead><tr><th>Character</th><th>Spec</th><th>Status</th><th>${r.summary.counts.roster ? 'Group' : 'Roster'}</th><th>Player</th><th>Note</th><th>Signed</th><th></th></tr></thead>
+      ${sections.map((sec) => html`<tbody class="${sec.team ? 'team-block' : ''}">
+        ${sec.title ? html`<tr class="section-row ${sec.team ? 'team' : ''}"><td colspan="8"><span class="section-title">${sec.title}</span><span class="dim small">${sec.sub || ''}</span></td></tr>` : ''}
+        ${sec.list.length ? sec.list.map((s) => row(s, sec)) : html`<tr><td colspan="8" class="small dim">Nobody yet.</td></tr>`}
+      </tbody>`)}</table></div>`
       : html`<div class="card empty">${icon('users')}<h3>No signups yet</h3><p>Be the first, or share the Discord post with the guild.</p></div>`);
     t.querySelectorAll('[data-menu]').forEach((b) => b.onclick = () => signupMenu(raid.signups.find((s) => s.id === Number(b.dataset.menu))));
   }
