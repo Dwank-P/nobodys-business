@@ -31,6 +31,7 @@ async function syncGameData({ force = false } = {}) {
     if (res.status === 304) {
       state.game = { ...state.game, state: 'ok', checked_at: new Date().toISOString(), note: 'No changes since last time' };
       linkBosses();
+      await syncWowtbcLoot();
       saveState();
       return state.game;
     }
@@ -65,6 +66,8 @@ async function syncGameData({ force = false } = {}) {
     });
     setSetting('wowsims_db_etag', res.headers.get('etag') || '');
     const added = linkBosses();
+    const extra = await syncWowtbcLoot();
+    added.push(...extra.added);
     state.game = {
       ...state.game, state: 'ok', error: null, updated_at: new Date().toISOString(), checked_at: new Date().toISOString(),
       items: get('SELECT COUNT(*) c FROM wow_items').c, drops: get('SELECT COUNT(*) c FROM item_drops').c,
@@ -108,13 +111,14 @@ function linkBosses() {
     const bosses = all('SELECT * FROM bosses WHERE instance_id = ?', inst.id);
     // Bosses already on the list link by name, whatever their drop count
     const zoneNpcs = all('SELECT DISTINCT d.npc_id, n2.name FROM item_drops d JOIN wow_npcs n2 ON n2.id = d.npc_id WHERE d.zone_id = ? AND d.npc_id != 0', inst.zone_id);
-    for (const b of bosses.filter((x) => !x.npc_id)) {
+    for (const b of bosses.filter((x) => !(x.npc_id > 0))) {
       const m = zoneNpcs.find((n) => norm(n.name) === norm(b.name));
       if (m && !bosses.some((x) => x.npc_id === m.npc_id)) { run('UPDATE bosses SET npc_id = ? WHERE id = ?', m.npc_id, b.id); b.npc_id = m.npc_id; }
     }
+    const extra = new Set(bosses.flatMap((b) => JSON.parse(b.extra_npcs || '[]')));
     for (const npc of npcs) {
-      if (bosses.some((b) => b.npc_id === npc.npc_id)) continue;
-      const byName = bosses.find((b) => !b.npc_id && norm(b.name) === norm(npc.name));
+      if (bosses.some((b) => b.npc_id === npc.npc_id) || extra.has(npc.npc_id)) continue;
+      const byName = bosses.find((b) => !(b.npc_id > 0) && norm(b.name) === norm(npc.name));
       if (byName) { run('UPDATE bosses SET npc_id = ? WHERE id = ?', npc.npc_id, byName.id); continue; }
       if (ignored.has(npc.npc_id)) continue;
       const sort = (get('SELECT MAX(sort) m FROM bosses WHERE instance_id = ?', inst.id)?.m ?? -1) + 1;
@@ -123,7 +127,84 @@ function linkBosses() {
       added.push(npc.name);
     }
   }
+  copyEncounterDrops();
   return added;
+}
+// a merged encounter's loot: the other NPCs' drops count as the boss's own
+function copyEncounterDrops() {
+  for (const b of all("SELECT * FROM bosses WHERE extra_npcs IS NOT NULL AND extra_npcs != '[]' AND npc_id IS NOT NULL")) {
+    const ids = JSON.parse(b.extra_npcs || '[]').filter((x) => Number.isInteger(x));
+    if (ids.length) run(`INSERT OR IGNORE INTO item_drops (item_id, npc_id, zone_id) SELECT item_id, ?, zone_id FROM item_drops WHERE npc_id IN (${ids.map(() => '?').join(',')})`, b.npc_id, ...ids);
+  }
+}
+// Bosses that fight together ("Ravus and Darlissa") become one boss named for the encounter: the first one on our
+// list keeps its place, notes, strategies and map; the others' notes and strategies move to it, and their NPCs'
+// loot counts as its own.
+function mergeEncounter(name, list) {
+  list.sort((a, b) => a.sort - b.sort || a.id - b.id);
+  const [keep, ...rest] = list;
+  const extra = new Set(JSON.parse(keep.extra_npcs || '[]'));
+  tx(() => {
+    for (const r of rest) {
+      if (r.npc_id) extra.add(r.npc_id);
+      JSON.parse(r.extra_npcs || '[]').forEach((x) => extra.add(x));
+      run('UPDATE boss_notes SET boss_id = ? WHERE boss_id = ?', keep.id, r.id);
+      run('UPDATE strategies SET boss_id = ? WHERE boss_id = ?', keep.id, r.id);
+      if (!keep.backdrop && r.backdrop) run('UPDATE bosses SET backdrop = ? WHERE id = ?', r.backdrop, keep.id);
+      if (r.notes && r.notes !== keep.notes) run("UPDATE bosses SET notes = TRIM(COALESCE(notes, '') || char(10) || char(10) || ?) WHERE id = ?", r.notes, keep.id);
+      run('DELETE FROM bosses WHERE id = ?', r.id);
+    }
+    run('UPDATE bosses SET name = ?, extra_npcs = ? WHERE id = ?', name, JSON.stringify([...extra]), keep.id);
+  });
+  audit(null, 'boss.merged', `${list.map((b) => b.name).join(' + ')} → ${name} (one encounter, per wowtbc.gg)`);
+  copyEncounterDrops();
+  return get('SELECT * FROM bosses WHERE id = ?', keep.id);
+}
+
+// ---------------- Extra loot from wowtbc.gg ----------------
+// WoWSims knows every item but not always who drops it (new bosses, like those behind the Barrow Deeps door).
+// wowtbc.gg's loot tables record drops as players find them, so after each WoWSims load we add the drops it lists
+// for items WoWSims has. A boss WoWSims doesn't have yet gets a stand-in id (minus its own id) to hang drops on;
+// once WoWSims has it, the boss links to the real one by name.
+const WOWTBC_LOOT = (slug) => `https://wowtbc.gg/page-data/warcraftforever/loot-tables/raids/${slug}/page-data.json`;
+async function syncWowtbcLoot() {
+  const out = { added: [], merged: [], drops: 0, error: null };
+  const ignoredNames = new Set(JSON.parse(getSettings().boss_ignored_names || '[]'));
+  for (const inst of all('SELECT * FROM instances WHERE zone_id IS NOT NULL')) {
+    const slug = inst.name.toLowerCase().replace(/'/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    let data;
+    try { data = JSON.parse(await fetchText(WOWTBC_LOOT(slug))); } catch (e) { if (!/404/.test(e.message)) out.error = e.message; continue; }
+    const lists = data?.result?.pageContext?.loot || [];
+    for (const list of lists) {
+      for (const b of list.bosses || []) {
+        const items = (b.items || []).map(Number).filter((id) => get('SELECT 1 FROM wow_items WHERE id = ?', id));
+        if (!b.name || /^(unknown|trash)$/i.test(b.name) || !items.length) continue;
+        const ours = () => all('SELECT * FROM bosses WHERE instance_id = ?', inst.id);
+        // "Ravus and Darlissa" is one encounter: if our list has them apart, they become one boss
+        let targets = ours().filter((x) => norm(x.name) === norm(b.name));
+        if (!targets.length) {
+          const parts = b.name.split(/\s+(?:and|&)\s+|\s*,\s*/i);
+          if (parts.length > 1) targets = ours().filter((x) => parts.some((p) => norm(p) === norm(x.name)));
+          if (targets.length > 1) { targets = [mergeEncounter(b.name, targets)]; out.merged.push(b.name); }
+        }
+        if (!targets.length) {
+          if (ignoredNames.has(`${inst.id}:${b.name.toLowerCase()}`)) continue;
+          const sort = (get('SELECT MAX(sort) m FROM bosses WHERE instance_id = ?', inst.id)?.m ?? -1) + 1;
+          const id = Number(run('INSERT INTO bosses (instance_id, name, sort) VALUES (?,?,?)', inst.id, b.name, sort).lastInsertRowid);
+          audit(null, 'boss.added', `${b.name} (${inst.name}, from wowtbc.gg loot tables)`);
+          out.added.push(b.name);
+          targets = [get('SELECT * FROM bosses WHERE id = ?', id)];
+        }
+        for (const t of targets) {
+          let npc = t.npc_id;
+          if (!npc) { npc = -t.id; run('UPDATE bosses SET npc_id = ? WHERE id = ?', npc, t.id); }
+          for (const item of items) out.drops += run('INSERT OR IGNORE INTO item_drops (item_id, npc_id, zone_id) VALUES (?,?,?)', item, npc, inst.zone_id).changes;
+        }
+      }
+    }
+  }
+  state.game = { ...state.game, extra_drops: out.drops, extra_error: out.error };
+  return out;
 }
 
 // ---------------- Best in slot ----------------
@@ -307,4 +388,4 @@ const status = () => {
   };
 };
 
-module.exports = { start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };
+module.exports = { syncWowtbcLoot,  start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };
