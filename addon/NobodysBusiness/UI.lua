@@ -603,6 +603,20 @@ function ns.BuildImport(parent)
 	local ttBtn = button(info, "", "normal", 220); ttBtn:SetPoint("LEFT", modeBtn, "RIGHT", 6, 0)
 	ttBtn:SetScript("OnClick", function(self) ns.db.tooltip = not ns.db.tooltip; self.label:SetText(ns.db.tooltip and "Item tooltips: on" or "Item tooltips: off") end)
 	local mmBtn = button(info, "", "normal", 220); mmBtn:SetPoint("TOPLEFT", modeBtn, "BOTTOMLEFT", 0, -6)
+
+	-- upcoming raids into the in-game calendar (one click each: the game needs a click to add an event)
+	local cal = text(info, "GameFontNormal"); cal:SetPoint("TOPLEFT", mmBtn, "BOTTOMLEFT", 0, -14); cal:SetText("In-game calendar"); cal:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+	v.calNote = text(info, "GameFontDisableSmall"); v.calNote:SetPoint("TOPLEFT", cal, "BOTTOMLEFT", 0, -4); v.calNote:SetPoint("RIGHT", -10, 0); v.calNote:SetWordWrap(true)
+	v.calRows = {}
+	local function calRow(i)
+		local r = v.calRows[i]
+		if r then return r end
+		r = CreateFrame("Frame", nil, info); r:SetHeight(22)
+		r.label = text(r, "GameFontHighlightSmall"); r.label:SetPoint("LEFT", 0, 0); r.label:SetPoint("RIGHT", -118, 0); r.label:SetWordWrap(false)
+		r.add = button(r, "Add", "normal", 110); r.add:SetHeight(20); r.add:SetPoint("RIGHT", 0, 0)
+		v.calRows[i] = r
+		return r
+	end
 	mmBtn:SetScript("OnClick", function(self) ns.db.minimap.hide = not ns.db.minimap.hide; ns.UpdateMinimapButton(); self.label:SetText(ns.db.minimap.hide and "Minimap button: hidden" or "Minimap button: shown") end)
 
 	function v:Refresh()
@@ -612,6 +626,25 @@ function ns.BuildImport(parent)
 		modeBtn.label:SetText(MODE_TEXT[ns.db.inviteAs] or MODE_TEXT.auto)
 		ttBtn.label:SetText(ns.db.tooltip and "Item tooltips: on" or "Item tooltips: off")
 		mmBtn.label:SetText(ns.db.minimap.hide and "Minimap button: hidden" or "Minimap button: shown")
+		-- calendar list
+		for _, r in ipairs(self.calRows) do r:Hide() end
+		local list = d and d.upcoming or {}
+		if not ns.CalendarAvailable() then self.calNote:SetText("The calendar isn't available in this game version.")
+		elseif #list == 0 then self.calNote:SetText(d and "No upcoming raids in this export." or "Import a raid to see upcoming raids.")
+		else self.calNote:SetText("Add raids to your own calendar, one click each (the game needs a click per event).") end
+		if ns.CalendarAvailable() then
+			for i, u in ipairs(list) do
+				if i > 6 then break end
+				local r = calRow(i)
+				r:ClearAllPoints(); r:SetPoint("TOPLEFT", self.calNote, "BOTTOMLEFT", 0, -4 - (i - 1) * 22); r:SetPoint("RIGHT", info, "RIGHT", -10, 0)
+				r.label:SetText(string.format("%s  |cff8a8a8a%s|r", u.title, date("%a %d %b %H:%M", u.starts)))
+				local st = ns.CalendarState(u)
+				r.add.label:SetText(st == "added" and "Added" or st == "moved" and "Re-add (moved)" or "Add")
+				r.add:SetEnabled(st ~= "added")
+				r.add:SetScript("OnClick", function() ns.AddRaidToCalendar(u); v:Refresh() end)
+				r:Show()
+			end
+		end
 	end
 	return v
 end

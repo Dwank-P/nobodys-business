@@ -1,5 +1,5 @@
 import { state, api, loadMeta } from '../store.js';
-import { shrinkSquare, userAvatar, html, render, icon, toast, busy, formData, copyText, USER_ROLES } from '../ui.js';
+import { shrinkSquare, userAvatar, html, render, icon, toast, busy, formData, copyText, USER_ROLES, relTime } from '../ui.js';
 import { rerenderShell } from '../app.js';
 import { startTour } from '../tour.js';
 
@@ -40,6 +40,7 @@ export async function profilePage(view) {
       </form>
       <div class="card" id="myatt" style="margin-top:18px"></div>
       <div class="card" id="notify" style="margin-top:18px"></div>
+      <div class="card" id="calendar" style="margin-top:18px"></div>
       <div class="card" id="agents" style="margin-top:18px"></div>
       <div class="card" style="margin-top:18px">
         <div class="card-h"><h3 class="grow">Site tour</h3></div>
@@ -50,6 +51,7 @@ export async function profilePage(view) {
   view.querySelector('#tour').onclick = () => startTour('full');
   agentsCard(view.querySelector('#agents'));
   notifyCard(view.querySelector('#notify'));
+  calendarCard(view.querySelector('#calendar'));
   attendanceCard(view.querySelector('#myatt'));
   const setAvatar = async (body) => {
     try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? (state.me.discord_id ? 'Back to your Discord picture' : 'Picture removed') : 'Picture updated'); rerenderShell(); }
@@ -109,6 +111,31 @@ async function attendanceCard(card) {
       <div><div style="font-size:28px;font-weight:700" class="${m.pct >= 80 ? 'green-t' : m.pct >= 50 ? 'amber-t' : 'red-t'}">${m.pct}%</div><div class="small dim">attendance</div></div>
       ${bits.map(([k, v]) => html`<div><div style="font-size:18px;font-weight:600">${v}</div><div class="small dim">${k}</div></div>`)}
     </div></div>`.s;
+}
+
+// Calendar: a private link calendar apps subscribe to (Google, Apple, Outlook)
+async function calendarCard(card, fresh = null) {
+  const d = fresh || await api('/me/calendar').catch(() => null);
+  if (!d) { card.remove(); return; }
+  const url = d.path ? `${location.origin}${d.path}` : null;
+  card.innerHTML = html`<div class="card-h"><h3 class="grow">Calendar</h3>${d.enabled ? html`<span class="badge green">On</span>` : ''}</div>
+    <div class="card-b stack" style="gap:10px">
+      <div class="small muted">Raids in your own calendar app (Google, Apple, Outlook), in your time zone, updating by themselves. The link is private to you.</div>
+      <label class="field">Show<select id="cal-scope"><option value="mine" ${d.scope === 'mine' ? 'selected' : ''}>Raids I'm signed up for</option><option value="all" ${d.scope === 'all' ? 'selected' : ''}>Every raid</option></select></label>
+      ${url ? html`<div class="row" style="gap:6px"><input readonly value="${url}" id="cal-url" style="flex:1" /><button class="btn sm" id="cal-copy">Copy</button></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn sm primary" href="${url.replace(/^https?:/, 'webcal:')}">Open in my calendar app</a>
+          <a class="btn sm" target="_blank" rel="noopener" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(url.replace(/^https?:/, 'webcal:'))}">Add to Google Calendar</a></div>
+        <div class="small dim">Copy it now: for privacy the site doesn't show it again. You can always make a new one.</div>`
+      : d.enabled ? html`<div class="small">Your link is on${d.used_at ? `, last checked by your calendar ${relTime(d.used_at.replace(' ', 'T') + 'Z')}` : ''}.</div>` : ''}
+      <div class="row" style="gap:6px">${d.enabled ? html`<button class="btn sm" id="cal-new">Make a new link</button><button class="btn sm ghost" id="cal-off">Turn off</button>` : html`<button class="btn sm primary" id="cal-on">Get my calendar link</button>`}</div>
+    </div>`.s;
+  const q = (x) => card.querySelector(x);
+  const make = async () => { try { calendarCard(card, await api('/me/calendar', { method: 'POST', body: { scope: q('#cal-scope').value } })); } catch (e) { toast(e.message, 'err'); } };
+  q('#cal-on')?.addEventListener('click', make);
+  q('#cal-new')?.addEventListener('click', make);
+  q('#cal-off')?.addEventListener('click', async () => { await api('/me/calendar', { method: 'DELETE' }); toast('Calendar link turned off'); calendarCard(card); });
+  q('#cal-copy')?.addEventListener('click', () => copyText(url));
+  q('#cal-scope').onchange = async () => { if (d.enabled) { await api('/me/calendar', { method: 'PATCH', body: { scope: q('#cal-scope').value } }); toast('Saved'); } };
 }
 
 // Raid notifications: Discord DMs when the next raid of a series opens

@@ -85,6 +85,38 @@ function ns.ImportSynced(text, sender)
 	end
 end
 
+-- ---------- the in-game calendar ----------
+-- Adding an event needs a click each time (the game requires it), so the Import tab lists upcoming raids with Add.
+function ns.CalendarAvailable()
+	return C_Calendar and C_Calendar.CreatePlayerEvent and C_Calendar.AddEvent and C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime and true or false
+end
+-- the calendar uses server time: work out the difference from this computer's clock (to the nearest 15 minutes)
+local function serverOffset()
+	local c = C_DateAndTime.GetCurrentCalendarTime()
+	local srv = time({ year = c.year, month = c.month, day = c.monthDay, hour = c.hour, min = c.minute, sec = 0 })
+	return math.floor((srv - time()) / 900 + 0.5) * 900
+end
+function ns.CalendarState(u)
+	local saved = ns.db.calendar and ns.db.calendar[u.id]
+	if not saved then return "new" end
+	return saved == u.starts and "added" or "moved"
+end
+function ns.AddRaidToCalendar(u)
+	if not ns.CalendarAvailable() then return ns.Print("The in-game calendar isn't available here.") end
+	if C_Calendar.CanAddEvent and not C_Calendar.CanAddEvent() then return ns.Print("The calendar won't take new events right now.") end
+	local t = date("*t", u.starts + serverOffset())
+	C_Calendar.CreatePlayerEvent()
+	C_Calendar.EventSetTitle(u.title:sub(1, 31))
+	C_Calendar.EventSetDescription(((u.instance ~= "" and (u.instance .. ". ") or "") .. "From " .. ((GetGuildInfo and GetGuildInfo("player")) or "the raid site") .. "."):sub(1, 255))
+	if C_Calendar.EventSetType then C_Calendar.EventSetType((Enum and Enum.CalendarEventType and Enum.CalendarEventType.Raid) or 0) end
+	C_Calendar.EventSetDate(t.month, t.day, t.year)
+	C_Calendar.EventSetTime(t.hour, t.min)
+	C_Calendar.AddEvent()
+	ns.db.calendar = ns.db.calendar or {}
+	ns.db.calendar[u.id] = u.starts
+	ns.Print(string.format("Added %s on %s to your calendar.", u.title, date("%a %d %b %H:%M", u.starts)))
+end
+
 -- whispers a player the gear problems the site found (raid leaders, from the Roster tab)
 function ns.WhisperIssues(p)
 	if not p or not p.issues or #p.issues == 0 then return end

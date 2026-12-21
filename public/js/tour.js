@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 9;
+export const TOUR_VERSION = 10;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -57,6 +57,8 @@ const STEPS = [
     body: "Each upcoming raid has a <b>Readiness</b> tab: signed-up characters are checked on the armory for empty slots, missing enchants and level. Message a player on Discord with one click, or let the bot do it before the raid (Guild admin → Settings). In the addon, players with problems get a warning on the Roster tab; right-click to whisper them." },
   { v: 9, target: nav('/raids'), title: 'Raid reminders',
     body: "Before a raid you're signed up for, the bot sends you a reminder on Discord with <b>Running late</b> and <b>Can't make it</b> buttons. Each raid sets how long before (raid leaders can change it in the raid's settings)." },
+  { v: 10, target: '.sidebar .me', title: 'Raids in your calendar',
+    body: "Your profile has a <b>Calendar</b> link: subscribe to it in Google, Apple or Outlook and raids appear in your own calendar, in your time zone. It's off until you turn it on. In game, the addon's Import tab can add upcoming raids to the in-game calendar." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

@@ -278,6 +278,12 @@ function buildPayload(raidId, user = null) {
   const issues = rd.config().officers ? all('SELECT character_id, issues FROM raid_readiness WHERE raid_id = ?', raid.id).map((r) => ({ i: pIndex.get(r.character_id), list: JSON.parse(r.issues) })).filter((r) => r.i != null && r.list.length) : [];
   body.uint(issues.length);
   for (const r of issues) { body.uint(r.i); body.uint(r.list.length); for (const x of r.list) body.uint(w.ref(x.text)); }
+  // upcoming raids (the next four weeks), for the in-game calendar: id, title, instance, start, length in minutes
+  const upcoming = all(`SELECT r.id, r.title, r.starts_at, r.duration_min, i.name AS instance_name FROM raids r LEFT JOIN instances i ON i.id = r.instance_id
+    WHERE r.status IN ('open','locked') AND r.starts_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND r.starts_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now','+28 days')
+    ORDER BY r.starts_at LIMIT 20`);
+  body.uint(upcoming.length);
+  for (const u of upcoming) { body.uint(u.id); body.uint(w.ref(u.title)); body.uint(w.ref(u.instance_name || '')); body.uint(Math.floor(Date.parse(u.starts_at) / 1000)); body.uint(u.duration_min || 180); }
   // string table first, then the body
   w.byte(4); // payload version
   w.uint(w.table.length); for (const s of w.table) w.str(s);

@@ -1121,6 +1121,15 @@ router.post('/raids/:id/signup', requireRole('member'), (req, res) => {
   res.json({ ...out, notify_offer: status !== 'absent' ? require('./notify').offerFor(req.user, out) : null });
 });
 // raid notifications (profile, and the prompt after a signup)
+// ---- calendar feed (profile) ----
+router.get('/me/calendar', requireRole('member'), (req, res) => res.json(require('./calendar').status(req.user.id)));
+router.post('/me/calendar', requireRole('member'), (req, res) => {
+  const cal = require('./calendar');
+  const token = cal.create(req.user.id, req.body.scope);
+  res.json({ ...cal.status(req.user.id), path: `/cal/${token}.ics` });
+});
+router.patch('/me/calendar', requireRole('member'), (req, res) => { require('./calendar').setScope(req.user.id, req.body.scope); res.json(require('./calendar').status(req.user.id)); });
+router.delete('/me/calendar', requireRole('member'), (req, res) => { require('./calendar').remove(req.user.id); res.json({ enabled: false }); });
 router.get('/me/raid-notify', requireRole('member'), (req, res) => res.json({ enabled: require('./notify').enabled(), list: require('./notify').list(req.user.id), prompt_off: !!get('SELECT notify_prompt_off FROM users WHERE id = ?', req.user.id)?.notify_prompt_off, discord: !!req.user.discord_id }));
 router.post('/me/raid-notify', requireRole('member'), (req, res) => {
   const choice = ['yes', 'later', 'never'].includes(req.body.choice) ? req.body.choice : 'later';

@@ -31,6 +31,13 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
+// a member's private calendar feed (no sign-in: the link itself is the key)
+app.get('/cal/:token.ics', (req, res) => {
+  const text = require('./calendar').feed(String(req.params.token || '').slice(0, 64));
+  if (!text) return res.status(404).type('text/plain').send('This calendar link is turned off. Make a new one on your profile.');
+  res.setHeader('Cache-Control', 'private, max-age=900');
+  res.type('text/calendar; charset=utf-8').send(text);
+});
 // Optional AI access (MCP connector), off unless the owner turns it on in Admin → Settings
 app.use(require('./mcp').router());
 app.use('/api/bot', require('./bot-api'));

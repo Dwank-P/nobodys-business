@@ -183,6 +183,9 @@ local function parse(payload)
 			for k = 1, r.uint() do list[k] = ref() end
 			if p then p.issues = list end
 		end
+		-- upcoming raids, for the in-game calendar
+		d.upcoming = {}
+		for i = 1, r.uint() do d.upcoming[i] = { id = r.uint(), title = ref(), instance = ref(), starts = r.uint(), minutes = r.uint() } end
 	else
 		d.simsOpen, d.simsAll = true, true -- older strings carried everyone's results
 	end
