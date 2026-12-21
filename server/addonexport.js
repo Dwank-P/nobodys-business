@@ -335,7 +335,8 @@ function decodeLog(text) {
   const int = () => { const u = uint(); return u % 2 ? -(u + 1) / 2 : u / 2; };
   const str = () => { const n = uint(); const v = buf.subarray(pos, pos + n).toString('utf8'); pos += n; return v; };
   const hex6 = () => { const v = buf.subarray(pos, pos + 6).toString('hex'); pos += 6; return v; };
-  if (byte() !== 1) throw new Error('This log is from a newer addon. Update the site.');
+  const version = byte();
+  if (version !== 1 && version !== 2) throw new Error('This log is from a newer addon. Update the site.');
   const table = []; for (let i = uint(); i > 0; i--) table.push(str());
   const ref = () => { const i = uint(); return i ? table[i - 1] : null; };
   const recorder = ref(); const raid_id = uint() || null;
@@ -348,7 +349,13 @@ function decodeLog(text) {
     if (!e.kind || !e.reason) throw new Error('The log has an event this site doesn\'t know. Update the site.');
     events.push(e);
   }
-  return { recorder, raid_id, events };
+  // version 2: who was in the raid, and for how long
+  let attendance = null;
+  if (version === 2) {
+    attendance = { started: uint(), list: [] };
+    for (let n = uint(); n > 0; n--) attendance.list.push({ name: ref(), first: uint(), last: uint(), mins: uint(), standby: uint() });
+  }
+  return { recorder, raid_id, events, attendance };
 }
 
 // For tests: the original payload back from a string

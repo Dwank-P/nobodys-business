@@ -123,9 +123,11 @@ function ns.DkpUploadString()
 	for _, e in ipairs(store().log) do
 		if not (k and k.synced[e.uid]) then list[#list + 1] = e; e.copied = true end
 	end
-	if #list == 0 then return nil end
+	local att = ns.AttendanceList()
+	if #list == 0 and not att then return nil end
 	local me = ns.DkpName(UnitName("player"))
-	return ns.EncodeLog(list, me, ns.data and ns.data.raidId or 0), #list
+	local raidId = (att and att.raidId) or (ns.data and ns.data.raidId) or 0
+	return ns.EncodeLog(list, me, raidId, nil, att), #list, att and #att.list or 0
 end
 -- after an import: drop events the site already has
 function ns.DkpCleanLog()
@@ -165,12 +167,51 @@ function ns.DkpAward(reason, amount, extra, names)
 	return e
 end
 
+-- ---------- attendance ----------
+-- once a minute while the raid runs: who's in the raid, and who's on standby (not in it)
+function ns.SampleAttendance()
+	local s = store().session
+	if not s.active then return end
+	local now = time()
+	if s.lastSample and now - s.lastSample < 60 then return end
+	local first = not s.lastSample or s.lastSample == 0
+	s.lastSample = now
+	s.att = s.att or {}
+	local here = {}
+	for _, n in ipairs(raidNames()) do
+		here[norm(n)] = true
+		local a = s.att[n] or { first = now, mins = 0, standby = 0 }
+		a.last = now
+		if not first then a.mins = a.mins + 1 end
+		s.att[n] = a
+	end
+	for name in pairs(store().standby) do
+		if not here[norm(name)] then
+			local a = s.att[name] or { mins = 0, standby = 0 }
+			if not first then a.standby = a.standby + 1 end
+			s.att[name] = a
+		end
+	end
+end
+-- the last (or current) raid's attendance, for the upload
+function ns.AttendanceList()
+	local s = store().session
+	if not s.att or not next(s.att) then return nil end
+	local list = {}
+	for name, a in pairs(s.att) do list[#list + 1] = { name = name, first = a.first, last = a.last, mins = a.mins, standby = a.standby } end
+	table.sort(list, function(x, y) return x.name < y.name end)
+	return { started = s.started, raidId = s.raidId, list = list }
+end
+
 -- ---------- the raid session ----------
 local function session() return store().session end
 function ns.DkpSessionText()
 	local s, k = session(), rules()
-	if not k then return "Import a raid with DKP from the site first." end
-	if not s.active then return "Not running." end
+	if not s.active then return k and "Not running." or "Start the raid to record attendance." end
+	if not k then
+		local n = 0; for _ in pairs(s.att or {}) do n = n + 1 end
+		return string.format("Running since %s · %d players seen", date("%H:%M", s.started), n)
+	end
 	local parts = { "Running since " .. date("%H:%M", s.started) }
 	if not s.onTimeDone and ns.data then parts[#parts + 1] = "on-time points at " .. date("%H:%M", ns.data.starts) end
 	if k.intervalPoints > 0 and s.nextInterval then parts[#parts + 1] = string.format("+%s in %d min", fmt(k.intervalPoints), math.max(0, math.ceil((s.nextInterval - time()) / 60))) end
@@ -206,14 +247,22 @@ local function noteEarly()
 		for _, n in ipairs(raidNames()) do s.early[n] = true end
 	end
 end
+-- who can run the raid session: DKP managers, or (with DKP off) the raid leader and assists
+function ns.CanRunRaid()
+	if rules() then return ns.IsDkpManager() end
+	return (IsInRaid() and (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player"))) or (not IsInRaid() and ns.IsGuildOfficer and ns.IsGuildOfficer()) or false
+end
 function ns.DkpStartRaid()
 	local k = rules()
-	if not k then return ns.Print("Import a raid with DKP from the site first.") end
-	if not ns.IsDkpManager() then return ns.Print("Only DKP managers can run the raid's points.") end
+	if not ns.data then return ns.Print("Import the raid from the site first.") end
+	if not ns.CanRunRaid() then return ns.Print(k and "Only DKP managers can run the raid's points." or "The raid leader or an assist runs the raid.") end
 	local s = session()
 	if s.active then return ns.Print("The raid is already running.") end
 	wipe(s)
 	s.active, s.started, s.raidId, s.bosses, s.early = true, time(), ns.data.raidId, {}, {}
+	s.att, s.lastSample = {}, 0
+	ns.SampleAttendance()
+	if not k then ns.Print("Raid started. Attendance is being recorded; upload it to the site when the raid ends."); changed(); return end
 	if k.intervalPoints > 0 then s.nextInterval = time() + k.intervalMinutes * 60 end
 	-- the site's bench goes on standby
 	for _, p in ipairs(ns.data.players) do if p.bench then store().standby[p.full] = true end end
@@ -225,6 +274,9 @@ end
 function ns.DkpEndRaid()
 	local s, k = session(), rules()
 	if not s.active then return end
+	s.lastSample = 0; ns.SampleAttendance()
+	s.ended = time()
+	if not k then s.active = false; ns.Print("Raid ended. Upload the attendance to the site from the Raid tab."); changed(); return end
 	if not s.onTimeDone then giveOnTime() end
 	if k and k.raidEnd > 0 then
 		ns.DkpAward("raid_end", k.raidEnd)
@@ -248,7 +300,9 @@ local function bossKilled(name)
 end
 local function tick()
 	local s, k = session(), rules()
-	if not s.active or not k then return end
+	if not s.active then return end
+	ns.SampleAttendance()
+	if not k then if ns.OnDkpTick then ns.OnDkpTick() end return end
 	noteEarly()
 	if not s.onTimeDone and ns.data and time() >= ns.data.starts then giveOnTime() end
 	if k.intervalPoints > 0 and s.nextInterval and time() >= s.nextInterval and IsInRaid() then

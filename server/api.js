@@ -222,7 +222,7 @@ router.get('/meta', (req, res) => {
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
     settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
-      raid_notify_enabled: s.raid_notify_enabled },
+      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
@@ -469,14 +469,44 @@ router.post('/dkp/decay', requireRole('member'), (req, res) => {
   res.json({ ...r, changes: r.changes.map((c) => ({ key: c.account.key, name: c.account.name, before: c.before, after: c.after, delta: c.delta })) });
 });
 // the log string the addon makes (/nb → DKP → Upload)
+// the addon's upload string: DKP changes (DKP managers) and attendance (raid leaders or DKP managers)
 router.post('/dkp/import', requireRole('member'), (req, res) => {
-  mustDkp(req);
   const ax = require('./addonexport');
   let parsed;
   try { parsed = ax.decodeLog(String(req.body.text || '')); } catch (e) { throw new HttpError(400, e.message); }
-  const r = dkp.importEvents(parsed.events, { raid_id: parsed.raid_id && get('SELECT 1 FROM raids WHERE id = ?', parsed.raid_id) ? parsed.raid_id : null, byUser: req.user.id });
-  audit(req.user.id, 'dkp.import', `${r.events} events from the addon (${r.rows} points rows${r.duplicates ? `, ${r.duplicates} already here` : ''})`);
-  res.json({ ...r, recorder: parsed.recorder });
+  const raidId = parsed.raid_id && get('SELECT 1 FROM raids WHERE id = ?', parsed.raid_id) ? parsed.raid_id : null;
+  const hasAtt = !!(parsed.attendance && parsed.attendance.list.length && raidId);
+  const canAtt = dkpManager(req) || (raidId && auth.isRaidManager(req.user, get('SELECT * FROM raids WHERE id = ?', raidId)));
+  if (parsed.events.length) mustDkp(req);
+  else if (hasAtt && !canAtt) throw new HttpError(403, 'Only raid leaders and DKP managers can upload attendance.');
+  const r = parsed.events.length ? dkp.importEvents(parsed.events, { raid_id: raidId, byUser: req.user.id }) : { events: 0, rows: 0, duplicates: 0, unknown: [], reverted: 0 };
+  if (parsed.events.length) audit(req.user.id, 'dkp.import', `${r.events} events from the addon (${r.rows} points rows${r.duplicates ? `, ${r.duplicates} already here` : ''})`);
+  let attendance = null;
+  if (hasAtt && canAtt) {
+    attendance = require('./attendance').importAddon(raidId, parsed.attendance);
+    audit(req.user.id, 'attendance.import', `${parsed.attendance.list.length} players from the addon`, raidId);
+  }
+  res.json({ ...r, recorder: parsed.recorder, attendance, raid_id: raidId });
+});
+// ---- attendance ----
+router.get('/attendance', requireRole('member'), (req, res) => {
+  const att = require('./attendance');
+  const everyone = auth.hasRole(req.user, 'raid_leader');
+  res.json({ ...att.stats(everyone ? {} : { userId: req.user.id }), config: att.config(), all: everyone });
+});
+const attendanceRaid = (req) => {
+  const raid = get('SELECT * FROM raids WHERE id = ?', int(req.params.id));
+  if (!raid) throw new HttpError(404, 'Raid not found.');
+  if (!auth.isRaidManager(req.user, raid)) throw new HttpError(403, "Only this raid's managers can see its attendance.");
+  return raid;
+};
+router.get('/raids/:id/attendance', requireRole('member'), (req, res) => res.json(require('./attendance').forRaid(attendanceRaid(req).id)));
+router.put('/raids/:id/attendance', requireRole('member'), (req, res) => {
+  const id = attendanceRaid(req).id;
+  const list = Array.isArray(req.body.list) ? req.body.list : [req.body];
+  for (const x of list.slice(0, 200)) require('./attendance').setManual(id, { character_id: x.character_id ? int(x.character_id) : null, name: x.name, status: x.status || null });
+  audit(req.user.id, 'attendance.set', `${list.length} player${list.length === 1 ? '' : 's'}`, id);
+  res.json(require('./attendance').forRaid(id));
 });
 router.get('/dkp/prices', requireRole('member'), (req, res) => res.json(all(`SELECT p.*, i.name, i.quality FROM dkp_prices p LEFT JOIN wow_items i ON i.id = p.item_id ORDER BY i.name`)));
 router.put('/dkp/prices/:item', requireRole('member'), (req, res) => {
@@ -1284,7 +1314,8 @@ router.put('/settings', requireRole('admin'), (req, res) => {
   if (['backup_enabled', 'backup_hour', 'backup_keep'].some((k) => req.body[k] !== undefined) && req.user.role !== 'owner') throw new HttpError(403, 'Only the owner can change backups.');
   const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id',
     'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
-    'backup_enabled', 'backup_hour', 'backup_keep'];
+    'backup_enabled', 'backup_hour', 'backup_keep',
+    'attendance_late_min', 'attendance_left_min', 'attendance_weeks'];
   if (req.body.recipe_channel_id !== undefined) setSetting('recipe_howto_message_id', ''); // the bot posts its how-to in the new channel
   const restartBot = req.body.welcome_enabled !== undefined && String(req.body.welcome_enabled) !== (getSettings().welcome_enabled || '');
   for (const k of allowed) if (req.body[k] !== undefined) {

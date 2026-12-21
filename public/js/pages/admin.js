@@ -61,6 +61,15 @@ function settingsSection(view, head, channels) {
             <div class="small dim">${state.meta.bot_enabled ? 'Raid leaders can post raids to Discord; members sign up with buttons and slash commands.' : 'Paste one bot token to turn it on.'} <a href="/admin/discord" data-link>Discord settings →</a></div>
           </div></div>
         ${state.me.role === 'owner' ? html`<div class="card" id="aicard"><div class="card-h"><h3 class="grow">AI agents</h3></div><div class="card-b small muted">Loading…</div></div>` : ''}
+        <div class="card"><div class="card-h"><h3 class="grow">Attendance</h3></div>
+          <div class="card-b stack" style="gap:10px">
+            <div class="form-grid">
+              <label class="field">Late after<select id="at-late">${[0, 5, 10, 15, 20, 30].map((n) => html`<option value="${n}" ${Number(s.attendance_late_min ?? 10) === n ? 'selected' : ''}>${n} min</option>`)}</select><span class="hint">Joined this long after the start</span></label>
+              <label class="field">Left early if gone<select id="at-left">${[10, 20, 30, 45, 60].map((n) => html`<option value="${n}" ${Number(s.attendance_left_min ?? 20) === n ? 'selected' : ''}>${n} min</option>`)}</select><span class="hint">Before the end of the raid</span></label>
+              <label class="field">Stats cover the last<select id="at-weeks">${[4, 6, 8, 12, 26].map((n) => html`<option value="${n}" ${Number(s.attendance_weeks ?? 8) === n ? 'selected' : ''}>${n} weeks</option>`)}</select></label>
+            </div>
+            <div class="row"><button class="btn sm" id="at-save">Save</button><span class="small dim">Members see only their own attendance; raid leaders see everyone's.</span></div>
+          </div></div>
         <div class="card" id="guildcard"><div class="card-h"><h3 class="grow">Guild roster from the armory</h3></div><div class="card-b small muted">Loading…</div></div>
         <div class="card" id="simcard"><div class="card-h"><h3 class="grow">Sims (WoWSims Forever)</h3><span class="badge" id="simstate">…</span></div>
           <div class="card-b stack" style="gap:10px">
@@ -84,6 +93,12 @@ function settingsSection(view, head, channels) {
           </div></div>
       </div>
     </div>`);
+  view.querySelector('#at-save').onclick = async (e) => {
+    busy(e.currentTarget);
+    try { await api('/settings', { method: 'PUT', body: { attendance_late_min: view.querySelector('#at-late').value, attendance_left_min: view.querySelector('#at-left').value, attendance_weeks: view.querySelector('#at-weeks').value } }); await loadMeta(); toast('Saved'); }
+    catch (err) { toast(err.message, 'err'); }
+    busy(e.currentTarget, false);
+  };
   const simDraw = (i) => {
     const sel = view.querySelector('#simmode');
     if (!sel) return;

@@ -317,7 +317,8 @@ local KIND = { award = 0, spend = 1, adjust = 2, reversal = 3 }
 local REASON = { on_time = 0, boss = 1, raid_end = 2, interval = 3, standby = 4, zero_sum = 5, item = 6, manual = 7 }
 
 -- events: { uid (12 hex), kind, reason, amount, at, item, boss, note, reverts, names = {} } -> "!NBL1!..."
-function ns.EncodeLog(events, recorder, raidId, LibDeflate)
+-- att (optional): { started = t, list = { { name, first, last, mins, standby } } } → version 2
+function ns.EncodeLog(events, recorder, raidId, LibDeflate, att)
 	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
 	local body = writer()
 	body.uint(body.ref(recorder)); body.uint(raidId or 0)
@@ -330,8 +331,14 @@ function ns.EncodeLog(events, recorder, raidId, LibDeflate)
 		body.uint(#e.names)
 		for _, name in ipairs(e.names) do body.uint(body.ref(name)) end
 	end
+	if att then
+		body.uint(att.started or 0); body.uint(#att.list)
+		for _, a in ipairs(att.list) do
+			body.uint(body.ref(a.name)); body.uint(a.first or 0); body.uint(a.last or 0); body.uint(a.mins or 0); body.uint(a.standby or 0)
+		end
+	end
 	local head = writer()
-	head.byte(1)
+	head.byte(att and 2 or 1)
 	head.uint(#body.table)
 	for _, v in ipairs(body.table) do head.str(v) end
 	local payload = head.bytes() .. body.bytes()
@@ -373,7 +380,8 @@ function ns.DecodeLog(text, LibDeflate)
 	if adler32(body) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then return nil end
 	local ok, res = pcall(function()
 		local r = reader(body)
-		if r.byte() ~= 1 then error("version", 0) end
+		local version = r.byte()
+		if version ~= 1 and version ~= 2 then error("version", 0) end
 		local strings = {}
 		for i = 1, r.uint() do strings[i] = r.str() end
 		local function ref() local i = r.uint(); return i > 0 and strings[i] or nil end
@@ -387,6 +395,10 @@ function ns.DecodeLog(text, LibDeflate)
 			e.names = {}
 			for k = 1, r.uint() do e.names[k] = ref() end
 			out.events[i] = e
+		end
+		if version == 2 then
+			out.att = { started = r.uint(), list = {} }
+			for i = 1, r.uint() do out.att.list[i] = { name = ref(), first = r.uint(), last = r.uint(), mins = r.uint(), standby = r.uint() } end
 		end
 		return out
 	end)

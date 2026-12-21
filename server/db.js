@@ -298,6 +298,20 @@ db.exec(`CREATE TABLE IF NOT EXISTS raid_subscriptions (
   PRIMARY KEY (user_id, series_id)
 )`);
 addColumn('users', 'notify_prompt_off', 'INTEGER NOT NULL DEFAULT 0'); // "don't ask again" about raid notifications
+// attendance: who was in the raid, from the addon (or set by an officer)
+db.exec(`CREATE TABLE IF NOT EXISTS raid_attendance (
+  raid_id INTEGER NOT NULL REFERENCES raids(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL,
+  first_at TEXT, last_at TEXT,
+  minutes INTEGER NOT NULL DEFAULT 0,
+  standby_minutes INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present','late','left_early','standby','absent','excused')),
+  manual INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (raid_id, name)
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS raid_attendance_char ON raid_attendance(character_id)');
 if (addColumn('raids', 'notify_sent', 'INTEGER NOT NULL DEFAULT 0')) db.exec('UPDATE raids SET notify_sent = 1 WHERE discord_message_id IS NOT NULL'); // only raids posted from now on
 addColumn('users', 'title', 'TEXT');
 addColumn('users', 'avatar_file', 'TEXT'); // uploaded profile picture (in the uploads folder)

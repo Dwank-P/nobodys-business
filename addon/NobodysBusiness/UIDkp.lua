@@ -42,13 +42,13 @@ end
 -- upload: the log string to paste on the site
 local uploadFrame
 function ns.ShowUpload()
-	local text, n = ns.DkpUploadString()
+	local text, n, people = ns.DkpUploadString()
 	if not text then return ns.Print("Nothing new to upload.") end
 	if not uploadFrame then
 		local U = ui()
-		uploadFrame = popup("NobodysBusinessUpload", "Upload points to the site", 460, 220)
+		uploadFrame = popup("NobodysBusinessUpload", "Upload to the site", 460, 220)
 		local help = U.text(uploadFrame, "GameFontHighlightSmall"); help:SetPoint("TOPLEFT", 12, -34); help:SetPoint("RIGHT", -12, 0); help:SetWordWrap(true)
-		help:SetText("Press Ctrl+C to copy, then on the site open |cffe2b866DKP → Import from the addon|r and paste. Importing twice is safe: nothing is counted twice.")
+		help:SetText("Press Ctrl+C to copy, then on the site open the raid (or |cffe2b866DKP → Import from the addon|r) and paste. Importing twice is safe: nothing is counted twice.")
 		uploadFrame.help2 = U.text(uploadFrame, "GameFontDisableSmall"); uploadFrame.help2:SetPoint("BOTTOMLEFT", 12, 10)
 		local box = U.card(uploadFrame); box:SetPoint("TOPLEFT", 12, -66); box:SetPoint("BOTTOMRIGHT", -12, 28)
 		local s = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate"); s:SetPoint("TOPLEFT", 6, -6); s:SetPoint("BOTTOMRIGHT", -26, 6)
@@ -59,7 +59,7 @@ function ns.ShowUpload()
 		uploadFrame.edit = e
 	end
 	uploadFrame.value = text
-	uploadFrame.edit:SetText(text); uploadFrame.help2:SetText(n .. " point changes · " .. #text .. " characters")
+	uploadFrame.edit:SetText(text); uploadFrame.help2:SetText((n > 0 and (n .. " point changes · ") or "") .. (people > 0 and (people .. " players' attendance · ") or "") .. #text .. " characters")
 	uploadFrame:Show()
 	uploadFrame.edit:SetFocus(); uploadFrame.edit:HighlightText()
 end
@@ -137,13 +137,13 @@ function ns.BuildDkp(parent)
 	left:SetPoint("TOPLEFT"); left:SetPoint("BOTTOMLEFT"); left:SetWidth(330)
 
 	local ses = U.card(left); ses:SetPoint("TOPLEFT"); ses:SetPoint("RIGHT"); ses:SetHeight(96)
-	local st = U.text(ses, "GameFontNormal"); st:SetPoint("TOPLEFT", 10, -9); st:SetText("Raid points"); st:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+	local st = U.text(ses, "GameFontNormal"); st:SetPoint("TOPLEFT", 10, -9); st:SetText("Raid"); st:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
 	v.status = U.text(ses, "GameFontHighlightSmall"); v.status:SetPoint("TOPLEFT", 10, -28); v.status:SetPoint("RIGHT", -10, 0); v.status:SetWordWrap(true)
 	v.start = U.button(ses, "Start raid", "primary", 96); v.start:SetPoint("BOTTOMLEFT", 10, 10)
 	v.start:SetScript("OnClick", function() if ns.db.dkp and ns.db.dkp.session and ns.db.dkp.session.active then ns.DkpEndRaid() else ns.DkpStartRaid() end end)
 	v.award = U.button(ses, "Give points…", "normal", 100); v.award:SetPoint("LEFT", v.start, "RIGHT", 6, 0); v.award:SetScript("OnClick", showAward)
 	v.standby = U.button(ses, "Standby", "normal", 96); v.standby:SetPoint("LEFT", v.award, "RIGHT", 6, 0); v.standby:SetScript("OnClick", showStandby)
-	U.tip(v.start, "Start raid / End raid", "Start: on-time points go to everyone in the raid at the start time (or seen in it during the early window). Bosses and time in the raid award automatically. End: raid-end points.")
+	U.tip(v.start, "Start raid / End raid", "Records who's in the raid (and on standby) every minute, for attendance on the site. With DKP: on-time points go to everyone in the raid at the start time (or seen in it during the early window); bosses and time in the raid award automatically; End gives raid-end points.")
 
 	local auc = U.card(left); auc:SetPoint("TOPLEFT", ses, "BOTTOMLEFT", 0, -8); auc:SetPoint("BOTTOMRIGHT")
 	local at = U.text(auc, "GameFontNormal"); at:SetPoint("TOPLEFT", 10, -9); at:SetText("Auction"); at:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
@@ -202,13 +202,20 @@ function ns.BuildDkp(parent)
 	function v:Refresh()
 		local k = ns.data and ns.data.dkp
 		local manager = k and ns.IsDkpManager()
+		local runner = ns.data and ns.CanRunRaid()
 		for _, r in ipairs(self.rows) do r:Hide() end
 		for _, r in ipairs(self.bidRows) do r:Hide() end
-		-- only managers run points and auctions
-		for _, b in ipairs({ self.start, self.award, self.standby, self.go, self.upload }) do b:SetEnabled(manager and true or false) end
+		-- only managers run points and auctions; with DKP off the raid leader runs attendance
+		for _, b in ipairs({ self.award, self.standby, self.go }) do b:SetEnabled(manager and true or false) end
+		self.start:SetEnabled(runner and true or false)
+		self.upload:SetEnabled((manager or runner) and true or false)
 		self.item:SetEnabled(manager and true or false)
 		if not k then
-			self.status:SetText(ns.data and "DKP is off on the site." or "Import a raid from the site first.")
+			local s = ns.db.dkp and ns.db.dkp.session or {}
+			self.start.label:SetText(s.active and "End raid" or "Start raid")
+			local att = ns.AttendanceList()
+			self.upload.label:SetText(att and ("Upload (" .. #att.list .. ")") or "Upload")
+			self.status:SetText(not ns.data and "Import a raid from the site first." or s.active and ns.DkpSessionText() or (runner and "DKP is off for this raid. Start the raid to record attendance." or "DKP is off. The raid leader records attendance."))
 			self.rightTitle:SetText("Standings"); self.mine:SetText(""); self.empty:SetText(""); self.empty:Show()
 			self.aucName:SetText(""); self.aucInfo:SetText(""); self.aucIcon:Hide()
 			for _, b in ipairs({ self.closeBtn, self.cancelBtn, self.undoWin }) do b:Hide() end

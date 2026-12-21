@@ -691,3 +691,8 @@ input[type=color] { padding: 2px; height: 38px; }
 .dkp-table tr.mine td { background: color-mix(in srgb, var(--gold) 7%, transparent); }
 .dkp-table tr.clickable { cursor: pointer; }
 .grid.g-6 { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+
+/* attendance */
+.green-t { color: var(--green); }
+.amber-t { color: var(--amber); }
+.red-t { color: var(--red); }

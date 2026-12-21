@@ -12,6 +12,9 @@ const ROLE_HELP = {
 
 export async function membersPage(view) {
   let users = await api('/users');
+  // attendance per member (raid leaders and up)
+  const att = can('raid_leader') ? await api('/attendance').catch(() => null) : null;
+  const attOf = new Map((att?.members || []).filter((m) => m.user_id).map((m) => [m.user_id, m]));
   let invites = can('admin') ? await api('/invites') : [];
   let q = '';
   const inviteUrl = (code) => `${location.origin}/invite/${code}`;
@@ -66,7 +69,7 @@ export async function membersPage(view) {
       <div class="card">
         <div class="card-h"><div class="search grow">${icon('search')}<input id="q" placeholder="Search members" value="${q}" /></div></div>
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>Member</th><th>Guild title</th><th>Site role</th><th>Discord</th><th>Characters</th><th>Last seen</th><th></th></tr></thead>
+          <thead><tr><th>Member</th><th>Guild title</th><th>Site role</th><th>Discord</th><th>Characters</th>${att ? html`<th title="${att.tracked} raids with attendance in the last ${att.weeks} weeks">Attendance</th>` : ''}<th>Last seen</th><th></th></tr></thead>
           <tbody>${list.map((u) => {
             const opts = assignable(u);
             return html`<tr>
@@ -80,6 +83,9 @@ export async function membersPage(view) {
                   : html`<div class="small discord" style="margin-top:4px">${icon('discord', 'role-ic')} from Discord roles</div>`) : ''}</td>
               <td>${u.discord_name ? html`<span class="discord">${icon('discord', 'role-ic')} @${u.discord_name}</span>` : html`<span class="dim">Not linked</span>`}</td>
               <td>${u.char_count}</td>
+              ${att ? html`<td>${(() => { const m = attOf.get(u.id); if (!m || m.pct == null) return html`<span class="dim">—</span>`;
+                const extra = [m.late && `${m.late} late`, m.left_early && `${m.left_early} left early`, m.no_shows && `${m.no_shows} no-show${m.no_shows === 1 ? '' : 's'}`, m.benched && `${m.benched} benched`].filter(Boolean);
+                return html`<b class="${m.pct >= 80 ? 'green-t' : m.pct >= 50 ? 'amber-t' : 'red-t'}">${m.pct}%</b> <span class="small dim">${m.attended}/${m.counted}</span>${extra.length ? html`<br /><span class="small ${m.no_shows ? 'red-t' : 'dim'}">${extra.join(' · ')}</span>` : ''}`; })()}</td>` : ''}
               <td class="small dim">${u.last_seen ? relTime(u.last_seen) : '—'}</td>
               <td class="nowrap">${opts.length ? html`<button class="btn sm icon ghost" data-pw="${u.id}" title="Reset password">${icon('lock')}</button><button class="btn sm icon ghost" data-del="${u.id}" title="Remove">${icon('trash')}</button>` : ''}</td>
             </tr>`;

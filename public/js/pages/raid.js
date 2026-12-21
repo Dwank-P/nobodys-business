@@ -90,7 +90,7 @@ export async function raidPage(view, id) {
       </div>
 
       <div class="tabs">
-        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
+        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr && new Date(r.starts_at) - Date.now() < 2 * 3600e3 ? [['attendance', 'Attendance']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
           html`<a href="?tab=${k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`)}
       </div>
       <div id="tab"></div>`);
@@ -105,6 +105,7 @@ export async function raidPage(view, id) {
     else if (tab === 'managers') drawManagers(t);
     else if (tab === 'night') drawNight(t);
     else if (tab === 'addon') drawAddon(t);
+    else if (tab === 'attendance') drawAttendance(t);
     if (window.innerWidth < 1000) view.querySelector('#top-grid').style.gridTemplateColumns = '1fr';
   }
 
@@ -190,6 +191,67 @@ export async function raidPage(view, id) {
 
   // ---------------- Companion addon: prepared upgrade sims and the import string ----------------
   let addonPoll = null;
+  // ---------------- Attendance (raid managers) ----------------
+  async function drawAttendance(t) {
+    let a;
+    try { a = await api(`/raids/${raid.id}/attendance`); } catch (e) { render(t, html`<div class="card empty">${e.message}</div>`); return; }
+    const LABEL = { present: 'Present', late: 'Late', left_early: 'Left early', standby: 'Standby', absent: 'Absent', excused: 'Excused' };
+    const BADGE = { present: 'green', late: 'amber', left_early: 'amber', standby: 'blue', absent: 'red', excused: '' };
+    // one line per person: everyone the addon saw, plus everyone signed up
+    const byChar = new Map(a.rows.filter((x) => x.character_id).map((x) => [x.character_id, x]));
+    const lines = a.rows.map((x) => ({ key: x.name, character_id: x.character_id, name: x.char_name ? `${x.char_name}${x.surname ? ` ${x.surname}` : ''}` : x.name, class_id: x.class_id, row: x }));
+    for (const s of raid.signups) {
+      if (byChar.has(s.character_id) || s.status === 'absent') continue;
+      lines.push({ key: `c${s.character_id}`, character_id: s.character_id, name: s.full_name, class_id: s.class_id, row: null, signed: s.status, bench: s.roster_state === 'bench' });
+    }
+    const noShow = new Set(a.no_shows.map((n) => n.character_id));
+    lines.sort((x, y) => x.name.localeCompare(y.name));
+    const opts = (cur) => html`<option value="" ${cur ? '' : 'selected'}>${a.tracked ? 'Not seen' : 'Not recorded'}</option>${Object.entries(LABEL).map(([k, l]) => html`<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`)}`;
+    render(t, html`<div class="grid g-2" style="align-items:start;grid-template-columns:2fr 1fr">
+      <div class="card">
+        <div class="card-h"><h3 class="grow">Attendance</h3>${a.tracked ? html`<span class="small dim">${a.rows.filter((x) => ['present', 'late', 'left_early'].includes(x.status)).length} in the raid${a.no_shows.length ? ` · ${a.no_shows.length} no-show${a.no_shows.length === 1 ? '' : 's'}` : ''}</span>` : ''}
+          <button class="btn sm" id="att-all" title="Mark everyone on the roster present (for raids run without the addon)">${icon('check')}Roster was there</button></div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Player</th><th>In the raid</th><th>Status</th></tr></thead>
+          <tbody>${lines.map((l) => html`<tr>
+            <td><b style="color:${classColor({ class_id: l.class_id })}">${l.name}</b>${l.character_id ? '' : html` <span class="small dim">not on the site</span>`}
+              ${noShow.has(l.character_id) ? html` <span class="badge red">No-show</span>` : ''}${l.bench ? html` <span class="badge">Bench</span>` : ''}</td>
+            <td class="small dim">${l.row && (l.row.minutes || l.row.standby_minutes) ? `${l.row.minutes ? `${l.row.minutes} min` : ''}${l.row.standby_minutes ? `${l.row.minutes ? ' · ' : ''}${l.row.standby_minutes} min standby` : ''}` : '—'}
+              ${l.row?.first_at && l.row.minutes ? html`<br />${new Date(l.row.first_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}–${new Date(l.row.last_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</td>
+            <td><select data-att="${l.key}" data-cid="${l.character_id || ''}" data-name="${l.row ? l.row.name : l.name}" style="width:auto;padding:5px 8px">${opts(l.row?.status)}</select>
+              ${l.row?.manual ? html` <span class="small dim" title="Set by hand">✎</span>` : ''}</td>
+          </tr>`)}</tbody></table></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3 class="grow">From the addon</h3></div>
+        <div class="card-b stack" style="gap:10px">
+          <div class="small muted">In game, the raid leader presses <b>Start raid</b> on the addon's DKP tab. It records who's in the raid every minute. After the raid, press <b>Upload</b> and paste the text here. Pasting it again is safe.</div>
+          <textarea id="att-text" rows="4" placeholder="!NBL1!…"></textarea>
+          <button class="btn primary" id="att-import">${icon('upload')}Import</button>
+          <div class="small dim">Late = joined over ${state.meta.settings.attendance_late_min ?? 10} min after the start. Left early = gone over ${state.meta.settings.attendance_left_min ?? 20} min before the end. Change these in Guild admin → Settings.</div>
+        </div>
+      </div>
+    </div>`);
+    t.querySelectorAll('[data-att]').forEach((sel) => sel.onchange = async () => {
+      try { await api(`/raids/${raid.id}/attendance`, { method: 'PUT', body: { character_id: sel.dataset.cid || null, name: sel.dataset.name, status: sel.value || null } }); toast('Saved'); drawAttendance(t); }
+      catch (e) { toast(e.message, 'err'); }
+    });
+    t.querySelector('#att-all').onclick = async () => {
+      const list = raid.signups.filter((s) => s.roster_state === 'roster' && !byChar.has(s.character_id)).map((s) => ({ character_id: s.character_id, status: 'present' }));
+      if (!list.length) return toast('Everyone on the roster already has a status');
+      try { await api(`/raids/${raid.id}/attendance`, { method: 'PUT', body: { list } }); toast(`${list.length} marked present`); drawAttendance(t); } catch (e) { toast(e.message, 'err'); }
+    };
+    t.querySelector('#att-import').onclick = async (e) => {
+      busy(e.currentTarget);
+      try {
+        const r = await api('/dkp/import', { method: 'POST', body: { text: t.querySelector('#att-text').value } });
+        if (r.raid_id && r.raid_id !== raid.id) toast('That upload is for a different raid; it was imported there.', 'err');
+        else toast(`Imported${r.attendance ? ` attendance for ${r.attendance.total} players` : ''}${r.events ? `, ${r.events} point changes` : ''}`);
+        drawAttendance(t);
+      } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    };
+  }
+
   async function drawAddon(t) {
     clearTimeout(addonPoll);
     if (!t.isConnected) return;

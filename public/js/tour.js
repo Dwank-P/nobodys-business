@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 5;
+export const TOUR_VERSION = 6;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -45,6 +45,10 @@ const STEPS = [
     body: 'Under Discord → New members & notifications, the bot can DM people who join the server: your welcome, then their main character, looked up on the armory and linked to them before they ever sign in, and optionally their server nickname set to it.' },
   { v: 5, role: 'owner', target: nav('/admin'), title: 'Backups',
     body: 'The site now backs itself up every day. Guild admin → <b>Backups</b> has the schedule, a Back up now button, downloads and restore. Set <b>BACKUP_PATH</b> in your Docker stack to choose the folder they go to.' },
+  { v: 6, target: '.sidebar .me', title: 'Attendance',
+    body: 'Raid attendance is tracked now: the raid leader starts the raid in the addon, which notes who is there each minute, and uploads it after. Your profile shows your attendance, lates and no-shows.' },
+  { v: 6, role: 'raid_leader', target: nav('/members'), title: 'Attendance for raid leaders',
+    body: "Each raid has an <b>Attendance</b> tab (from shortly before it starts) to paste the addon's upload or set people by hand, and Members shows everyone's attendance %, lates, no-shows and bench time." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

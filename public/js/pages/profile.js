@@ -38,6 +38,7 @@ export async function profilePage(view) {
           <div class="full"><button class="btn primary">Save</button></div>
         </div>
       </form>
+      <div class="card" id="myatt" style="margin-top:18px"></div>
       <div class="card" id="notify" style="margin-top:18px"></div>
       <div class="card" id="agents" style="margin-top:18px"></div>
       <div class="card" style="margin-top:18px">
@@ -49,6 +50,7 @@ export async function profilePage(view) {
   view.querySelector('#tour').onclick = () => startTour('full');
   agentsCard(view.querySelector('#agents'));
   notifyCard(view.querySelector('#notify'));
+  attendanceCard(view.querySelector('#myatt'));
   const setAvatar = async (body) => {
     try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? (state.me.discord_id ? 'Back to your Discord picture' : 'Picture removed') : 'Picture updated'); rerenderShell(); }
     catch (err) { toast(err.message, 'err'); }
@@ -96,6 +98,19 @@ export async function profilePage(view) {
 }
 
 // Your AI agents: connect an assistant such as Claude to the site with your access (or less)
+// Your attendance over the last few weeks (only raids where attendance was taken count)
+async function attendanceCard(card) {
+  const d = await api('/attendance').catch(() => null);
+  const m = d?.members.find((x) => x.user_id === state.me.id);
+  if (!d || !d.tracked || !m) { card.remove(); return; }
+  const bits = [['Raids', `${m.attended} of ${m.counted}`], ['Late', m.late], ['Left early', m.left_early], ['No-shows', m.no_shows], ['Benched', m.benched], ...(m.excused ? [['Excused', m.excused]] : [])];
+  card.innerHTML = html`<div class="card-h"><h3 class="grow">Your attendance</h3><span class="small dim">last ${d.weeks} weeks</span></div>
+    <div class="card-b"><div class="row" style="gap:18px;flex-wrap:wrap">
+      <div><div style="font-size:28px;font-weight:700" class="${m.pct >= 80 ? 'green-t' : m.pct >= 50 ? 'amber-t' : 'red-t'}">${m.pct}%</div><div class="small dim">attendance</div></div>
+      ${bits.map(([k, v]) => html`<div><div style="font-size:18px;font-weight:600">${v}</div><div class="small dim">${k}</div></div>`)}
+    </div></div>`.s;
+}
+
 // Raid notifications: Discord DMs when the next raid of a series opens
 async function notifyCard(card) {
   const d = await api('/me/raid-notify').catch(() => null);

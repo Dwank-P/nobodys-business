@@ -52,6 +52,7 @@ local function guildRank(name)
 		if gname and norm(Ambiguate and Ambiguate(gname, "none") or gname) == n then return rankIndex end
 	end
 end
+function ns.IsGuildOfficer(name) local r = guildRank(name or UnitName("player")); return r ~= nil and r <= 1 end
 function ns.IsDkpManager(name)
 	local k = rules()
 	name = name or UnitName("player")
