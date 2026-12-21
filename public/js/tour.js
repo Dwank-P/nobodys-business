@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 7;
+export const TOUR_VERSION = 8;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -53,6 +53,8 @@ const STEPS = [
     body: "The addon's loot window now shows how much an item is worth to you from the sims. You see your own upgrades; raid leaders, the loot council and members an admin approves see everyone's. When a raid leader shares the raid in game, your own upgrades come with it." },
   { v: 7, role: 'admin', target: nav('/admin'), title: 'Upgrades & loot council',
     body: "Guild admin → Settings → <b>Upgrades & loot council</b>: choose who sees everyone's sim upgrades, approve extra members, and pick the loot council." },
+  { v: 8, role: 'raid_leader', target: nav('/raids'), title: 'Readiness check',
+    body: "Each upcoming raid has a <b>Readiness</b> tab: signed-up characters are checked on the armory for empty slots, missing enchants and level. Message a player on Discord with one click, or let the bot do it before the raid (Guild admin → Settings). In the addon, players with problems get a warning on the Roster tab; right-click to whisper them." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

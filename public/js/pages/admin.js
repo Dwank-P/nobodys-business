@@ -70,6 +70,15 @@ function settingsSection(view, head, channels) {
             </div>
             <div class="row"><button class="btn sm" id="at-save">Save</button><span class="small dim">Members see only their own attendance; raid leaders see everyone's.</span></div>
           </div></div>
+        <div class="card"><div class="card-h"><h3 class="grow">Raid readiness</h3></div>
+          <div class="card-b stack" style="gap:8px">
+            <div class="small muted">Before a raid, signed-up characters are checked on the armory. Raid managers see the results on the raid's Readiness tab.</div>
+            ${(() => { const r = s.readiness || {}; const cb = (id, on, label) => html`<label class="row" style="gap:8px"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} />${label}</label>`;
+              return html`${cb('rd-empty', r.empty, 'Empty gear slots')}${cb('rd-ench', r.enchants, 'Missing enchants: cloak, chest, wrists, hands, feet, weapon, shield')}${cb('rd-ench2', r.enchants_extra, 'Also head, legs and shoulders')}${cb('rd-level', r.level, 'Below level 60')}
+                ${cb('rd-off', r.officers, 'List problems for raid leaders in the addon, with a button to whisper the player')}
+                <div class="row" style="gap:8px;flex-wrap:wrap">${cb('rd-dm', r.dm, 'Bot messages players with problems')}<select id="rd-hours" style="width:auto">${[2, 6, 12, 24, 48, 72].map((h) => html`<option value="${h}" ${Number(r.dm_hours) === h ? 'selected' : ''}>${h} hours before</option>`)}</select></div>`; })()}
+            <div class="row"><button class="btn sm" id="rd-save">Save</button></div>
+          </div></div>
         <div class="card" id="lootcard"><div class="card-h"><h3 class="grow">Upgrades & loot council</h3></div>
           <div class="card-b stack" style="gap:12px">
             <label class="field">Who sees everyone's sim upgrades<select id="sv-role">
@@ -128,6 +137,13 @@ function settingsSection(view, head, channels) {
       busy(e.currentTarget, false);
     };
   })();
+  view.querySelector('#rd-save').onclick = async (e) => {
+    busy(e.currentTarget);
+    const v = (id) => (view.querySelector(id).checked ? '1' : '0');
+    try { await api('/settings', { method: 'PUT', body: { ready_empty: v('#rd-empty'), ready_enchants: v('#rd-ench'), ready_enchants_extra: v('#rd-ench2'), ready_level: v('#rd-level'), ready_officers: v('#rd-off'), ready_dm: v('#rd-dm'), ready_dm_hours: view.querySelector('#rd-hours').value } }); await loadMeta(); toast('Saved'); }
+    catch (err) { toast(err.message, 'err'); }
+    busy(e.currentTarget, false);
+  };
   view.querySelector('#at-save').onclick = async (e) => {
     busy(e.currentTarget);
     try { await api('/settings', { method: 'PUT', body: { attendance_late_min: view.querySelector('#at-late').value, attendance_left_min: view.querySelector('#at-left').value, attendance_weeks: view.querySelector('#at-weeks').value } }); await loadMeta(); toast('Saved'); }

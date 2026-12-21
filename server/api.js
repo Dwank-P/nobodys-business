@@ -222,7 +222,7 @@ router.get('/meta', (req, res) => {
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
     settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
-      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks,
+      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(),
       ...(hasRole(req.user, 'admin') ? { sims_view_role: s.sims_view_role || 'raid_leader', sims_approved: JSON.parse(s.sims_approved || '[]'), loot_council: JSON.parse(s.loot_council || '[]') } : {}) },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
@@ -488,6 +488,23 @@ router.post('/dkp/import', requireRole('member'), (req, res) => {
     audit(req.user.id, 'attendance.import', `${parsed.attendance.list.length} players from the addon`, raidId);
   }
   res.json({ ...r, recorder: parsed.recorder, attendance, raid_id: raidId });
+});
+// ---- readiness (raid managers) ----
+router.get('/raids/:id/readiness', requireRole('member'), (req, res) => res.json(require('./readiness').forRaid(attendanceRaid(req).id)));
+router.post('/raids/:id/readiness/check', requireRole('member'), async (req, res) => {
+  const id = attendanceRaid(req).id;
+  const n = await require('./readiness').checkRaid(id, { force: !!req.body.force });
+  res.json({ checked: n, ...require('./readiness').forRaid(id) });
+});
+router.post('/raids/:id/readiness/message', requireRole('member'), async (req, res) => {
+  const id = attendanceRaid(req).id;
+  const rd = require('./readiness');
+  const ids = req.body.character_id ? [int(req.body.character_id)]
+    : rd.forRaid(id).list.filter((x) => x.issues?.length && x.can_dm && !x.notified_at).map((x) => x.character_id);
+  let sent = 0, closed = 0;
+  for (const cid of ids) { if (await rd.message(id, cid, req.user.id)) sent++; else closed++; }
+  if (req.body.character_id && !sent) throw new HttpError(400, "Couldn't message them: their Discord DMs are closed, or the bot is offline.");
+  res.json({ sent, closed, ...rd.forRaid(id) });
 });
 // ---- attendance ----
 router.get('/attendance', requireRole('member'), (req, res) => {
@@ -1316,7 +1333,8 @@ router.put('/settings', requireRole('admin'), (req, res) => {
   const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id',
     'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
     'backup_enabled', 'backup_hour', 'backup_keep',
-    'attendance_late_min', 'attendance_left_min', 'attendance_weeks', 'sims_view_role'];
+    'attendance_late_min', 'attendance_left_min', 'attendance_weeks', 'sims_view_role',
+    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers'];
   // member lists (JSON arrays of user ids): approved to see everyone's upgrades, and the loot council
   for (const k of ['sims_approved', 'loot_council']) if (req.body[k] !== undefined) {
     const ids = (Array.isArray(req.body[k]) ? req.body[k] : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);

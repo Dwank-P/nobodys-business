@@ -273,6 +273,11 @@ function buildPayload(raidId, user = null) {
   const sv = simViewerNames();
   body.byte(sv.open ? 1 : 0);
   body.uint(sv.names.length); for (const n of sv.names) body.uint(w.ref(n));
+  // gear problems from the readiness check (the addon shows them to raid leaders): player, then each problem's text
+  const rd = require('./readiness');
+  const issues = rd.config().officers ? all('SELECT character_id, issues FROM raid_readiness WHERE raid_id = ?', raid.id).map((r) => ({ i: pIndex.get(r.character_id), list: JSON.parse(r.issues) })).filter((r) => r.i != null && r.list.length) : [];
+  body.uint(issues.length);
+  for (const r of issues) { body.uint(r.i); body.uint(r.list.length); for (const x of r.list) body.uint(w.ref(x.text)); }
   // string table first, then the body
   w.byte(4); // payload version
   w.uint(w.table.length); for (const s of w.table) w.str(s);

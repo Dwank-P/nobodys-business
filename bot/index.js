@@ -1018,6 +1018,16 @@ function createBot(cfg = {}) {
       }
     },
     // Re-reads the server's channels and roles right now (the site's "Refresh from Discord" buttons)
+    // a DM to one member: { content, links: [{ label, url }], buttons: [{ id, label, style }] }. Returns false if their DMs are closed.
+    async dm(userId, msg) {
+      if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });
+      const u = await client.users.fetch(String(userId)).catch(() => null);
+      if (!u) return false;
+      const row = [];
+      for (const l of (msg.links || []).slice(0, 5)) if (/^https:\/\//.test(l.url)) row.push(new ButtonBuilder().setLabel(l.label.slice(0, 80)).setStyle(ButtonStyle.Link).setURL(l.url));
+      for (const b of (msg.buttons || []).slice(0, 5 - row.length)) row.push(new ButtonBuilder().setCustomId(b.id.slice(0, 100)).setLabel(b.label.slice(0, 80)).setStyle(b.style === 'danger' ? ButtonStyle.Danger : b.style === 'primary' ? ButtonStyle.Primary : ButtonStyle.Secondary));
+      return u.send({ content: String(msg.content || '').slice(0, 1900), embeds: msg.embeds || [], components: row.length ? [new ActionRowBuilder().addComponents(...row)] : [] }).then(() => true).catch(() => false);
+    },
     // sends the welcome DM to one member (the admin testing it)
     async welcomeTest(userId) {
       if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });

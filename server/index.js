@@ -101,4 +101,5 @@ app.listen(port, () => {
   require('./tradeskills').start();
   require('./dkp').start();
   require('./backup').start();
+  require('./readiness').start();
 });

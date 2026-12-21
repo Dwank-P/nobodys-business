@@ -176,6 +176,13 @@ local function parse(payload)
 		d.simsOpen = r.byte() == 1
 		d.simViewers = {}
 		for _ = 1, r.uint() do addName(d.simViewers, ref()) end
+		-- gear problems from the site's readiness check
+		for _ = 1, r.uint() do
+			local p = d.players[r.uint() + 1]
+			local list = {}
+			for k = 1, r.uint() do list[k] = ref() end
+			if p then p.issues = list end
+		end
 	else
 		d.simsOpen, d.simsAll = true, true -- older strings carried everyone's results
 	end

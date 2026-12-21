@@ -85,6 +85,14 @@ function ns.ImportSynced(text, sender)
 	end
 end
 
+-- whispers a player the gear problems the site found (raid leaders, from the Roster tab)
+function ns.WhisperIssues(p)
+	if not p or not p.issues or #p.issues == 0 then return end
+	local to = ns.InviteName and ns.InviteName(p) or p.name
+	SendChatMessage("[Gear check] Before the raid, please sort out: " .. table.concat(p.issues, "; "):sub(1, 200), "WHISPER", nil, to)
+	ns.Print("Whispered " .. p.name .. " their gear check.")
+end
+
 -- players of a team in the roster, and the bench
 function ns.TeamPlayers(team)
 	local out = {}

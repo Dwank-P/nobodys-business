@@ -90,7 +90,7 @@ export async function raidPage(view, id) {
       </div>
 
       <div class="tabs">
-        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr && new Date(r.starts_at) - Date.now() < 2 * 3600e3 ? [['attendance', 'Attendance']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
+        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr && new Date(r.starts_at) > Date.now() - 6 * 3600e3 ? [['ready', 'Readiness']] : []), ...(mgr && new Date(r.starts_at) - Date.now() < 2 * 3600e3 ? [['attendance', 'Attendance']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
           html`<a href="?tab=${k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`)}
       </div>
       <div id="tab"></div>`);
@@ -106,6 +106,7 @@ export async function raidPage(view, id) {
     else if (tab === 'night') drawNight(t);
     else if (tab === 'addon') drawAddon(t);
     else if (tab === 'attendance') drawAttendance(t);
+    else if (tab === 'ready') drawReadiness(t);
     if (window.innerWidth < 1000) view.querySelector('#top-grid').style.gridTemplateColumns = '1fr';
   }
 
@@ -191,6 +192,48 @@ export async function raidPage(view, id) {
 
   // ---------------- Companion addon: prepared upgrade sims and the import string ----------------
   let addonPoll = null;
+  // ---------------- Readiness (raid managers) ----------------
+  async function drawReadiness(t, data = null) {
+    let d = data;
+    if (!d) { try { d = await api(`/raids/${raid.id}/readiness`); } catch (e) { render(t, html`<div class="card empty">${e.message}</div>`); return; } }
+    const checked = d.list.filter((x) => x.checked_at);
+    const withIssues = d.list.filter((x) => x.issues?.length);
+    const canDm = state.meta.bot_enabled;
+    const last = checked.map((x) => x.checked_at).sort().pop();
+    const toMessage = withIssues.filter((x) => x.can_dm && !x.notified_at).length;
+    const cfg = d.config;
+    render(t, html`<div class="card">
+      <div class="card-h"><h3 class="grow">Gear check</h3>
+        <span class="small dim">${last ? `Checked ${relTime(last.replace(' ', 'T') + 'Z')}` : 'Not checked yet'}${checked.length ? ` · ${withIssues.length} of ${checked.length} need something` : ''}</span>
+        <button class="btn sm" id="rd-check">${icon('refresh')}Check gear now</button>
+        ${canDm ? html`<button class="btn sm primary" id="rd-all" ${toMessage ? '' : 'disabled'}>${icon('discord')}Message ${toMessage || ''} on Discord</button>` : ''}</div>
+      <div class="card-b small muted" style="padding-top:0">Checks each signed-up character on the armory: ${[cfg.empty && 'empty slots', cfg.enchants && `missing enchants (cloak, chest, wrists, hands, feet, weapon, shield${cfg.enchants_extra ? ', head, legs, shoulders' : ''})`, cfg.level && 'below level 60'].filter(Boolean).join(', ')}.
+        ${cfg.dm ? `The bot messages players with problems ${cfg.dm_hours} hours before the raid.` : 'Automatic messages are off.'} Change this in Guild admin → Settings.</div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Character</th><th>Gear</th><th></th></tr></thead>
+        <tbody>${d.list.map((x) => html`<tr>
+          <td><b style="color:${classColor({ class_id: x.class_id })}">${x.name}</b>${x.roster_state === 'bench' ? html` <span class="badge">Bench</span>` : ''}<br /><span class="small dim">${x.player || 'not on the site'}</span></td>
+          <td>${x.error ? html`<span class="small dim">${x.error}</span>` : !x.issues ? html`<span class="small dim">Not checked</span>`
+            : x.issues.length ? html`<div class="stack" style="gap:3px">${x.issues.map((i) => html`<span class="small ${i.kind === 'enchant' ? 'amber-t' : 'red-t'}">${i.text}</span>`)}</div>` : html`<span class="badge green">${icon('check')}Ready</span>`}</td>
+          <td class="nowrap">${x.issues?.length && canDm ? (x.can_dm ? html`<button class="btn sm" data-dm="${x.character_id}">${x.notified_at ? 'Message again' : 'Message'}</button>${x.notified_at ? html`<div class="small dim">sent ${relTime(x.notified_at.replace(' ', 'T') + 'Z')}</div>` : ''}` : html`<span class="small dim">No Discord</span>`) : ''}</td>
+        </tr>`)}</tbody></table></div></div>`);
+    t.querySelector('#rd-check').onclick = async (e) => {
+      busy(e.currentTarget);
+      try { const r = await api(`/raids/${raid.id}/readiness/check`, { method: 'POST', body: { force: true } }); toast(`Checked ${r.checked} characters`); drawReadiness(t, r); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    };
+    t.querySelector('#rd-all')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { const r = await api(`/raids/${raid.id}/readiness/message`, { method: 'POST', body: {} }); toast(`Messaged ${r.sent}${r.closed ? `; ${r.closed} have DMs closed` : ''}`); drawReadiness(t, r); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    });
+    t.querySelectorAll('[data-dm]').forEach((b) => b.onclick = async () => {
+      busy(b);
+      try { const r = await api(`/raids/${raid.id}/readiness/message`, { method: 'POST', body: { character_id: Number(b.dataset.dm) } }); toast('Sent'); drawReadiness(t, r); }
+      catch (err) { toast(err.message, 'err'); busy(b, false); }
+    });
+  }
+
   // ---------------- Attendance (raid managers) ----------------
   async function drawAttendance(t) {
     let a;

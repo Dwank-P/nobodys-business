@@ -254,6 +254,9 @@ function ns.BuildRoster(parent)
 		r.name = text(r, "GameFontHighlight"); r.name:SetPoint("LEFT", r.badge, "RIGHT", 6, 0)
 		r.crown = r:CreateTexture(nil, "OVERLAY"); r.crown:SetSize(12, 12); r.crown:SetPoint("LEFT", r.name, "RIGHT", 3, 0)
 		r.spec = text(r, "GameFontDisableSmall", "RIGHT"); r.spec:SetPoint("RIGHT", -6, 0)
+		r.warn = r:CreateTexture(nil, "OVERLAY"); r.warn:SetSize(12, 12); r.warn:SetPoint("RIGHT", r.spec, "LEFT", -4, 0)
+		r.warn:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew"); r.warn:Hide()
+		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		r:SetScript("OnEnter", function(self)
 			local p = self.p; if not p then return end
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -263,10 +266,20 @@ function ns.BuildRoster(parent)
 			if p.status ~= "signed" then GameTooltip:AddLine("Signed up as " .. p.status, 1, 0.82, 0) end
 			if p.leader then GameTooltip:AddLine("Raid leader", GOLD[1], GOLD[2], GOLD[3]) elseif p.assist then GameTooltip:AddLine("Assist", GOLD[1], GOLD[2], GOLD[3]) end
 			GameTooltip:AddLine("Invites as: " .. ns.InviteName(p), 0.6, 0.6, 0.6)
+			if p.issues and ns.CanShare and ns.CanShare() then
+				GameTooltip:AddLine(" ")
+				GameTooltip:AddLine("Gear check", 1, 0.5, 0.3)
+				for _, t in ipairs(p.issues) do GameTooltip:AddLine("• " .. t, 1, 0.82, 0.6) end
+				GameTooltip:AddLine("Right-click to whisper them this list.", 0.6, 0.6, 0.6)
+			end
 			GameTooltip:Show()
 		end)
 		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		r:SetScript("OnClick", function(self)
+		r:SetScript("OnClick", function(self, btn)
+			if btn == "RightButton" then
+				if self.p and self.p.issues and ns.CanShare and ns.CanShare() then ns.WhisperIssues(self.p) end
+				return
+			end
 			if self.p and not self.inGroup and ns.CanManage() then
 				local inv = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
 				inv(ns.InviteName(self.p))
@@ -338,8 +351,11 @@ function ns.BuildRoster(parent)
 				self.lead:SetScript("OnClick", function() ns.PassLead(p) end)
 			end
 		end
-		self.summary:SetText(string.format("|cff4fd46b%d in group|r  ·  |cfff2c84c%d online|r  ·  |cff8a8a8a%d offline|r%s  ·  %d rostered",
-			counts.here, counts.online, counts.offline, counts.unknown > 0 and string.format("  ·  %d not in guild list", counts.unknown) or "", #players))
+		local gearIssues = 0
+		if ns.CanShare and ns.CanShare() then for _, p in ipairs(d.players) do if p.issues and (p.roster or p.bench) then gearIssues = gearIssues + 1 end end end
+		self.summary:SetText(string.format("|cff4fd46b%d in group|r  ·  |cfff2c84c%d online|r  ·  |cff8a8a8a%d offline|r%s  ·  %d rostered%s",
+			counts.here, counts.online, counts.offline, counts.unknown > 0 and string.format("  ·  %d not in guild list", counts.unknown) or "", #players,
+			gearIssues > 0 and string.format("  ·  |cffff8040%d with gear problems|r (right-click to whisper)", gearIssues) or ""))
 
 		-- cards: groups, then anyone without a group, then the bench
 		local sections = {}
@@ -377,6 +393,7 @@ function ns.BuildRoster(parent)
 				elseif p.assist then r.crown:SetTexture("Interface\\GroupFrame\\UI-Group-AssistantIcon"); r.crown:Show()
 				else r.crown:Hide() end
 				r.spec:SetText(sec.dim and (p.bench and "bench" or p.status) or p.spec)
+				r.warn:SetShown(p.issues ~= nil and ns.CanShare ~= nil and ns.CanShare())
 				r:Show()
 			end
 			c.count:SetText(sec.slots and (inGroup .. "/" .. #sec.list .. " here") or #sec.list)

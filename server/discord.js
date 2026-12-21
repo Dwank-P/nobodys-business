@@ -58,6 +58,11 @@ async function restart({ keepRefused = false } = {}) {
     },
   });
 }
+// a DM from the bot; resolves false if the bot is off or their DMs are closed
+async function dm(discordId, msg) {
+  if (!bot || !bot.dm || !discordId) return false;
+  try { return await bot.dm(discordId, msg); } catch { return false; }
+}
 async function welcomeTest(discordId) {
   if (!bot || !bot.welcomeTest) throw Object.assign(new Error('The bot isn\'t running.'), { status: 400 });
   return bot.welcomeTest(discordId);
@@ -219,5 +224,5 @@ function setHiddenChannels(ids) {
 
 module.exports = {
   start, restart, configured, loginEnabled, clientId, secret, siteUrl, inviteUrl, adminInfo, saveSettings, hiddenChannels, setHiddenChannels,
-  accessSettings, saveAccess, guildId, welcomeTest, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
+  accessSettings, saveAccess, guildId, welcomeTest, dm, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
 };
