@@ -284,6 +284,15 @@ function buildPayload(raidId, user = null) {
     ORDER BY r.starts_at LIMIT 20`);
   body.uint(upcoming.length);
   for (const u of upcoming) { body.uint(u.id); body.uint(w.ref(u.title)); body.uint(w.ref(u.instance_name || '')); body.uint(Math.floor(Date.parse(u.starts_at) / 1000)); body.uint(u.duration_min || 180); }
+  // loot rules: mode (0 DKP, 1 rolls, 2 soft reserve, 3 council), reserves each, who reserved what, the council
+  const L = require('./loot');
+  const mode = L.modeFor(raid);
+  body.byte(L.MODES.indexOf(mode));
+  body.uint(L.srCountFor(raid));
+  const res = mode === 'softres' ? all('SELECT character_id, item_id FROM soft_reserves WHERE raid_id = ? ORDER BY item_id', raid.id).filter((x) => pIndex.has(x.character_id)) : [];
+  body.uint(res.length); for (const x of res) { body.uint(pIndex.get(x.character_id)); body.uint(x.item_id); }
+  const council = L.councilNames();
+  body.uint(council.length); for (const n of council) body.uint(w.ref(n));
   // string table first, then the body
   w.byte(4); // payload version
   w.uint(w.table.length); for (const s of w.table) w.str(s);
@@ -398,8 +407,8 @@ function exportString(raidId, user = null) {
 
 // ---------- the addon's DKP log ("!NBL1!") ----------
 const LOG_PREFIX = '!NBL1!';
-const KINDS = ['award', 'spend', 'adjust', 'reversal'];
-const REASONS = ['on_time', 'boss', 'raid_end', 'interval', 'standby', 'zero_sum', 'item', 'manual'];
+const KINDS = ['award', 'spend', 'adjust', 'reversal', 'loot'];
+const REASONS = ['on_time', 'boss', 'raid_end', 'interval', 'standby', 'zero_sum', 'item', 'manual', 'roll', 'softres', 'council'];
 function decodeLog(text) {
   text = String(text || '').replace(/\s+/g, '');
   const at = text.indexOf(LOG_PREFIX);

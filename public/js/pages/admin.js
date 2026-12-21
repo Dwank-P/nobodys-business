@@ -79,8 +79,12 @@ function settingsSection(view, head, channels) {
                 <div class="row" style="gap:8px;flex-wrap:wrap">${cb('rd-dm', r.dm, 'Bot messages players with problems')}<select id="rd-hours" style="width:auto">${[2, 6, 12, 24, 48, 72].map((h) => html`<option value="${h}" ${Number(r.dm_hours) === h ? 'selected' : ''}>${h} hours before</option>`)}</select></div>`; })()}
             <div class="row"><button class="btn sm" id="rd-save">Save</button></div>
           </div></div>
-        <div class="card" id="lootcard"><div class="card-h"><h3 class="grow">Upgrades & loot council</h3></div>
+        <div class="card" id="lootcard"><div class="card-h"><h3 class="grow">Loot, upgrades & loot council</h3></div>
           <div class="card-b stack" style="gap:12px">
+            <div class="form-grid">
+              <label class="field">Loot rules for raids<select id="lt-mode">${[['roll', 'Rolls: main spec over off spec'], ['softres', 'Soft reserve, then rolls'], ['council', 'Loot council'], ['dkp', 'DKP bidding']].map(([k, l]) => html`<option value="${k}" ${(s.loot_default || 'roll') === k ? 'selected' : ''}>${l}</option>`)}</select><span class="hint">Each raid can choose its own.</span></label>
+              <label class="field">Soft reserves each<select id="lt-sr">${[1, 2, 3].map((n) => html`<option value="${n}" ${Number(s.sr_default || 1) === n ? 'selected' : ''}>${n}</option>`)}</select></label>
+            </div>
             <label class="field">Who sees everyone's sim upgrades<select id="sv-role">
               <option value="raid_leader" ${(s.sims_view_role || 'raid_leader') === 'raid_leader' ? 'selected' : ''}>Raid leaders and up</option>
               <option value="admin" ${s.sims_view_role === 'admin' ? 'selected' : ''}>Admins and up</option>
@@ -132,7 +136,7 @@ function settingsSection(view, head, channels) {
     const council = picker(view.querySelector('#lc-members'), s.loot_council || []);
     view.querySelector('#lc-save').onclick = async (e) => {
       busy(e.currentTarget);
-      try { await api('/settings', { method: 'PUT', body: { sims_view_role: view.querySelector('#sv-role').value, sims_approved: approved(), loot_council: council() } }); await loadMeta(); toast('Saved. Export the raid again for the addon.'); }
+      try { await api('/settings', { method: 'PUT', body: { loot_default: view.querySelector('#lt-mode').value, sr_default: view.querySelector('#lt-sr').value, sims_view_role: view.querySelector('#sv-role').value, sims_approved: approved(), loot_council: council() } }); await loadMeta(); toast('Saved. Export the raid again for the addon.'); }
       catch (err) { toast(err.message, 'err'); }
       busy(e.currentTarget, false);
     };

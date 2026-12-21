@@ -148,6 +148,7 @@ function getRaid(id, { withSignups = true } = {}) {
   if (withSignups) {
     raid.signups = raidSignups(id);
     raid.summary = summarize(raid, raid.signups);
+    raid.loot = require('./loot').forRaid(raid);
   }
   return raid;
 }

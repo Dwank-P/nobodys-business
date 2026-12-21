@@ -83,9 +83,10 @@ function ns.DkpPending()
 end
 
 -- ---------- the log ----------
+-- 6 bytes: the time (so ids from different sessions can't collide), then 3 random bytes
 local function newUid()
-	local t = {}
-	for i = 1, 6 do t[i] = string.format("%02x", math.random(0, 255)) end
+	local t = { string.format("%06x", time() % 16777216) }
+	for i = 1, 3 do t[#t + 1] = string.format("%02x", math.random(0, 255)) end
 	return table.concat(t)
 end
 -- one event: kind award|spend|adjust|reversal, reason on_time|boss|raid_end|interval|standby|zero_sum|item|manual
@@ -109,7 +110,19 @@ function ns.DkpUndo(e)
 	ns.Print("Undone: " .. ns.DkpDescribe(e))
 	changed()
 end
+-- loot handed out by rolls, soft reserve or council (no points): kept in the same log, uploaded to the site's loot history
+function ns.RecordLoot(mode, name, itemID, note)
+	local e = { uid = newUid(), kind = "loot", reason = mode, amount = 0, at = time(), names = { name }, item = itemID, note = note }
+	table.insert(store().log, e)
+	if rules() and ns.SyncEvents and ns.IsDkpManager and ns.IsDkpManager() then ns.SyncEvents({ e }) end
+	changed()
+	return e
+end
 function ns.DkpDescribe(e)
+	if e.kind == "loot" then
+		local name = e.item and GetItemInfo(e.item)
+		return string.format("%s won %s%s", e.names[1] or "?", name or ("item " .. tostring(e.item)), e.note and (" (" .. e.note .. ")") or "")
+	end
 	local what = ({ on_time = "On time", boss = e.boss or "Boss kill", raid_end = "Raid end", interval = "Time in raid", standby = "Standby (" .. (e.note or "") .. ")",
 		zero_sum = "Zero-sum share", item = "Item", manual = e.note or "Manual" })[e.reason] or e.reason
 	if e.kind == "reversal" then return "Undo" end

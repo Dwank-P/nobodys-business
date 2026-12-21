@@ -88,6 +88,7 @@ export async function raidPage(view, id) {
           <div class="small dim" style="margin-top:6px">${r.summary.counts.roster} of ${r.size * (r.team_count || 1)} rostered${(r.team_count || 1) > 1 ? ` in ${r.team_count} teams` : ''} · ${r.summary.counts.bench} on bench</div>
         </div>
       </div>
+      ${lootCard(r, mine)}
 
       <div class="tabs">
         ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr && new Date(r.starts_at) > Date.now() - 6 * 3600e3 ? [['ready', 'Readiness']] : []), ...(mgr && new Date(r.starts_at) - Date.now() < 2 * 3600e3 ? [['attendance', 'Attendance']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
@@ -98,6 +99,7 @@ export async function raidPage(view, id) {
     view.querySelectorAll('[data-tab]').forEach((a) => a.onclick = (e) => { e.preventDefault(); tab = a.dataset.tab; history.replaceState({}, '', `?tab=${tab}`); draw(); });
     bindHero();
     bindMySignup(mine);
+    bindLoot(mine);
     const t = view.querySelector('#tab');
     if (tab === 'roster') drawRoster(t);
     else if (tab === 'signups') drawSignups(t);
@@ -138,6 +140,59 @@ export async function raidPage(view, id) {
       try { if (await deleteRaidFlow(raid)) navigate('/raids'); }
       catch (e) { toast(e.message, 'err'); }
     });
+  }
+
+  // ---------------- Loot rules and soft reserves ----------------
+  let lootItems = null;
+  function lootCard(r, mine) {
+    const L = r.loot;
+    if (!L) return '';
+    const byItem = new Map();
+    for (const x of L.reserves) { const k = x.item_id; if (!byItem.has(k)) byItem.set(k, { name: x.item_name || `Item ${k}`, quality: x.quality, who: [] }); byItem.get(k).who.push(x); }
+    const mineRes = mine ? L.reserves.filter((x) => x.character_id === mine.character_id).map((x) => x.item_id) : [];
+    return html`<div class="card" style="margin-bottom:18px" id="lootcard">
+      <div class="card-h"><h3 class="grow">Loot: ${L.label}</h3>${L.mode === 'softres' ? html`<span class="small dim">${L.reserves.length} reserved${L.sr_open ? '' : ' · closed'}</span>` : ''}</div>
+      <div class="card-b stack" style="gap:10px">
+        <ul class="small muted" style="margin:0;padding-left:18px">${L.rules.map((x) => html`<li>${x.replace(/`/g, '')}</li>`)}</ul>
+        ${L.mode === 'softres' ? html`
+          ${mine && mine.status !== 'absent' ? html`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start">
+              <div class="grow" style="min-width:220px"><b class="small">Your reserves (${mineRes.length}/${L.sr_count})</b>
+                <div class="sr-mine">${mineRes.length ? mineRes.map((id) => html`<span class="badge">${(byItem.get(id) || {}).name || id}</span>`) : html`<span class="small dim">None yet.</span>`}</div></div>
+              ${L.sr_open ? html`<button class="btn sm primary" id="sr-pick">${icon('edit')}Choose reserves</button>` : ''}</div>`
+            : html`<div class="small dim">Sign up to soft reserve.</div>`}
+          ${byItem.size ? html`<details><summary class="small">Everyone's reserves</summary><div class="sr-list">${[...byItem.values()].map((it) => html`<div class="small"><b class="q${it.quality ?? 4}">${it.name}</b> <span class="dim">· ${it.who.map((w) => w.full_name).join(', ')}</span></div>`)}</div></details>` : ''}` : ''}
+      </div></div>`;
+  }
+  function bindLoot(mine) {
+    const btn = view.querySelector('#sr-pick');
+    if (!btn) return;
+    btn.onclick = async () => {
+      busy(btn);
+      try { lootItems = lootItems || await api(`/raids/${raid.id}/loot-items`); } catch (e) { toast(e.message, 'err'); busy(btn, false); return; }
+      busy(btn, false);
+      const L = raid.loot;
+      const chosen = new Set(L.reserves.filter((x) => x.character_id === mine.character_id).map((x) => x.item_id));
+      const bosses = [...new Set(lootItems.map((i) => i.boss))];
+      const { el, close } = modal({
+        title: `Soft reserves (up to ${L.sr_count})`, wide: true,
+        body: html`<div class="stack" style="gap:10px"><input id="sr-q" placeholder="Search items" />
+          <div class="sr-pick">${bosses.map((b) => html`<div class="sr-boss" data-boss="${b}"><div class="small dim" style="margin:6px 0 2px">${b}</div>${lootItems.filter((i) => i.boss === b).map((i) => html`<label class="row sr-item" style="gap:6px" data-name="${i.name.toLowerCase()}"><input type="checkbox" value="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} /><span class="q${i.quality ?? 4}">${i.name}</span></label>`)}</div>`)}</div>
+          <div class="small" id="sr-count"></div></div>`,
+        footer: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="sr-save">Save</button>`,
+      });
+      const count = () => { const n = el.querySelectorAll('.sr-item input:checked').length; el.querySelector('#sr-count').innerHTML = `${n} of ${L.sr_count} chosen${n > L.sr_count ? ' <span class="red-t">(too many)</span>' : ''}`; };
+      el.querySelectorAll('.sr-item input').forEach((c) => c.onchange = count); count();
+      el.querySelector('#sr-q').oninput = (e) => { const q = e.target.value.toLowerCase(); el.querySelectorAll('.sr-item').forEach((x) => { x.hidden = q && !x.dataset.name.includes(q); }); };
+      el.querySelector('[data-close]').onclick = close;
+      el.querySelector('#sr-save').onclick = async (e) => {
+        busy(e.currentTarget);
+        try {
+          const items = [...el.querySelectorAll('.sr-item input:checked')].map((c) => Number(c.value));
+          raid.loot = await api(`/raids/${raid.id}/softres`, { method: 'PUT', body: { character_id: mine.character_id, items } });
+          toast('Reserves saved'); close(); draw();
+        } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+      };
+    };
   }
 
   // ---------------- My signup ----------------

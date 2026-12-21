@@ -222,7 +222,7 @@ router.get('/meta', (req, res) => {
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
     settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
-      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(), remind_default_min: require('./reminders').defaultMinutes(),
+      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(), remind_default_min: require('./reminders').defaultMinutes(), loot_default: require('./loot').defaults().mode, sr_default: require('./loot').defaults().sr_count,
       ...(hasRole(req.user, 'admin') ? { sims_view_role: s.sims_view_role || 'raid_leader', sims_approved: JSON.parse(s.sims_approved || '[]'), loot_council: JSON.parse(s.loot_council || '[]') } : {}) },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
@@ -478,9 +478,15 @@ router.post('/dkp/import', requireRole('member'), (req, res) => {
   const raidId = parsed.raid_id && get('SELECT 1 FROM raids WHERE id = ?', parsed.raid_id) ? parsed.raid_id : null;
   const hasAtt = !!(parsed.attendance && parsed.attendance.list.length && raidId);
   const canAtt = dkpManager(req) || (raidId && auth.isRaidManager(req.user, get('SELECT * FROM raids WHERE id = ?', raidId)));
+  // loot handed out by rolls, soft reserve or council goes to the loot history; the rest are point changes
+  const lootEvents = parsed.events.filter((e) => e.kind === 'loot');
+  parsed.events = parsed.events.filter((e) => e.kind !== 'loot');
   if (parsed.events.length) mustDkp(req);
-  else if (hasAtt && !canAtt) throw new HttpError(403, 'Only raid leaders and DKP managers can upload attendance.');
+  else if ((hasAtt || lootEvents.length) && !canAtt) throw new HttpError(403, 'Only raid leaders and DKP managers can upload attendance and loot.');
+  const loot = lootEvents.length && canAtt ? require('./loot').importLoot(lootEvents, { raid_id: raidId }) : 0;
   const r = parsed.events.length ? dkp.importEvents(parsed.events, { raid_id: raidId, byUser: req.user.id }) : { events: 0, rows: 0, duplicates: 0, unknown: [], reverted: 0 };
+  r.loot = loot;
+  if (loot) audit(req.user.id, 'loot.import', `${loot} item${loot === 1 ? '' : 's'} from the addon`, raidId);
   if (parsed.events.length) audit(req.user.id, 'dkp.import', `${r.events} events from the addon (${r.rows} points rows${r.duplicates ? `, ${r.duplicates} already here` : ''})`);
   let attendance = null;
   if (hasAtt && canAtt) {
@@ -488,6 +494,20 @@ router.post('/dkp/import', requireRole('member'), (req, res) => {
     audit(req.user.id, 'attendance.import', `${parsed.attendance.list.length} players from the addon`, raidId);
   }
   res.json({ ...r, recorder: parsed.recorder, attendance, raid_id: raidId });
+});
+// ---- loot: soft reserves and history ----
+router.get('/raids/:id/loot-items', requireRole('member'), (req, res) => res.json(require('./loot').raidLoot(loadRaid(req))));
+router.get('/raids/:id/loot-history', requireRole('member'), (req, res) => res.json(require('./loot').history(loadRaid(req).id)));
+router.put('/raids/:id/softres', requireRole('member'), (req, res) => {
+  const raid = loadRaid(req);
+  const c = get('SELECT * FROM characters WHERE id = ?', int(req.body.character_id));
+  if (!c) throw new HttpError(404, 'Character not found.');
+  const mgr = isRaidManager(req.user, raid);
+  if (c.user_id !== req.user.id && !mgr) throw new HttpError(403, "That character isn't yours.");
+  const ids = require('./loot').setReserves(raid, c.id, req.body.items, { force: mgr && c.user_id !== req.user.id });
+  audit(req.user.id, 'softres.set', `${c.name}: ${ids.length} item${ids.length === 1 ? '' : 's'}`, raid.id);
+  bumpRaid(raid.id);
+  res.json(svc.getRaid(raid.id).loot);
 });
 // ---- member history and officer notes (raid leaders and up; never the member themselves) ----
 router.get('/members/:id/history', requireRole('raid_leader'), (req, res) => {
@@ -1380,7 +1400,8 @@ router.put('/settings', requireRole('admin'), (req, res) => {
     'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
     'backup_enabled', 'backup_hour', 'backup_keep',
     'attendance_late_min', 'attendance_left_min', 'attendance_weeks', 'sims_view_role',
-    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers', 'remind_default_min'];
+    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers', 'remind_default_min', 'loot_default', 'sr_default'];
+  if (req.body.loot_default !== undefined && !['dkp', 'roll', 'softres', 'council'].includes(req.body.loot_default)) throw new HttpError(400, 'Pick a loot rule.');
   // member lists (JSON arrays of user ids): approved to see everyone's upgrades, and the loot council
   for (const k of ['sims_approved', 'loot_council']) if (req.body[k] !== undefined) {
     const ids = (Array.isArray(req.body[k]) ? req.body[k] : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);

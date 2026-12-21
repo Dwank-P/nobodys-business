@@ -138,6 +138,16 @@ function raidMessage(r) {
   }
   const absent = r.signups.filter((s) => s.status === 'absent');
   if (absent.length) embed.addFields({ name: `Absent (${absent.length})`, value: trimList(absent.map((s) => s.full_name), 500), inline: false });
+  // loot rules, and for soft reserve raids what's been reserved
+  if (r.loot) {
+    const lines = r.loot.rules.map((x) => `• ${x}`);
+    if (r.loot.mode === 'softres' && r.loot.reserves.length) {
+      const byItem = new Map();
+      for (const x of r.loot.reserves) { const k = x.item_name || `Item ${x.item_id}`; byItem.set(k, [...(byItem.get(k) || []), x.name]); }
+      lines.push('', `**Reserved (${r.loot.reserves.length})**`, ...[...byItem].slice(0, 12).map(([item, who]) => `${item}: ${who.join(', ')}`), ...(byItem.size > 12 ? [`…and ${byItem.size - 12} more items on the site`] : []));
+    }
+    embed.addFields({ name: `Loot: ${r.loot.label}`, value: lines.join('\n').slice(0, 1020), inline: false });
+  }
   if (embed.data.fields.length > 24) embed.spliceFields(23, embed.data.fields.length - 23, { name: '\u200b', value: 'More on the site.', inline: false });
   embed.addFields({ name: '\u200b', value: `DPS ${r.summary.roles.melee + r.summary.roles.ranged}/${r.target_dps} · Rostered ${r.summary.counts.roster}/${r.size * T}${T > 1 ? ` across ${T} teams` : ''}`, inline: false });
 
@@ -149,6 +159,9 @@ function raidMessage(r) {
     new ButtonBuilder().setCustomId(`su:${r.id}:absent`).setLabel('Absent').setEmoji(btnIc('st_absent', '❌')).setStyle(ButtonStyle.Danger).setDisabled(disabled),
   );
   const rows = [row];
+  if (r.loot?.mode === 'softres') {
+    rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`sr:${r.id}`).setLabel(r.loot.sr_open ? 'Soft reserve' : 'Soft reserves closed').setEmoji('📌').setStyle(ButtonStyle.Primary).setDisabled(!r.loot.sr_open)));
+  }
   if (SITE_URL) {
     rows.push(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setLabel('Open roster').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/raids/${r.id}`),
@@ -828,6 +841,47 @@ async function onNotifyButton(i) {
   const text = { yes: "🔔 Done. I'll DM you when the next one opens. Turn it off any time on your profile on the website.", later: 'OK, not now.', never: "OK, I won't ask again. You can still turn notifications on from your profile." }[choice];
   return i.update({ content: text, components: [] });
 }
+// ---------- soft reserves ----------
+// "Soft reserve" on a raid post: pick a boss, then items from its loot (reserves from other bosses are kept until
+// the limit, oldest dropped first); "Clear" removes them all.
+async function onSoftRes(i) {
+  const [kind, raidId, bossIdx] = i.customId.split(':');
+  let d;
+  try { d = await api('GET', `/softres/${raidId}?discord_id=${i.user.id}`); } catch (e) { return i.reply(eph(`⚠️ ${e.message}`)); }
+  if (!d.signed_up) return i.reply(eph('Sign up for the raid first, then pick your soft reserves.'));
+  if (!d.open) return i.reply(eph('Soft reserves are closed for this raid.'));
+  const nameOf = new Map(d.bosses.flatMap((b) => b.items.map((it) => [it.id, it.name])));
+  const view = (mine, note = '') => {
+    const rows = [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`srb:${raidId}`).setPlaceholder('Pick a boss')
+      .addOptions(d.bosses.slice(0, 25).map((b, k) => ({ label: b.name.slice(0, 100), value: String(k), description: `${b.items.length} items` }))))];
+    rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`src:${raidId}`).setLabel('Clear my reserves').setStyle(ButtonStyle.Secondary).setDisabled(!mine.length)));
+    const list = mine.length ? mine.map((id) => `• ${nameOf.get(id) || `Item ${id}`}`).join('\n') : '_None yet._';
+    return { content: `📌 **Soft reserves for ${d.raid_title}** as **${d.character}** (${mine.length}/${d.count})\n${list}${note ? `\n\n${note}` : ''}`, components: rows };
+  };
+  const save = async (items) => { const r = await api('PUT', '/softres', { discord_id: i.user.id, raid_id: Number(raidId), items }); sync(i.client); return r.items; };
+  try {
+    if (kind === 'sr') return i.reply(eph(undefined, view(d.mine)));
+    if (kind === 'src') return i.update(view(await save([]), 'Cleared.'));
+    if (kind === 'srb') {
+      const b = d.bosses[Number(i.values[0])];
+      if (!b) return i.update(view(d.mine));
+      const select = new StringSelectMenuBuilder().setCustomId(`sri:${raidId}:${i.values[0]}`).setPlaceholder(`Reserve from ${b.name}`.slice(0, 150))
+        .setMinValues(0).setMaxValues(Math.min(d.count, b.items.length, 25))
+        .addOptions(b.items.slice(0, 25).map((it) => ({ label: it.name.slice(0, 100), value: String(it.id), default: d.mine.includes(it.id) })));
+      return i.update({ content: `📌 Pick up to ${d.count} from **${b.name}** (your reserves from other bosses stay, up to ${d.count} in all):`, components: [new ActionRowBuilder().addComponents(select)] });
+    }
+    if (kind === 'sri') {
+      const b = d.bosses[Number(bossIdx)];
+      const here = new Set(b ? b.items.map((x) => x.id) : []);
+      const picked = i.values.map(Number);
+      // keep reserves from other bosses, newest picks first, up to the limit
+      const others = d.mine.filter((id) => !here.has(id));
+      const items = [...picked, ...others].slice(0, d.count);
+      return i.update(view(await save(items), items.length < picked.length + others.length ? `Only ${d.count} allowed: the oldest were dropped.` : 'Saved.'));
+    }
+  } catch (e) { return (i.deferred || i.replied ? i.followUp(eph(`⚠️ ${e.message}`)) : i.reply(eph(`⚠️ ${e.message}`))).catch(() => {}); }
+}
+
 // a reminder's buttons
 async function onReminderButton(i) {
   const [, status, raidId] = i.customId.split(':');
@@ -983,6 +1037,8 @@ function createBot(cfg = {}) {
       if (i.isButton() && i.customId.startsWith('wm:')) return onMainButton(i);
       if (i.isButton() && i.customId.startsWith('rn:')) return onNotifyButton(i);
       if (i.isButton() && i.customId.startsWith('rm:')) return onReminderButton(i);
+      if (i.isButton() && (i.customId.startsWith('sr:') || i.customId.startsWith('src:'))) return onSoftRes(i);
+      if (i.isStringSelectMenu() && (i.customId.startsWith('srb:') || i.customId.startsWith('sri:'))) return onSoftRes(i);
       if (i.isStringSelectMenu() && (i.customId.startsWith('rq:') || i.customId === 'rs:pick')) return onRecipeSelect(i);
       if (i.isModalSubmit() && i.customId.startsWith('rm:')) return onRequestModal(i);
       if (i.isButton() && i.customId.startsWith('su:')) {
@@ -1084,4 +1140,4 @@ function startFromEnv() {
 if (require.main === module) startFromEnv();
 // for tests: point the sync loop at a site without logging in to Discord
 function configure(cfg) { BOT_API_TOKEN = cfg.apiToken; API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, ''); }
-module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton, _setupGuild: setupGuild, _onSearch: onSearch, _onRecipeSelect: onRecipeSelect, _onRequestModal: onRequestModal, _onRecipeChannelMessage: onRecipeChannelMessage, _recipeCard: recipeCard, _onDirectMessage: onDirectMessage, _onMainButton: onMainButton, _greet: greet, _onNotifyButton: onNotifyButton, _sendRaidNotifications: sendRaidNotifications, _notifyOffer: notifyOffer };
+module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton, _setupGuild: setupGuild, _onSearch: onSearch, _onRecipeSelect: onRecipeSelect, _onRequestModal: onRequestModal, _onRecipeChannelMessage: onRecipeChannelMessage, _recipeCard: recipeCard, _raidMessage: raidMessage, _onSoftRes: onSoftRes, _onDirectMessage: onDirectMessage, _onMainButton: onMainButton, _greet: greet, _onNotifyButton: onNotifyButton, _sendRaidNotifications: sendRaidNotifications, _notifyOffer: notifyOffer };

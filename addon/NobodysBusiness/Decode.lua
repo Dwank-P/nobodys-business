@@ -186,6 +186,16 @@ local function parse(payload)
 		-- upcoming raids, for the in-game calendar
 		d.upcoming = {}
 		for i = 1, r.uint() do d.upcoming[i] = { id = r.uint(), title = ref(), instance = ref(), starts = r.uint(), minutes = r.uint() } end
+		-- loot rules, soft reserves and the council
+		d.lootMode = ({ [0] = "dkp", "roll", "softres", "council" })[r.byte()] or "roll"
+		d.srCount = r.uint()
+		d.reserves = {} -- item id -> { player, ... }
+		for _ = 1, r.uint() do
+			local p, item = d.players[r.uint() + 1], r.uint()
+			if p then d.reserves[item] = d.reserves[item] or {}; table.insert(d.reserves[item], p); p.reserves = p.reserves or {}; table.insert(p.reserves, item) end
+		end
+		d.council = {}
+		for _ = 1, r.uint() do addName(d.council, ref()) end
 	else
 		d.simsOpen, d.simsAll = true, true -- older strings carried everyone's results
 	end
@@ -417,8 +427,8 @@ local function writer()
 	return w
 end
 
-local KIND = { award = 0, spend = 1, adjust = 2, reversal = 3 }
-local REASON = { on_time = 0, boss = 1, raid_end = 2, interval = 3, standby = 4, zero_sum = 5, item = 6, manual = 7 }
+local KIND = { award = 0, spend = 1, adjust = 2, reversal = 3, loot = 4 }
+local REASON = { on_time = 0, boss = 1, raid_end = 2, interval = 3, standby = 4, zero_sum = 5, item = 6, manual = 7, roll = 8, softres = 9, council = 10 }
 
 -- events: { uid (12 hex), kind, reason, amount, at, item, boss, note, reverts, names = {} } -> "!NBL1!..."
 -- att (optional): { started = t, list = { { name, first, last, mins, standby } } } → version 2
@@ -525,8 +535,8 @@ ns.unpackPrivate = function(text, LibDeflate)
 end
 
 -- reading a log string (events synced from another manager)
-local KIND_NAME = { [0] = "award", "spend", "adjust", "reversal" }
-local REASON_NAME = { [0] = "on_time", "boss", "raid_end", "interval", "standby", "zero_sum", "item", "manual" }
+local KIND_NAME = { [0] = "award", "spend", "adjust", "reversal", "loot" }
+local REASON_NAME = { [0] = "on_time", "boss", "raid_end", "interval", "standby", "zero_sum", "item", "manual", "roll", "softres", "council" }
 function ns.DecodeLog(text, LibDeflate)
 	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
 	local at = (text or ""):find("!NBL1!", 1, true)

@@ -13,5 +13,7 @@ Decode.lua
 Core.lua
 Sync.lua
 Dkp.lua
+Loot.lua
 UI.lua
 UIDkp.lua
+UILoot.lua

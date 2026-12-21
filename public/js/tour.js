@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 12;
+export const TOUR_VERSION = 13;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -63,6 +63,8 @@ const STEPS = [
     body: "On a raid's Roster tab, <b>Suggest roster</b> builds the teams for you: signed-up players first, then by attendance, with people benched recently moving up so the bench rotates. It covers class buffs where it can and shows why each benched player sits out. Nothing changes until you press Use this roster." },
   { v: 12, role: 'raid_leader', target: nav('/members'), title: 'Member history and notes',
     body: "Click a member's name on Members for their page: attendance, points, and a timeline of raids, no-shows, bench, loot and rank changes. Officers can keep private notes there; the member never sees them." },
+  { v: 13, target: nav('/raids'), title: 'Loot rules',
+    body: "Each raid shows its loot rules: rolls (main spec over off spec), soft reserve then rolls, loot council, or DKP. For soft reserve raids, choose your reserves on the raid page or with the <b>Soft reserve</b> button on the Discord post. In game, the addon gives you a loot window to roll, or to say need or greed for the council." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

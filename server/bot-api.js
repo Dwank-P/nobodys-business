@@ -2,7 +2,7 @@
 // Internal API used by the Discord bot container. Authenticated with BOT_API_TOKEN.
 const crypto = require('node:crypto');
 const express = require('express');
-const { all, get, run, tx, getSettings, setSetting, audit, raidChannel } = require('./db');
+const { all, get, run, tx, getSettings, setSetting, audit, raidChannel, bumpRaid } = require('./db');
 const svc = require('./service');
 const DEFAULT_WELCOME = 'Welcome to the {server} server, {name}!';
 const armory = require('./armory');
@@ -250,6 +250,39 @@ router.post('/signup', (req, res) => {
   res.json({ ok: true, character: mine ? mine.full_name : null, spec: mine?.spec_name, status: mine?.status, raid_title: raid.title, notify_offer: offer });
 });
 
+// soft reserves from Discord: what's on offer and what I've reserved; then saving my picks
+router.get('/softres/:raidId', (req, res) => {
+  const raid = get('SELECT * FROM raids WHERE id = ?', int(req.params.raidId));
+  if (!raid) throw new HttpError(404, 'Raid not found.');
+  const L = require('./loot');
+  if (L.modeFor(raid) !== 'softres') throw new HttpError(400, "This raid doesn't use soft reserves.");
+  const u = svc.userForDiscord(String(req.query.discord_id || ''));
+  const s = u && get("SELECT s.character_id, c.name, c.surname FROM signups s JOIN characters c ON c.id = s.character_id WHERE s.raid_id = ? AND s.user_id = ? AND s.status != 'absent'", raid.id, u.id);
+  const mine = s ? all('SELECT item_id FROM soft_reserves WHERE raid_id = ? AND character_id = ?', raid.id, s.character_id).map((r) => r.item_id) : [];
+  const bosses = [];
+  for (const it of L.raidLoot(raid)) {
+    let b = bosses.find((x) => x.name === (it.boss || 'Other'));
+    if (!b) { b = { name: it.boss || 'Other', items: [] }; bosses.push(b); }
+    b.items.push({ id: it.id, name: it.name });
+  }
+  // Discord menus hold 25 options: bosses with more loot come in parts
+  const parts = [];
+  for (const b of bosses) {
+    const n = Math.ceil(b.items.length / 25);
+    for (let k = 0; k < n; k++) parts.push({ name: n > 1 ? `${b.name} (${k + 1}/${n})` : b.name, items: b.items.slice(k * 25, (k + 1) * 25) });
+  }
+  res.json({ raid_title: raid.title, open: L.srOpen(raid), count: L.srCountFor(raid), signed_up: !!s, character: s ? `${s.name}${s.surname ? ` ${s.surname}` : ''}` : null, mine, bosses: parts.slice(0, 25) });
+});
+router.put('/softres', (req, res) => {
+  const raid = get('SELECT * FROM raids WHERE id = ?', int(req.body.raid_id));
+  const u = svc.userForDiscord(String(req.body.discord_id));
+  if (!raid || !u) throw new HttpError(400, 'Sign up for the raid first.');
+  const s = get("SELECT character_id FROM signups WHERE raid_id = ? AND user_id = ? AND status != 'absent'", raid.id, u.id);
+  if (!s) throw new HttpError(400, 'Sign up for the raid first.');
+  const ids = require('./loot').setReserves(raid, s.character_id, req.body.items);
+  bumpRaid(raid.id);
+  res.json({ items: ids });
+});
 // a reminder's buttons: running late / can't make it
 router.post('/reminder-answer', (req, res) => {
   const u = svc.userForDiscord(String(req.body.discord_id));

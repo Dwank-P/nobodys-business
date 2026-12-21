@@ -31,6 +31,8 @@ local function popup(name, title, w, h)
 	f:Hide()
 	return f
 end
+ns.uiPopup = function(...) return popup(...) end
+ns.coloredName = colored
 local function input(parent, width, numeric)
 	local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
 	e:SetSize(width, 22); e:SetAutoFocus(false)
@@ -147,19 +149,23 @@ function ns.BuildDkp(parent)
 
 	local auc = U.card(left); auc:SetPoint("TOPLEFT", ses, "BOTTOMLEFT", 0, -8); auc:SetPoint("BOTTOMRIGHT")
 	local at = U.text(auc, "GameFontNormal"); at:SetPoint("TOPLEFT", 10, -9); at:SetText("Auction"); at:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+	v.aucTitle = at
 	v.item = input(auc, 200); v.item:SetPoint("TOPLEFT", 14, -30)
 	v.item.hint = U.text(v.item, "GameFontDisable"); v.item.hint:SetPoint("LEFT", 2, 0); v.item.hint:SetText("Shift-click an item here")
 	v.item:SetScript("OnTextChanged", function(self) self.hint:SetShown(self:GetText() == "") end)
 	v.go = U.button(auc, "Auction", "primary", 90); v.go:SetPoint("LEFT", v.item, "RIGHT", 8, 0)
-	v.go:SetScript("OnClick", function() ns.AuctionStart(v.item:GetText()); v.item:SetText(""); v.item:ClearFocus() end)
+	v.go:SetScript("OnClick", function()
+		if ns.data and ns.LootMode() ~= "dkp" then ns.LootStart(v.item:GetText()) else ns.AuctionStart(v.item:GetText()) end
+		v.item:SetText(""); v.item:ClearFocus()
+	end)
 	v.aucIcon = auc:CreateTexture(nil, "ARTWORK"); v.aucIcon:SetSize(30, 30); v.aucIcon:SetPoint("TOPLEFT", 10, -60)
 	v.aucName = U.text(auc, "GameFontHighlight"); v.aucName:SetPoint("TOPLEFT", v.aucIcon, "TOPRIGHT", 8, 0); v.aucName:SetPoint("RIGHT", -10, 0); v.aucName:SetWordWrap(false)
 	v.aucInfo = U.text(auc, "GameFontDisableSmall"); v.aucInfo:SetPoint("TOPLEFT", v.aucName, "BOTTOMLEFT", 0, -3)
 	v.bidRows = {}
 	v.closeBtn = U.button(auc, "Close now", "normal", 90); v.closeBtn:SetPoint("BOTTOMLEFT", 10, 10)
-	v.closeBtn:SetScript("OnClick", function() ns.AuctionClose() end)
+	v.closeBtn:SetScript("OnClick", function() if ns.data and ns.LootMode() ~= "dkp" then ns.LootClose() else ns.AuctionClose() end end)
 	v.cancelBtn = U.button(auc, "Cancel", "normal", 70); v.cancelBtn:SetPoint("LEFT", v.closeBtn, "RIGHT", 6, 0)
-	v.cancelBtn:SetScript("OnClick", function() ns.AuctionCancel() end)
+	v.cancelBtn:SetScript("OnClick", function() if ns.data and ns.LootMode() ~= "dkp" then ns.LootCancel() else ns.AuctionCancel() end end)
 	v.undoWin = U.button(auc, "Undo award", "normal", 96); v.undoWin:SetPoint("LEFT", v.cancelBtn, "RIGHT", 6, 0)
 	v.undoWin:SetScript("OnClick", function() local a = ns.auction(); if a and a.event then ns.DkpUndo(a.event); a.event = nil; v:Refresh() end end)
 
@@ -193,6 +199,57 @@ function ns.BuildDkp(parent)
 		return r
 	end
 
+	local function bidRow(i)
+		local r = v.bidRows[i]
+		if not r then
+			r = CreateFrame("Button", nil, auc); r:SetHeight(18)
+			r.l = U.text(r, "GameFontHighlightSmall"); r.l:SetPoint("LEFT", 4, 0); r.l:SetPoint("RIGHT", -80, 0); r.l:SetWordWrap(false)
+			r.r = U.text(r, "GameFontHighlightSmall", "RIGHT"); r.r:SetPoint("RIGHT", -4, 0)
+			local hl = U.fill(r, "HIGHLIGHT", 1, 1, 1, 0.06); hl:SetAllPoints()
+			v.bidRows[i] = r
+		end
+		r:ClearAllPoints(); r:SetPoint("TOPLEFT", 10, -96 - (i - 1) * 18); r:SetPoint("RIGHT", auc, "RIGHT", -10, 0)
+		return r
+	end
+	-- rolls, soft reserve or council: who rolled or answered, best first; shift-click to give it to someone
+	function v:RefreshLoot(runner)
+		local mode = ns.LootMode()
+		self.aucTitle:SetText("Loot · " .. (ns.LOOT_LABEL[mode] or mode))
+		self.go.label:SetText("Hand out")
+		local c = ns.lootSession()
+		if not c or not c.master then
+			self.aucIcon:Hide(); self.aucName:SetText("")
+			self.aucInfo:SetText(runner and ({ roll = "Shift-click an item into the box, then Hand out. Raiders roll: /roll for main spec, /roll 99 for off spec.",
+				softres = "Shift-click an item into the box, then Hand out. Reserved items go to whoever reserved them (they roll if several did); the rest are rolled for.",
+				council = "Shift-click an item into the box, then Hand out. Raiders say need, greed or pass; the council votes and you award it." })[mode] or ""
+				or "The raid leader hands out loot. You'll get a loot window when an item is up.")
+			for _, b in ipairs({ self.closeBtn, self.cancelBtn, self.undoWin }) do b:Hide() end
+			return
+		end
+		local name, _, quality, _, _, _, _, _, _, icon = GetItemInfo(c.item)
+		self.aucIcon:SetTexture(icon or (GetItemIcon and GetItemIcon(c.item))); self.aucIcon:Show()
+		local qr, qg, qb = 1, 1, 1
+		if quality and GetItemQualityColor then qr, qg, qb = GetItemQualityColor(quality) end
+		self.aucName:SetText(name or ("Item " .. c.item)); self.aucName:SetTextColor(qr, qg, qb)
+		local left = math.max(0, math.ceil(c.ends - GetTime()))
+		self.aucInfo:SetText(c.closed and (c.winner and string.format("%s won it", colored(c.winner)) or "Closed, nobody got it")
+			or c.answersClosed and "Answers closed: shift-click the player the council picks"
+			or string.format("%ds left%s", left, c.restricted and (" · reserved by " .. table.concat(c.reservedList, ", ")) or ""))
+		for i, cand in ipairs(ns.LootCandidates()) do
+			if i > 6 then break end
+			local r = bidRow(i)
+			local up = ns.UpgradeText(c.item, cand.name, true)
+			r.l:SetText(colored(cand.name) .. (up and ("  " .. up) or ""))
+			if c.mode == "council" then r.r:SetText(string.format("%s · %d vote%s", cand.choice == "ms" and "need" or "greed", cand.votes, cand.votes == 1 and "" or "s"))
+			else r.r:SetText(string.format("%s %d", cand.ms and (c.restricted and "SR" or "MS") or "OS", cand.roll)) end
+			r:SetScript("OnClick", function() if not c.closed and IsShiftKeyDown() then ns.LootAward(cand.name, c.mode == "council" and "council" or string.format("%s %d", cand.ms and "MS" or "OS", cand.roll or 0)) end end)
+			U.tip(r, cand.name, "Shift-click to give it to this player now.")
+			r:Show()
+		end
+		self.closeBtn.label:SetText(c.mode == "council" and "Stop answers" or "Close now")
+		self.closeBtn:SetShown(not c.closed and not c.answersClosed); self.cancelBtn:SetShown(not c.closed); self.undoWin:Hide()
+	end
+
 	function v:Tick()
 		self.status:SetText(ns.DkpSessionText())
 		local a = ns.auction()
@@ -203,13 +260,17 @@ function ns.BuildDkp(parent)
 		local k = ns.data and ns.data.dkp
 		local manager = k and ns.IsDkpManager()
 		local runner = ns.data and ns.CanRunRaid()
+		local lm = ns.data and ns.LootMode() or "dkp"
+		local lootRunner = ns.data and lm ~= "dkp" and ns.CanRunLoot()
 		for _, r in ipairs(self.rows) do r:Hide() end
 		for _, r in ipairs(self.bidRows) do r:Hide() end
 		-- only managers run points and auctions; with DKP off the raid leader runs attendance
-		for _, b in ipairs({ self.award, self.standby, self.go }) do b:SetEnabled(manager and true or false) end
+		for _, b in ipairs({ self.award, self.standby }) do b:SetEnabled(manager and true or false) end
+		self.go:SetEnabled(((lm == "dkp" and manager) or lootRunner) and true or false)
 		self.start:SetEnabled(runner and true or false)
-		self.upload:SetEnabled((manager or runner) and true or false)
-		self.item:SetEnabled(manager and true or false)
+		self.upload:SetEnabled((manager or runner or lootRunner) and true or false)
+		self.item:SetEnabled(((lm == "dkp" and manager) or lootRunner) and true or false)
+		if lm == "dkp" then self.aucTitle:SetText("Auction"); self.go.label:SetText("Auction") end
 		if not k then
 			local s = ns.db.dkp and ns.db.dkp.session or {}
 			self.start.label:SetText(s.active and "End raid" or "Start raid")
@@ -217,6 +278,23 @@ function ns.BuildDkp(parent)
 			self.upload.label:SetText(att and ("Upload (" .. #att.list .. ")") or "Upload")
 			self.status:SetText(not ns.data and "Import a raid from the site first." or s.active and ns.DkpSessionText() or (runner and "DKP is off for this raid. Start the raid to record attendance." or "DKP is off. The raid leader records attendance."))
 			self.rightTitle:SetText("Standings"); self.mine:SetText(""); self.empty:SetText(""); self.empty:Show()
+			if ns.data and lm ~= "dkp" then
+				self:RefreshLoot(lootRunner)
+				-- the log still shows loot handed out
+				local n = 0
+				for i = #(ns.db.dkp and ns.db.dkp.log or {}), 1, -1 do
+					local e = ns.db.dkp.log[i]
+					if e.kind == "loot" then
+						n = n + 1; if n > 12 then break end
+						local r = row(n)
+						r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -(n - 1) * 20); r:SetPoint("RIGHT", self.scroll.child, "RIGHT", 0, 0)
+						r.left:SetText(ns.DkpDescribe(e)); r.right:SetText(""); r.undo:Hide(); r:Show()
+					end
+				end
+				self.rightTitle:SetText(n > 0 and "Loot handed out" or "Standings"); self.empty:SetShown(n == 0)
+				self.scroll.child:SetHeight(n * 20)
+				return
+			end
 			self.aucName:SetText(""); self.aucInfo:SetText(""); self.aucIcon:Hide()
 			for _, b in ipairs({ self.closeBtn, self.cancelBtn, self.undoWin }) do b:Hide() end
 			return
@@ -230,9 +308,11 @@ function ns.BuildDkp(parent)
 		self:Tick()
 		if not manager then self.status:SetText("DKP managers run the raid's points and auctions. You'll get a bid window when an item is up.") end
 
-		-- auction
+		-- auction (DKP raids), or rolls / soft reserve / council
 		local a = ns.auction()
-		if a then
+		if lm ~= "dkp" then
+			self:RefreshLoot(lootRunner)
+		elseif a then
 			local name, _, quality, _, _, _, _, _, _, icon = GetItemInfo(a.item)
 			self.aucIcon:SetTexture(icon or (GetItemIcon and GetItemIcon(a.item))); self.aucIcon:Show()
 			local qr, qg, qb = 1, 1, 1

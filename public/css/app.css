@@ -714,3 +714,10 @@ input[type=color] { padding: 2px; height: 38px; }
 .tl-ic { width: 18px; flex: none; }
 .note-item { border-left: 3px solid var(--amber); padding: 4px 0 4px 10px; }
 .tabs.sm a { padding: 4px 8px; font-size: 13px; }
+
+/* loot */
+.sr-mine { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.sr-list { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.sr-pick { max-height: 420px; overflow: auto; columns: 2 260px; }
+.sr-boss { break-inside: avoid; }
+.q3 { color: #4a9eff; } .q4 { color: #b06eff; } .q5 { color: #ff9a3c; }
