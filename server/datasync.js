@@ -79,10 +79,29 @@ async function syncGameData({ force = false } = {}) {
   return state.game;
 }
 
+// Bosses known to be in a raid that the WoWSims data doesn't have yet (no loot recorded), in encounter order:
+// each goes after the boss named before it. They link to WoWSims by name once it has them.
+const KNOWN_BOSSES = {
+  'Barrow Deeps': ["Del'lynar Songwood", 'Sonya Darkhallow'],
+};
+
 // Link our bosses to game NPCs by name, and add bosses that are new in the data
 function linkBosses() {
   const ignored = new Set(JSON.parse(getSettings().boss_ignored_npcs || '[]'));
+  const ignoredNames = new Set(JSON.parse(getSettings().boss_ignored_names || '[]'));
   const added = [];
+  for (const [instName, names] of Object.entries(KNOWN_BOSSES)) {
+    const inst = get('SELECT * FROM instances WHERE name = ?', instName);
+    if (!inst) continue;
+    for (const name of names) {
+      const have = all('SELECT name FROM bosses WHERE instance_id = ?', inst.id);
+      if (have.some((b) => norm(b.name) === norm(name)) || ignoredNames.has(`${inst.id}:${name.toLowerCase()}`)) continue;
+      const sort = (get('SELECT MAX(sort) m FROM bosses WHERE instance_id = ?', inst.id)?.m ?? -1) + 1;
+      run('INSERT INTO bosses (instance_id, name, sort) VALUES (?,?,?)', inst.id, name, sort);
+      audit(null, 'boss.added', `${name} (${inst.name}, known boss with no loot data yet)`);
+      added.push(name);
+    }
+  }
   for (const inst of all('SELECT * FROM instances WHERE zone_id IS NOT NULL')) {
     const npcs = all(`SELECT d.npc_id, COUNT(*) n, n2.name FROM item_drops d JOIN wow_npcs n2 ON n2.id = d.npc_id
       WHERE d.zone_id = ? AND d.npc_id != 0 GROUP BY d.npc_id HAVING n >= ? ORDER BY n DESC`, inst.zone_id, MIN_BOSS_DROPS);
@@ -262,6 +281,7 @@ function start() {
     if (due('game', 12) || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
     if (due('bis', 24) || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
   }, 20e3).unref();
+  try { linkBosses(); } catch (e) { console.warn('[data] bosses:', e.message); }
   // check hourly rather than wait a fixed 12 hours from start, so redeploys don't keep putting the next sync off
   setInterval(() => {
     if (process.env.DATA_SYNC === 'off') return;

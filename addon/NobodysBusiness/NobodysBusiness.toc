@@ -17,3 +17,4 @@ Loot.lua
 UI.lua
 UIDkp.lua
 UILoot.lua
+CombatLog.lua

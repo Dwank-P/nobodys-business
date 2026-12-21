@@ -444,6 +444,11 @@ router.delete('/bosses/:id', (req, res) => {
     ign.add(b.npc_id);
     setSetting('boss_ignored_npcs', JSON.stringify([...ign]));
   }
+  if (b) { // so the built-in list of known bosses doesn't add it back either
+    const ign = new Set(JSON.parse(getSettings().boss_ignored_names || '[]'));
+    ign.add(`${b.instance_id}:${b.name.toLowerCase()}`);
+    setSetting('boss_ignored_names', JSON.stringify([...ign]));
+  }
   run('DELETE FROM bosses WHERE id = ?', int(req.params.id));
   res.json({ ok: true });
 });

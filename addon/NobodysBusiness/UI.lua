@@ -619,7 +619,20 @@ function ns.BuildImport(parent)
 	local mmBtn = button(info, "", "normal", 220); mmBtn:SetPoint("TOPLEFT", modeBtn, "BOTTOMLEFT", 0, -6)
 
 	-- upcoming raids into the in-game calendar (one click each: the game needs a click to add an event)
-	local cal = text(info, "GameFontNormal"); cal:SetPoint("TOPLEFT", mmBtn, "BOTTOMLEFT", 0, -14); cal:SetText("In-game calendar"); cal:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+	-- raid combat log: switch it on by itself in raids, and warn when it's off
+	local logBtn = button(info, "", "normal", 220); logBtn:SetPoint("LEFT", mmBtn, "RIGHT", 6, 0)
+	logBtn:SetScript("OnClick", function(self)
+		local st = ns.db.combatLog or {}; ns.db.combatLog = st
+		st.auto = not st.auto; v:Refresh(); if ns.CheckCombatLog then ns.CheckCombatLog() end
+	end)
+	tip(logBtn, "Combat log in raids", "On: the combat log switches on when you enter a raid instance with a raid group (for Warcraft Logs), and off when you leave.")
+	local warnBtn = button(info, "", "normal", 220); warnBtn:SetPoint("TOPLEFT", mmBtn, "BOTTOMLEFT", 0, -6)
+	warnBtn:SetScript("OnClick", function(self)
+		local st = ns.db.combatLog or {}; ns.db.combatLog = st
+		st.warn = not (st.warn ~= false); v:Refresh(); if ns.ResetLogWarning then ns.ResetLogWarning() end
+	end)
+	tip(warnBtn, "Combat log warning", "Shows a small warning you can drag anywhere while you're in a raid group and the combat log is off. Turning this on again also puts the warning back in its first place.")
+	local cal = text(info, "GameFontNormal"); cal:SetPoint("TOPLEFT", warnBtn, "BOTTOMLEFT", 0, -14); cal:SetText("In-game calendar"); cal:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
 	v.calNote = text(info, "GameFontDisableSmall"); v.calNote:SetPoint("TOPLEFT", cal, "BOTTOMLEFT", 0, -4); v.calNote:SetPoint("RIGHT", -10, 0); v.calNote:SetWordWrap(true)
 	-- a scrolling list, so a short window doesn't push it out of the card
 	v.calScroll = scrollArea(info)
@@ -643,6 +656,9 @@ function ns.BuildImport(parent)
 		modeBtn.label:SetText(MODE_TEXT[ns.db.inviteAs] or MODE_TEXT.auto)
 		ttBtn.label:SetText(ns.db.tooltip and "Item tooltips: on" or "Item tooltips: off")
 		mmBtn.label:SetText(ns.db.minimap.hide and "Minimap button: hidden" or "Minimap button: shown")
+		local cl = ns.db.combatLog or {}
+		logBtn.label:SetText(cl.auto and "Combat log in raids: auto" or "Combat log in raids: manual")
+		warnBtn.label:SetText(cl.warn ~= false and "Warn if combat log off: on" or "Warn if combat log off: off")
 		-- calendar list
 		for _, r in ipairs(self.calRows) do r:Hide() end
 		local list = d and d.upcoming or {}
