@@ -251,7 +251,8 @@ function ns.BuildDkp(parent)
 					self.bidRows[i] = r
 				end
 				r:ClearAllPoints(); r:SetPoint("TOPLEFT", 10, -96 - (i - 1) * 18); r:SetPoint("RIGHT", auc, "RIGHT", -10, 0)
-				r.l:SetText(colored(b.name) .. (b.os and " |cff999999OS|r" or ""))
+				local up = ns.UpgradeText(a.item, b.name, true)
+				r.l:SetText(colored(b.name) .. (b.os and " |cff999999OS|r" or "") .. (up and ("  " .. up) or ""))
 				r.r:SetText(string.format("%s |cff8a8a8a(has %s)|r", a.static and "need" or fmt(b.amount), fmt(ns.DkpBalance(b.name))))
 				r:SetScript("OnClick", function() if not a.closed and IsShiftKeyDown() then ns.AuctionClose(b.name) end end)
 				U.tip(r, b.name, "Shift-click to award it to this bidder now.")
@@ -304,20 +305,38 @@ function ns.BuildDkp(parent)
 	return v
 end
 
+-- ---------- upgrades from the sims ----------
+-- "+1.4% DPS · BiS #2" for a player and item, if the data has it (you only have others' if the site lets you see them)
+function ns.UpgradeText(itemID, gameName, short)
+	if not itemID or not ns.UpgradeFor then return nil end
+	local row = ns.UpgradeFor(itemID, ns.DkpName and ns.DkpName(gameName) or gameName) or ns.UpgradeFor(itemID, gameName)
+	if not row then return nil end
+	local parts = {}
+	if row.already then parts[#parts + 1] = "|cff8a8a8aalready wearing|r"
+	elseif row.simmed then
+		local pct = row.pct or 0
+		local col = pct >= 1 and "5fcf8a" or pct > 0 and "c8d47a" or "8a8a8a"
+		parts[#parts + 1] = string.format("|cff%s%s%.1f%%%s|r", col, pct > 0 and "+" or "", pct, short and "" or (" " .. (row.metric == "tps" and "TPS" or "DPS")))
+	end
+	if row.rank then parts[#parts + 1] = "|cffe2b866BiS" .. (row.rank > 1 and (" #" .. row.rank) or "") .. "|r" end
+	return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
 -- ---------- the bid window (every raider with the addon) ----------
 local bid
 local current -- { id, from, item, ends (GetTime), min, mode, price, lead }
 local function buildBid()
 	local U = ui()
-	bid = popup("NobodysBusinessBid", "Loot up for bids", 300, 168)
+	bid = popup("NobodysBusinessBid", "Loot up for bids", 300, 184)
 	bid:SetPoint("CENTER", 0, 180)
 	bid.icon = bid:CreateTexture(nil, "ARTWORK"); bid.icon:SetSize(36, 36); bid.icon:SetPoint("TOPLEFT", 12, -34)
 	bid.name = U.text(bid, "GameFontHighlight"); bid.name:SetPoint("TOPLEFT", bid.icon, "TOPRIGHT", 8, -2); bid.name:SetPoint("RIGHT", -12, 0); bid.name:SetWordWrap(false)
 	bid.info = U.text(bid, "GameFontDisableSmall"); bid.info:SetPoint("TOPLEFT", bid.name, "BOTTOMLEFT", 0, -4); bid.info:SetPoint("RIGHT", -12, 0)
+	bid.upgrade = U.text(bid, "GameFontHighlightSmall"); bid.upgrade:SetPoint("TOPLEFT", bid.info, "BOTTOMLEFT", 0, -3); bid.upgrade:SetPoint("RIGHT", -12, 0)
 	bid.bar = CreateFrame("StatusBar", nil, bid); bid.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8"); bid.bar:SetStatusBarColor(GOLD[1], GOLD[2], GOLD[3])
-	bid.bar:SetPoint("TOPLEFT", 12, -76); bid.bar:SetPoint("RIGHT", -12, 0); bid.bar:SetHeight(4)
+	bid.bar:SetPoint("TOPLEFT", 12, -92); bid.bar:SetPoint("RIGHT", -12, 0); bid.bar:SetHeight(4)
 	U.fill(bid.bar, "BACKGROUND", 0.2, 0.2, 0.24, 1):SetAllPoints()
-	bid.amount = input(bid, 70); bid.amount:SetPoint("TOPLEFT", 16, -90)
+	bid.amount = input(bid, 70); bid.amount:SetPoint("TOPLEFT", 16, -106)
 	bid.ms = U.button(bid, "Bid", "primary", 64); bid.ms:SetPoint("LEFT", bid.amount, "RIGHT", 8, 0)
 	bid.os = U.button(bid, "Off-spec", "normal", 72); bid.os:SetPoint("LEFT", bid.ms, "RIGHT", 6, 0)
 	bid.pass = U.button(bid, "Pass", "normal", 52); bid.pass:SetPoint("LEFT", bid.os, "RIGHT", 6, 0)
@@ -347,6 +366,8 @@ function ns.RefreshBidWindow()
 	local parts = { current.mode == "static" and ("Price " .. fmt(current.price)) or ("Min " .. fmt(current.min)), "you have " .. mine }
 	if current.lead then parts[#parts + 1] = "leading " .. current.lead end
 	bid.info:SetText(table.concat(parts, " · "))
+	local up = ns.UpgradeText(current.item, UnitName("player"))
+	bid.upgrade:SetText(up and ("For you: " .. up) or (ns.data and ns.data.byItem[current.item] and "|cff8a8a8aNot simmed as an upgrade for you|r" or ""))
 end
 function ns.OnAuctionMessage(cmd, sender, a1, a2, a3, a4, a5, a6)
 	if cmd == "A" then

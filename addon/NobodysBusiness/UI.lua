@@ -412,7 +412,8 @@ function ns.BuildUpgrades(parent)
 	tip(v.mineBtn, "Only mine", "Show only items that are upgrades for your own characters.")
 
 	v.scroll = scrollArea(v)
-	v.scroll:SetPoint("TOPLEFT", left, "TOPRIGHT", 8, -30); v.scroll:SetPoint("BOTTOMRIGHT", -24, 0)
+	v.scroll:SetPoint("TOPLEFT", left, "TOPRIGHT", 8, -30); v.scroll:SetPoint("BOTTOMRIGHT", -24, 14)
+	v.note = text(v, "GameFontDisableSmall"); v.note:SetPoint("BOTTOMLEFT", left, "BOTTOMRIGHT", 16, 0)
 	v.rows = {}
 	v.empty = text(v, "GameFontDisable", "CENTER"); v.empty:SetPoint("CENTER", v.scroll, "CENTER")
 
@@ -495,7 +496,8 @@ function ns.BuildUpgrades(parent)
 		local shown = 0
 		for _, it in ipairs(d.items) do
 			local name, _, quality, icon = itemInfo(it.id)
-			local ok = (self.boss == 0 or it.boss == self.boss)
+			-- items with nobody's results I can see are left out (the site only gives you your own, unless you may see everyone's)
+			local ok = (self.boss == 0 or it.boss == self.boss) and #it.results > 0
 			if ok and self.mine then
 				ok = false
 				for _, r in ipairs(it.results) do if ns.IsMe(r.player) then ok = true; break end end
@@ -523,7 +525,12 @@ function ns.BuildUpgrades(parent)
 		end
 		self.scroll.child:SetHeight(shown * 50)
 		self.empty:SetShown(shown == 0)
-		self.empty:SetText(#d.items == 0 and "No upgrade sims in this export. On the site, press \"Prepare upgrades\" on the raid, then export again." or "Nothing matches.")
+		local any = false
+		for _, it in ipairs(d.items) do if #it.results > 0 then any = true; break end end
+		self.empty:SetText(#d.items == 0 and "No upgrade sims in this export. On the site, press \"Prepare upgrades\" on the raid, then export again."
+			or not any and "None of your upgrades yet. They come from whoever shared the raid; you can also import the raid yourself from the site."
+			or "Nothing matches.")
+		if self.note then self.note:SetText(d.simsAll and "" or "|cff8a8a8aOnly your own upgrades are shown. The site shows everyone's to raid leaders and approved members.|r") end
 	end
 	return v
 end

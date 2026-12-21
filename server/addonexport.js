@@ -11,7 +11,7 @@
 //    every 13 bits become 2 characters (91² = 8281 ≥ 8192), so 6.5 bits per character against base64's 6
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
-const { all, get, run, db } = require('./db');
+const { all, get, run, db, getSettings } = require('./db');
 const gearsim = require('./gearsim');
 
 db.exec(`CREATE TABLE IF NOT EXISTS addon_upgrades (
@@ -230,24 +230,15 @@ function buildPayload(raidId, user = null) {
   }
   // bosses
   body.uint(bosses.length); for (const [, name] of bosses) body.uint(w.ref(name));
-  // items with results, ids ascending as differences from the previous id
+  // items with results, ids ascending as differences from the previous id. The results themselves are in the sims
+  // part, which holds only what the person exporting may see.
   const ids = [...byItem.keys()].sort((a, b) => a - b);
   body.uint(ids.length);
   let prev = 0;
   for (const id of ids) {
     body.uint(id - prev); prev = id;
     body.uint(bossIndex.has(itemBoss.get(id)) ? bossIndex.get(itemBoss.get(id)) + 1 : 0);
-    body.uint(byItem.get(id).length);
   }
-  // results in item order, one column at a time (similar values sit together, so they compress far better):
-  // player; flags (bit 0 simmed, bit 1 tank metric, bit 2 already wearing); BiS rank (0 none);
-  // then for simmed ones only: % change in tenths, and the dps/tps change
-  const rows = ids.flatMap((id) => byItem.get(id));
-  for (const u of rows) body.uint(pIndex.get(u.character_id));
-  for (const u of rows) body.byte((u.metric ? 1 : 0) | (u.metric === 'tps' ? 2 : 0) | (u.already ? 4 : 0));
-  for (const u of rows) body.uint(u.bis_rank ?? 0);
-  for (const u of rows) if (u.metric) body.int(Math.round((u.pct || 0) * 10));
-  for (const u of rows) if (u.metric) body.int(Math.round(u.gain || 0));
   // DKP: rules, balances, and the addon events the site already has
   const dkp = require('./dkp');
   const cfg = dkp.config();
@@ -275,13 +266,88 @@ function buildPayload(raidId, user = null) {
     body.uint(managers.length); for (const n of managers) body.uint(w.ref(n));
     body.uint(viewers.length); for (const n of viewers) body.uint(w.ref(n));
   }
+  // who the addon trusts to share raid data (raid leaders and up, this raid's managers, DKP managers),
+  // and who may see everyone's upgrades
+  const trusted = trustedNames(raid);
+  body.uint(trusted.length); for (const n of trusted) body.uint(w.ref(n));
+  const sv = simViewerNames();
+  body.byte(sv.open ? 1 : 0);
+  body.uint(sv.names.length); for (const n of sv.names) body.uint(w.ref(n));
   // string table first, then the body
-  w.byte(3); // payload version
+  w.byte(4); // payload version
   w.uint(w.table.length); for (const s of w.table) w.str(s);
   w.parts.push(body.buffer());
   const payload = w.buffer();
   const sum = Buffer.alloc(4); sum.writeUInt32BE(adler32(payload));
-  return { payload: Buffer.concat([payload, sum]), private: privatePayload(user), counts: { players: people.length, items: ids.length, results: ups.length } };
+  const sims = simsPayload(people, ups, user);
+  return { payload: Buffer.concat([payload, sum]), private: privatePayload(user), sims: sims.buf, counts: { players: people.length, items: ids.length, results: sims.rows } };
+}
+
+// ---------- who sees whose upgrades ----------
+function simSettings() {
+  const s = getSettings();
+  let approved = [];
+  try { approved = JSON.parse(s.sims_approved || '[]').map(Number).filter(Boolean); } catch { /* none */ }
+  return { view_role: ['member', 'raid_leader', 'admin', 'owner'].includes(s.sims_view_role) ? s.sims_view_role : 'raid_leader', approved };
+}
+function canViewAllSims(user) {
+  if (!user) return true;
+  const { hasRole } = require('./auth');
+  const st = simSettings();
+  return hasRole(user, st.view_role) || st.approved.includes(user.id) || require('./loot').isCouncil(user.id);
+}
+function simViewerNames() {
+  const st = simSettings();
+  if (st.view_role === 'member') return { open: true, names: [] };
+  const dkp = require('./dkp');
+  const names = new Set(dkp.namesAtRole(st.view_role));
+  const ids = [...st.approved, ...require('./loot').councilIds()];
+  if (ids.length) {
+    for (const c of all(`SELECT name, surname FROM characters WHERE user_id IN (${ids.map(() => '?').join(',')})`, ...ids)) names.add(`${c.name}${c.surname ? ` ${c.surname}` : ''}`);
+  }
+  return { open: false, names: [...names] };
+}
+function trustedNames(raid) {
+  const dkp = require('./dkp');
+  const names = new Set([...dkp.namesAtRole('raid_leader'), ...dkp.namesAtRole(dkp.config().manage_role)]);
+  const mgrIds = all('SELECT user_id FROM raid_managers WHERE raid_id = ?', raid.id).map((r) => r.user_id);
+  if (raid.created_by) mgrIds.push(raid.created_by);
+  if (mgrIds.length) for (const c of all(`SELECT name, surname FROM characters WHERE user_id IN (${mgrIds.map(() => '?').join(',')})`, ...mgrIds)) names.add(`${c.name}${c.surname ? ` ${c.surname}` : ''}`);
+  return [...names];
+}
+
+// The sims part: upgrade results by player. Someone who may only see their own gets only their own characters'.
+// version, flag (1 = everyone's), then per player: full name; items; per item: id (difference), flags
+// (bit 0 simmed, bit 1 tank metric, bit 2 already wearing), BiS rank, then if simmed: % change in tenths, dps/tps change
+function simsPayload(people, ups, user) {
+  const viewAll = canViewAllSims(user);
+  const mineIds = user && !viewAll ? new Set(all('SELECT id FROM characters WHERE user_id = ?', user.id).map((c) => c.id)) : null;
+  const rows = ups.filter((u) => !mineIds || mineIds.has(u.character_id));
+  if (!rows.length) return { buf: null, rows: 0 };
+  const byPlayer = new Map();
+  for (const u of rows) { if (!byPlayer.has(u.character_id)) byPlayer.set(u.character_id, []); byPlayer.get(u.character_id).push(u); }
+  const nameOf = new Map(people.map((p) => [p.character_id, `${p.name}${p.surname ? ` ${p.surname}` : ''}`]));
+  const w = new Writer(); const body = new Writer(); body.strings = w.strings; body.table = w.table;
+  body.byte(viewAll ? 1 : 0);
+  body.uint(byPlayer.size);
+  for (const [cid, list] of byPlayer) {
+    body.uint(w.ref(nameOf.get(cid) || '?'));
+    list.sort((a, b) => a.item_id - b.item_id);
+    body.uint(list.length);
+    let prev = 0;
+    for (const u of list) {
+      body.uint(u.item_id - prev); prev = u.item_id;
+      body.byte((u.metric ? 1 : 0) | (u.metric === 'tps' ? 2 : 0) | (u.already ? 4 : 0));
+      body.uint(u.bis_rank ?? 0);
+      if (u.metric) { body.int(Math.round((u.pct || 0) * 10)); body.int(Math.round(u.gain || 0)); }
+    }
+  }
+  w.byte(1);
+  w.uint(w.table.length); for (const v of w.table) w.str(v);
+  w.parts.push(body.buffer());
+  const p = w.buffer();
+  const sum = Buffer.alloc(4); sum.writeUInt32BE(adler32(p));
+  return { buf: Buffer.concat([p, sum]), rows: rows.length };
 }
 
 // The private part: balances by account (every character on it, so standby and alts are found by name) and the addon
@@ -309,12 +375,13 @@ function privatePayload(user) {
   return Buffer.concat([p, sum]);
 }
 
-// "!NB1!<public>" or "!NB1!<public>\"<private>": the quote isn't one of the 91 characters, so it can't appear inside either part
+// "!NB1!<public>\"<private>\"<sims>" (trailing empty parts left off): the quote isn't one of the 91 characters, so it
+// can't appear inside a part
 function exportString(raidId, user = null) {
-  const { payload, private: priv, counts } = buildPayload(raidId, user);
+  const { payload, private: priv, sims, counts } = buildPayload(raidId, user);
   const pack = (b) => encode91(zlib.deflateRawSync(b, { level: 9, memLevel: 9 }));
   const packed = zlib.deflateRawSync(payload, { level: 9, memLevel: 9 });
-  const text = PREFIX + encode91(packed) + (priv ? `"${pack(priv)}` : '');
+  const text = PREFIX + encode91(packed) + (priv || sims ? `"${priv ? pack(priv) : ''}` : '') + (sims ? `"${pack(sims)}` : '');
   return { text, bytes: payload.length, compressed: packed.length, length: text.length, base64_length: Math.ceil(packed.length / 3) * 4, ...counts };
 }
 
@@ -367,4 +434,4 @@ function decodeString(text) {
   return raw.subarray(0, -4);
 }
 
-module.exports = { prepare, status, exportString, decodeString, decodeLog, encode91, decode91, ALPHABET, PREFIX, LOG_PREFIX, adler32, raidItems };
+module.exports = { canViewAllSims, simSettings, prepare, status, exportString, decodeString, decodeLog, encode91, decode91, ALPHABET, PREFIX, LOG_PREFIX, adler32, raidItems };

@@ -222,7 +222,8 @@ router.get('/meta', (req, res) => {
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
     settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
-      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks },
+      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks,
+      ...(hasRole(req.user, 'admin') ? { sims_view_role: s.sims_view_role || 'raid_leader', sims_approved: JSON.parse(s.sims_approved || '[]'), loot_council: JSON.parse(s.loot_council || '[]') } : {}) },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
@@ -1315,7 +1316,13 @@ router.put('/settings', requireRole('admin'), (req, res) => {
   const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id',
     'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
     'backup_enabled', 'backup_hour', 'backup_keep',
-    'attendance_late_min', 'attendance_left_min', 'attendance_weeks'];
+    'attendance_late_min', 'attendance_left_min', 'attendance_weeks', 'sims_view_role'];
+  // member lists (JSON arrays of user ids): approved to see everyone's upgrades, and the loot council
+  for (const k of ['sims_approved', 'loot_council']) if (req.body[k] !== undefined) {
+    const ids = (Array.isArray(req.body[k]) ? req.body[k] : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
+    setSetting(k, JSON.stringify([...new Set(ids)]));
+  }
+  if (req.body.sims_view_role !== undefined && !['member', 'raid_leader', 'admin'].includes(req.body.sims_view_role)) throw new HttpError(400, 'Pick who can see everyone\'s upgrades.');
   if (req.body.recipe_channel_id !== undefined) setSetting('recipe_howto_message_id', ''); // the bot posts its how-to in the new channel
   const restartBot = req.body.welcome_enabled !== undefined && String(req.body.welcome_enabled) !== (getSettings().welcome_enabled || '');
   for (const k of allowed) if (req.body[k] !== undefined) {

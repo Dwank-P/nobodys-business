@@ -91,7 +91,7 @@ local function bit(flags, b) return floor(flags / b) % 2 == 1 end
 local function parse(payload)
 	local r = reader(payload)
 	local version = r.byte()
-	if version ~= 1 and version ~= 3 then error("This export is from a different version of the site. Update the addon and the site.", 0) end
+	if version ~= 1 and version ~= 3 and version ~= 4 then error("This export is from a different version of the site. Update the addon and the site.", 0) end
 	local strings = {}
 	for i = 1, r.uint() do strings[i] = r.str() end
 	local function ref() return strings[r.uint() + 1] or "" end
@@ -130,11 +130,13 @@ local function parse(payload)
 	for i = 1, r.uint() do
 		id = id + r.uint()
 		local boss = r.uint()
-		counts[i] = r.uint()
+		counts[i] = version < 4 and r.uint() or 0 -- version 4: results come in the sims part
 		d.items[i] = { id = id, boss = boss > 0 and boss or nil, bossName = boss > 0 and d.bosses[boss] or nil, results = {} }
 		d.byItem[id] = d.items[i]
 	end
-	-- results: column by column, in item order
+	d.byFull = {}
+	for _, p in ipairs(d.players) do d.byFull[p.full:lower()] = p end
+	-- results (versions 1 and 3): column by column, in item order
 	local rows = {}
 	for i, it in ipairs(d.items) do
 		for _ = 1, counts[i] do
@@ -161,8 +163,89 @@ local function parse(payload)
 		end)
 	end
 	if version >= 3 then d.dkp = ns.ParseDkp(r, ref) end
+	if version >= 4 then
+		-- who may share raid data, and who sees everyone's upgrades
+		-- keyed by full name and by first name (the in-game name, unique on the realm)
+		local function addName(set, full)
+			set[full:lower():gsub("[%s%-]", "")] = true
+			local first = full:match("^[^%s%-]+")
+			if first then set[first:lower()] = true end
+		end
+		d.trusted = {}
+		for _ = 1, r.uint() do addName(d.trusted, ref()) end
+		d.simsOpen = r.byte() == 1
+		d.simViewers = {}
+		for _ = 1, r.uint() do addName(d.simViewers, ref()) end
+	else
+		d.simsOpen, d.simsAll = true, true -- older strings carried everyone's results
+	end
 	if r.left() ~= 0 then error("Unexpected data at the end of the string.", 0) end
 	return d
+end
+
+-- ---------- the sims part: upgrade results by player ----------
+function ns.ParseSims(payload)
+	local r = reader(payload)
+	if r.byte() ~= 1 then error("version", 0) end
+	local strings = {}
+	for i = 1, r.uint() do strings[i] = r.str() end
+	local function ref() return strings[r.uint() + 1] or "" end
+	local out = { all = r.byte() == 1, players = {} }
+	for _ = 1, r.uint() do
+		local pl = { name = ref(), rows = {} }
+		local id = 0
+		for k = 1, r.uint() do
+			id = id + r.uint()
+			local f = r.byte()
+			local row = { item = id, simmed = bit(f, 1), tank = bit(f, 2), already = bit(f, 4) }
+			local rank = r.uint(); row.rank = rank > 0 and rank or nil
+			row.metric = row.simmed and (row.tank and "tps" or "dps") or nil
+			if row.simmed then row.pct = r.int() / 10; row.gain = r.int() end
+			pl.rows[k] = row
+		end
+		out.players[#out.players + 1] = pl
+	end
+	if r.left() ~= 0 then error("Unexpected data at the end of the sims.", 0) end
+	return out
+end
+-- puts results into the raid data (replacing any for the same players); returns how many players were added
+function ns.ApplySims(d, sims)
+	if not d or not sims then return 0 end
+	local n = 0
+	for _, pl in ipairs(sims.players) do
+		local p = d.byFull and d.byFull[pl.name:lower()]
+		if p then
+			n = n + 1
+			for _, it in ipairs(d.items) do
+				for i = #it.results, 1, -1 do if it.results[i].player == p then table.remove(it.results, i) end end
+			end
+			for _, row in ipairs(pl.rows) do
+				local it = d.byItem[row.item]
+				if it then
+					it.results[#it.results + 1] = { player = p, simmed = row.simmed, tank = row.tank, already = row.already, rank = row.rank, metric = row.metric, pct = row.pct, gain = row.gain }
+				end
+			end
+		end
+	end
+	if sims.all then d.simsAll = true end
+	for _, it in ipairs(d.items) do
+		table.sort(it.results, function(a, b)
+			local pa, pb = a.pct or -1e9, b.pct or -1e9
+			if pa ~= pb then return pa > pb end
+			return (a.rank or 99) < (b.rank or 99)
+		end)
+	end
+	return n
+end
+-- my (or one player's) upgrade for an item, if the data has it
+function ns.UpgradeFor(itemID, full)
+	local d = ns.data
+	local it = d and d.byItem[itemID]
+	if not it then return nil end
+	full = (full or ""):lower():gsub("[%s%-]", "")
+	for _, row in ipairs(it.results) do
+		if row.player.full:lower():gsub("[%s%-]", "") == full or row.player.name:lower() == full then return row end
+	end
 end
 
 -- DKP rules, balances and the events the site already has (export version 2)
@@ -237,6 +320,9 @@ function ns.Decode(text, LibDeflate)
 	local rest = sub(text, at + #PREFIX)
 	local q = rest:find('"', 1, true)
 	local publicText, privateText = q and sub(rest, 1, q - 1) or rest, q and sub(rest, q + 1) or nil
+	local simsText
+	local q2 = privateText and privateText:find('"', 1, true)
+	if q2 then simsText = sub(privateText, q2 + 1); privateText = sub(privateText, 1, q2 - 1) end
 	local function unpackPart(part)
 		local raw, err = decode91(part)
 		if not raw then return nil, err end
@@ -261,6 +347,14 @@ function ns.Decode(text, LibDeflate)
 		if not pok then return nil, "Couldn't read the balances: " .. tostring(priv) end
 		ns.ApplyPrivate(data.dkp, priv)
 		data.privateText = privateText
+	end
+	if simsText and simsText ~= "" then
+		local sbody, serr = unpackPart(simsText)
+		if not sbody then return nil, serr end
+		local sok, sims = pcall(ns.ParseSims, sbody)
+		if not sok then return nil, "Couldn't read the upgrades: " .. tostring(sims) end
+		ns.ApplySims(data, sims)
+		data.simsText = simsText
 	end
 	data.length = #text
 	return data
@@ -348,6 +442,60 @@ function ns.EncodeLog(events, recorder, raidId, LibDeflate, att)
 	local b2 = sum % 256; local b1 = (sum - b2) / 256
 	payload = payload .. char(b1, b2, b3, b4)
 	return "!NBL1!" .. encode91(LibDeflate:CompressDeflate(payload, { level = 9 }))
+end
+
+-- the sims part for some players (all = true marks it as everyone's), packed like the site's
+function ns.EncodeSims(d, wanted, all, LibDeflate)
+	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
+	local byPlayer, order = {}, {}
+	for _, it in ipairs(d.items) do
+		for _, row in ipairs(it.results) do
+			local p = row.player
+			if not wanted or wanted[p.full:lower():gsub("[%s%-]", "")] then
+				if not byPlayer[p] then byPlayer[p] = {}; order[#order + 1] = p end
+				local list = byPlayer[p]; list[#list + 1] = { item = it.id, row = row }
+			end
+		end
+	end
+	if #order == 0 then return nil end
+	local body = writer()
+	body.byte(all and 1 or 0)
+	body.uint(#order)
+	for _, p in ipairs(order) do
+		body.uint(body.ref(p.full) - 1)
+		local list = byPlayer[p]
+		table.sort(list, function(x, y) return x.item < y.item end)
+		body.uint(#list)
+		local prev = 0
+		for _, e in ipairs(list) do
+			local row = e.row
+			body.uint(e.item - prev); prev = e.item
+			body.byte((row.simmed and 1 or 0) + (row.tank and 2 or 0) + (row.already and 4 or 0))
+			body.uint(row.rank or 0)
+			if row.simmed then body.int((row.pct or 0) * 10); body.int(row.gain or 0) end
+		end
+	end
+	local head = writer()
+	head.byte(1)
+	head.uint(#body.table)
+	for _, v in ipairs(body.table) do head.str(v) end
+	local payload = head.bytes() .. body.bytes()
+	local sum = adler32(payload)
+	local b4 = sum % 256; sum = (sum - b4) / 256
+	local b3 = sum % 256; sum = (sum - b3) / 256
+	local b2 = sum % 256; local b1 = (sum - b2) / 256
+	return encode91(LibDeflate:CompressDeflate(payload .. char(b1, b2, b3, b4), { level = 9 }))
+end
+-- reads a sims part sent over sync
+ns.unpackSims = function(text, LibDeflate)
+	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
+	local raw = decode91(text or ""); if not raw then return nil end
+	local payload = LibDeflate:DecompressDeflate(raw); if not payload or #payload < 5 then return nil end
+	local body, tail = sub(payload, 1, -5), sub(payload, -4)
+	local b1, b2, b3, b4 = byte(tail, 1, 4)
+	if adler32(body) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then return nil end
+	local ok, sims = pcall(ns.ParseSims, body)
+	return ok and sims or nil
 end
 
 -- put balances into the rules table (also used when balances arrive later by sync)

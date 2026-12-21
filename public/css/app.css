@@ -696,3 +696,8 @@ input[type=color] { padding: 2px; height: 38px; }
 .green-t { color: var(--green); }
 .amber-t { color: var(--amber); }
 .red-t { color: var(--red); }
+
+/* member picker */
+.member-pick { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-top: 6px; }
+.member-pick .mp-q { width: 100%; margin-bottom: 6px; }
+.member-pick .mp-list { max-height: 150px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 10px; font-size: 13px; }

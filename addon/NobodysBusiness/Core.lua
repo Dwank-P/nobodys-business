@@ -52,15 +52,15 @@ function ns.Import(text, quiet, fromSync)
 	local data, err = ns.Decode(text)
 	if not data then return nil, err end
 	ns.data = data
-	ns.db.text = data.publicText .. (data.privateText and ('"' .. data.privateText) or "")
+	ns.SaveText()
 	if (ns.db.team or 1) > data.teams then ns.db.team = 1 end
 	ns.RefreshGuild()
 	if ns.DkpCleanLog then ns.DkpCleanLog() end
 	if not quiet then
 		ns.Print(string.format("Imported %s: %d players, %d items with upgrades.", data.title, #data.players, #data.items))
 	end
-	-- a manager's import is shared with the guild straight away
-	if not quiet and not fromSync and ns.SyncSend and ns.IsDkpManager and ns.IsDkpManager() then
+	-- a raid leader's or manager's import is shared with the guild straight away (each raider then asks for their own upgrades)
+	if not quiet and not fromSync and ns.SyncSend and ns.CanShare and ns.CanShare() then
 		ns.SyncSend("P", data.publicText, "GUILD")
 		ns.sync.lastPublicSeen = data.exported
 		if data.privateText and data.dkp and data.dkp.viewAll then
@@ -69,6 +69,12 @@ function ns.Import(text, quiet, fromSync)
 	elseif not quiet and ns.SyncHello then ns.SyncHello() end
 	if ns.OnDataChanged then ns.OnDataChanged() end
 	return data
+end
+-- what's kept between sessions: the public part, balances, and the upgrades I may see
+function ns.SaveText()
+	local d = ns.data
+	if not d then return end
+	ns.db.text = d.publicText .. ((d.privateText or d.simsText) and ('"' .. (d.privateText or "")) or "") .. (d.simsText and ('"' .. d.simsText) or "")
 end
 function ns.ImportSynced(text, sender)
 	local d = ns.Import(text, true, true)

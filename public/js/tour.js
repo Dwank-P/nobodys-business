@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 6;
+export const TOUR_VERSION = 7;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -49,6 +49,10 @@ const STEPS = [
     body: 'Raid attendance is tracked now: the raid leader starts the raid in the addon, which notes who is there each minute, and uploads it after. Your profile shows your attendance, lates and no-shows.' },
   { v: 6, role: 'raid_leader', target: nav('/members'), title: 'Attendance for raid leaders',
     body: "Each raid has an <b>Attendance</b> tab (from shortly before it starts) to paste the addon's upload or set people by hand, and Members shows everyone's attendance %, lates, no-shows and bench time." },
+  { v: 7, target: nav('/raids'), title: 'Upgrades in loot',
+    body: "The addon's loot window now shows how much an item is worth to you from the sims. You see your own upgrades; raid leaders, the loot council and members an admin approves see everyone's. When a raid leader shares the raid in game, your own upgrades come with it." },
+  { v: 7, role: 'admin', target: nav('/admin'), title: 'Upgrades & loot council',
+    body: "Guild admin → Settings → <b>Upgrades & loot council</b>: choose who sees everyone's sim upgrades, approve extra members, and pick the loot council." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

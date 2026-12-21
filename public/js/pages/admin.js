@@ -70,6 +70,17 @@ function settingsSection(view, head, channels) {
             </div>
             <div class="row"><button class="btn sm" id="at-save">Save</button><span class="small dim">Members see only their own attendance; raid leaders see everyone's.</span></div>
           </div></div>
+        <div class="card" id="lootcard"><div class="card-h"><h3 class="grow">Upgrades & loot council</h3></div>
+          <div class="card-b stack" style="gap:12px">
+            <label class="field">Who sees everyone's sim upgrades<select id="sv-role">
+              <option value="raid_leader" ${(s.sims_view_role || 'raid_leader') === 'raid_leader' ? 'selected' : ''}>Raid leaders and up</option>
+              <option value="admin" ${s.sims_view_role === 'admin' ? 'selected' : ''}>Admins and up</option>
+              <option value="member" ${s.sims_view_role === 'member' ? 'selected' : ''}>Everyone</option></select>
+              <span class="hint">Everyone else sees only their own, on the site and in the addon. Members picked below see everyone's too.</span></label>
+            <div class="field">Also allowed to see everyone's upgrades<div id="sv-approved" class="member-pick"></div></div>
+            <div class="field">Loot council<div id="lc-members" class="member-pick"></div><span class="hint">Decide loot on raids that use loot council, and see everyone's upgrades.</span></div>
+            <div class="row"><button class="btn sm" id="lc-save">Save</button></div>
+          </div></div>
         <div class="card" id="guildcard"><div class="card-h"><h3 class="grow">Guild roster from the armory</h3></div><div class="card-b small muted">Loading…</div></div>
         <div class="card" id="simcard"><div class="card-h"><h3 class="grow">Sims (WoWSims Forever)</h3><span class="badge" id="simstate">…</span></div>
           <div class="card-b stack" style="gap:10px">
@@ -93,6 +104,30 @@ function settingsSection(view, head, channels) {
           </div></div>
       </div>
     </div>`);
+  // member pickers: search, then tick
+  (async () => {
+    const users = (await api('/users').catch(() => [])).filter((u) => u.role !== 'pending');
+    const picker = (el, chosen) => {
+      const sel = new Set(chosen.map(Number));
+      const draw = (q = '') => {
+        const list = users.filter((u) => sel.has(u.id) || !q || u.display_name.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
+        el.innerHTML = html`<input class="mp-q" placeholder="Search members" value="${q}" />
+          <div class="mp-list">${list.map((u) => html`<label class="row" style="gap:6px"><input type="checkbox" value="${u.id}" ${sel.has(u.id) ? 'checked' : ''} />${u.display_name}</label>`)}</div>`.s;
+        const qi = el.querySelector('.mp-q'); qi.oninput = () => { draw(qi.value); const n = el.querySelector('.mp-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+        el.querySelectorAll('input[type=checkbox]').forEach((c) => c.onchange = () => { if (c.checked) sel.add(Number(c.value)); else sel.delete(Number(c.value)); });
+      };
+      draw();
+      return () => [...sel];
+    };
+    const approved = picker(view.querySelector('#sv-approved'), s.sims_approved || []);
+    const council = picker(view.querySelector('#lc-members'), s.loot_council || []);
+    view.querySelector('#lc-save').onclick = async (e) => {
+      busy(e.currentTarget);
+      try { await api('/settings', { method: 'PUT', body: { sims_view_role: view.querySelector('#sv-role').value, sims_approved: approved(), loot_council: council() } }); await loadMeta(); toast('Saved. Export the raid again for the addon.'); }
+      catch (err) { toast(err.message, 'err'); }
+      busy(e.currentTarget, false);
+    };
+  })();
   view.querySelector('#at-save').onclick = async (e) => {
     busy(e.currentTarget);
     try { await api('/settings', { method: 'PUT', body: { attendance_late_min: view.querySelector('#at-late').value, attendance_left_min: view.querySelector('#at-left').value, attendance_weeks: view.querySelector('#at-weeks').value } }); await loadMeta(); toast('Saved'); }

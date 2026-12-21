@@ -15,6 +15,8 @@
 --   G <uid,uid,...>             please send me these changes
 --   Q                           what's my balance? (guild; managers answer by whisper)
 --   Y <balance>:<at>            your balance
+--   R                           please send me my upgrades (whisper to whoever sent the raid data)
+--   S <sims part>               upgrades: the requester's own, or everyone's for those allowed to see them
 local ADDON, ns = ...
 local PREFIX = "NBSYNC"
 local CHUNK = 230
@@ -60,9 +62,21 @@ function ns.IsDkpManager(name)
 end
 local function trusted(sender)
 	local k = rules()
+	-- the site lists who may share raid data: raid leaders, this raid's managers and DKP managers
+	if ns.data and ns.data.trusted and next(ns.data.trusted) then
+		if ns.data.trusted[norm(siteName(sender))] or ns.data.trusted[norm(sender)] then return true end
+		if not k or not next(k.managers) then return false end
+	end
 	if k and next(k.managers) then return ns.IsDkpManager(sender) end
 	local rank = guildRank(sender)   -- nothing imported yet: guild master and officers
 	return rank ~= nil and rank <= 1
+end
+ns.CanShare = function() return trusted(UnitName("player")) end
+-- may this person see everyone's upgrades?
+local function seesAllSims(name)
+	local d = ns.data
+	if not d then return false end
+	return d.simsOpen or (d.simViewers and (d.simViewers[norm(siteName(name))] or d.simViewers[norm(name)])) or false
 end
 local function canSeeAll(name)
 	local k = rules()
@@ -106,7 +120,7 @@ end
 local offerTimer
 local function offerData(to, theirExported, theirBalances)
 	local e, b = myVersion()
-	if not ns.data or not ns.IsDkpManager() then return end
+	if not ns.data or not ns.CanShare() then return end
 	if e > theirExported then
 		-- wait a moment: if another manager sends the same or newer data first, don't send it twice
 		if offerTimer then return end
@@ -161,6 +175,34 @@ function handlers.P(text, sender)
 	-- keep the balances we have; they're updated separately
 	local keepPrivate = ns.data and ns.data.privateText
 	ns.ImportSynced(text .. (keepPrivate and ('"' .. keepPrivate) or ""), sender)
+	-- and ask the sender for my upgrades (they only send what the site lets me see)
+	if ns.data and ns.data.exported == d.exported and #ns.data.items > 0 then send("R", tostring(d.exported), "WHISPER", sender) end
+end
+function handlers.R(text, sender)
+	local d = ns.data
+	if not d or not d.simsAll or not ns.CanShare() then return end
+	if tonumber(text) and tonumber(text) ~= d.exported then return end
+	local all = seesAllSims(sender)
+	local packed = ns.EncodeSims(d, (not all) and { [norm(siteName(sender))] = true } or nil, all)
+	if packed then send("S", d.exported .. ":" .. packed, "WHISPER", sender) end
+end
+function handlers.S(text, sender)
+	local d = ns.data
+	if not d or not trusted(sender) then return end
+	local exported, packed = text:match("^(%d+):(.+)$")
+	if not packed or tonumber(exported) ~= d.exported then return end
+	local sims = ns.unpackSims(packed)
+	if not sims then return end
+	-- only my own results, unless I may see everyone's
+	if sims.all and not seesAllSims(UnitName("player")) then return end
+	if not sims.all then
+		local me = norm(siteName(UnitName("player")))
+		for _, pl in ipairs(sims.players) do if norm(pl.name) ~= me then return end end
+	end
+	ns.ApplySims(d, sims)
+	if sims.all or not d.simsAll then d.simsText = packed end
+	ns.SaveText()
+	if ns.OnDataChanged then ns.OnDataChanged() end
 end
 function handlers.V(text, sender)
 	if not trusted(sender) or not ns.data or not rules() then return end
