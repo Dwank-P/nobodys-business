@@ -48,18 +48,35 @@ function ns.Ago(ts)
 end
 
 -- ---------- data ----------
-function ns.Import(text, quiet)
+function ns.Import(text, quiet, fromSync)
 	local data, err = ns.Decode(text)
 	if not data then return nil, err end
 	ns.data = data
-	ns.db.text = text
+	ns.db.text = data.publicText .. (data.privateText and ('"' .. data.privateText) or "")
 	if (ns.db.team or 1) > data.teams then ns.db.team = 1 end
 	ns.RefreshGuild()
+	if ns.DkpCleanLog then ns.DkpCleanLog() end
 	if not quiet then
 		ns.Print(string.format("Imported %s: %d players, %d items with upgrades.", data.title, #data.players, #data.items))
 	end
+	-- a manager's import is shared with the guild straight away
+	if not quiet and not fromSync and ns.SyncSend and ns.IsDkpManager and ns.IsDkpManager() then
+		ns.SyncSend("P", data.publicText, "GUILD")
+		ns.sync.lastPublicSeen = data.exported
+		if data.privateText and data.dkp and data.dkp.viewAll then
+			if data.dkp.open then ns.SyncSend("V", data.privateText, "GUILD") end
+		end
+	elseif not quiet and ns.SyncHello then ns.SyncHello() end
 	if ns.OnDataChanged then ns.OnDataChanged() end
 	return data
+end
+function ns.ImportSynced(text, sender)
+	local d = ns.Import(text, true, true)
+	if d then
+		ns.sync.from, ns.sync.at = sender, time()
+		ns.Print(string.format("Got %s from %s.", d.title, sender))
+		if d.dkp and not ns.CanSeeAllPoints() then ns.AskMyBalance() end
+	end
 end
 
 -- players of a team in the roster, and the bench

@@ -75,6 +75,8 @@ local function scrollArea(parent)
 	return s
 end
 
+ns.ui = { fill = fill, border = border, card = card, text = text, button = button, tip = tip, scrollArea = scrollArea }
+
 local ROLE_COLOR = { tank = { 0.33, 0.55, 0.9 }, healer = { 0.31, 0.83, 0.42 }, melee = { 0.9, 0.42, 0.33 }, ranged = { 0.75, 0.5, 0.95 } }
 local ROLE_LETTER = { tank = "T", healer = "H", melee = "M", ranged = "R" }
 
@@ -138,7 +140,7 @@ local function build()
 	close:SetScript("OnClick", function() frame:Hide() end)
 
 	-- tabs
-	local names = { { "roster", "Roster" }, { "upgrades", "Upgrades" }, { "import", "Import" } }
+	local names = { { "roster", "Roster" }, { "upgrades", "Upgrades" }, { "dkp", "DKP" }, { "import", "Import" } }
 	local prev
 	for _, t in ipairs(names) do
 		local b = CreateFrame("Button", nil, frame)
@@ -174,6 +176,7 @@ local function build()
 
 	views.roster = ns.BuildRoster(content)
 	views.upgrades = ns.BuildUpgrades(content)
+	views.dkp = ns.BuildDkp(content)
 	views.import = ns.BuildImport(content)
 	for _, v in pairs(views) do v:SetAllPoints(content) end
 
@@ -212,7 +215,9 @@ function ns.OnDataChanged()
 	refreshSoon()
 end
 function ns.OnGroupChanged() refreshSoon("roster") end
-function ns.OnItemInfo() refreshSoon("upgrades") end
+function ns.OnItemInfo() refreshSoon("upgrades"); refreshSoon("dkp") end
+function ns.OnDkpChanged() refreshSoon("dkp"); if ns.RefreshBidWindow then ns.RefreshBidWindow() end end
+function ns.OnDkpTick() if frame and frame:IsShown() and current == "dkp" and views.dkp.Tick then views.dkp:Tick() end end
 
 -- ===================== Roster =====================
 function ns.BuildRoster(parent)

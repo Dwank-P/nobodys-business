@@ -112,6 +112,19 @@ router.post('/craft-request', (req, res) => {
   audit(u.id, 'craft.request', `${req.body.crafter} · recipe ${req.body.recipe_id} (from Discord)`);
   res.json({ ...r, channel_id: getSettings().craft_channel_id });
 });
+// /dkp in Discord: the caller's own balance and latest changes (never anyone else's)
+router.get('/dkp/:discordId', (req, res) => {
+  const dkp = require('./dkp');
+  if (!dkp.config().enabled) return res.status(400).json({ error: 'DKP is switched off on the site.' });
+  const u = svc.userForDiscord(String(req.params.discordId));
+  if (!u || u.is_shadow) return res.status(400).json({ error: 'Sign in to the website with Discord first, so the bot knows who you are.' });
+  const keys = dkp.accountsOf(u.id);
+  const accts = dkp.accounts().filter((a) => keys.includes(a.key));
+  const balance = Math.round(accts.reduce((s, a) => s + a.balance, 0) * 10) / 10;
+  const REASON = { on_time: 'On time', boss: 'Boss', raid_end: 'Raid end', interval: 'Time in raid', standby: 'Standby', zero_sum: 'Zero-sum share', item: 'Item', manual: 'Manual', decay: 'Decay', start: 'Starting points', reversal: 'Undo' };
+  const recent = keys.length ? dkp.history({ account: keys[0], limit: 8 }).map((r) => ({ amount: r.amount, at: r.at, what: r.kind === 'reversal' ? `Undo: ${r.boss || r.item_name || (r.note || '').replace(/^Undid: /, '')}` : r.reason === 'item' ? (r.item_name || 'Item') : r.boss || r.note || REASON[r.reason] || r.reason })) : [];
+  res.json({ name: u.display_name, balance, recent });
+});
 router.get('/craft-requests/reminders', (req, res) => res.json(require('./tradeskills').remindersDue()));
 router.get('/craft-requests/changed', (req, res) => res.json(require('./tradeskills').dirtyRequests()));
 router.post('/craft-requests/:id/cleaned', (req, res) => { require('./tradeskills').cleaned(int(req.params.id)); res.json({ ok: true }); });

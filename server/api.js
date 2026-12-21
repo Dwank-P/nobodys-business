@@ -406,6 +406,93 @@ router.post('/admin/discord/setup-server', requireRole('admin'), async (req, res
   res.json(r);
 });
 
+// ================= DKP =================
+const dkp = require('./dkp');
+const dkpManager = (req) => dkp.canManage(req.user);
+const mustDkp = (req) => { if (!dkpManager(req)) throw new HttpError(403, 'Only DKP managers can do that.'); };
+router.get('/dkp', requireRole('member'), (req, res) => {
+  const cfg = dkp.config();
+  const all_ = dkp.canViewAll(req.user);
+  const mine = new Set(dkp.accountsOf(req.user.id));
+  res.json({
+    config: cfg, can_manage: dkpManager(req), can_view_all: all_, mine: [...mine],
+    accounts: all_ ? dkp.accounts() : dkp.accounts().filter((a) => mine.has(a.key)),
+    events: all_ ? dkp.events({ limit: 40 }) : [], last_decay: getSettings().dkp_last_decay || null,
+  });
+});
+router.get('/dkp/history', requireRole('member'), (req, res) => {
+  const account = req.query.account ? String(req.query.account) : null;
+  // members who can't see everyone only get their own history
+  if (!dkp.canViewAll(req.user)) {
+    const mine = dkp.accountsOf(req.user.id);
+    if (!account || !mine.includes(account)) { if (!mine.length) return res.json([]); return res.json(dkp.history({ account: mine[0], limit: Math.min(int(req.query.limit) || 200, 1000), before: int(req.query.before) || null })); }
+  }
+  res.json(dkp.history({ account, limit: Math.min(int(req.query.limit) || 200, 1000), before: int(req.query.before) || null }));
+});
+router.put('/dkp/config', requireRole('member'), (req, res) => {
+  if (!auth.hasRole(req.user, 'admin')) throw new HttpError(403, 'Only admins can change the DKP rules.');
+  const c = dkp.saveConfig(req.body || {});
+  audit(req.user.id, 'dkp.settings', 'Changed the DKP rules');
+  res.json(c);
+});
+// add or take points: { characters: [ids] | accounts: [keys], amount, note, reason? }
+router.post('/dkp/adjust', requireRole('member'), (req, res) => {
+  mustDkp(req);
+  const amount = Number(req.body.amount);
+  if (!Number.isFinite(amount) || !amount) throw new HttpError(400, 'Enter how many points (negative to take some away).');
+  const note = String(req.body.note || '').trim().slice(0, 200);
+  if (!note) throw new HttpError(400, 'Add a reason, so the history makes sense later.');
+  let ids = (Array.isArray(req.body.characters) ? req.body.characters : []).map(int).filter(Boolean);
+  if (Array.isArray(req.body.accounts) && req.body.accounts.length) {
+    const want = new Set(req.body.accounts.map(String));
+    ids = ids.concat(dkp.accounts().filter((a) => want.has(a.key)).map((a) => a.main.id));
+  }
+  if (!ids.length) throw new HttpError(400, 'Pick who gets the points.');
+  const r = dkp.record({ kind: 'adjust', reason: 'manual', amount, recipients: [...new Set(ids)].map((character_id) => ({ character_id })), note, by_user: req.user.id, capsApply: false });
+  audit(req.user.id, 'dkp.adjust', `${amount > 0 ? '+' : ''}${amount} to ${r.rows} · ${note}`);
+  res.json(r);
+});
+router.post('/dkp/revert/:uid', requireRole('member'), (req, res) => {
+  mustDkp(req);
+  const n = dkp.revert(String(req.params.uid), req.user.id);
+  if (!n) throw new HttpError(404, 'Nothing to undo there (already undone?).');
+  audit(req.user.id, 'dkp.revert', `Undid ${req.params.uid} (${n} rows)`);
+  res.json({ ok: true, rows: n });
+});
+router.post('/dkp/decay', requireRole('member'), (req, res) => {
+  mustDkp(req);
+  const preview = !!req.body.preview;
+  const r = dkp.decay({ percent: req.body.percent, byUser: req.user.id, preview, note: req.body.note ? String(req.body.note).slice(0, 120) : null });
+  if (!preview) audit(req.user.id, 'dkp.decay', `${r.percent}% decay on ${r.changes.length} balances`);
+  res.json({ ...r, changes: r.changes.map((c) => ({ key: c.account.key, name: c.account.name, before: c.before, after: c.after, delta: c.delta })) });
+});
+// the log string the addon makes (/nb → DKP → Upload)
+router.post('/dkp/import', requireRole('member'), (req, res) => {
+  mustDkp(req);
+  const ax = require('./addonexport');
+  let parsed;
+  try { parsed = ax.decodeLog(String(req.body.text || '')); } catch (e) { throw new HttpError(400, e.message); }
+  const r = dkp.importEvents(parsed.events, { raid_id: parsed.raid_id && get('SELECT 1 FROM raids WHERE id = ?', parsed.raid_id) ? parsed.raid_id : null, byUser: req.user.id });
+  audit(req.user.id, 'dkp.import', `${r.events} events from the addon (${r.rows} points rows${r.duplicates ? `, ${r.duplicates} already here` : ''})`);
+  res.json({ ...r, recorder: parsed.recorder });
+});
+router.get('/dkp/prices', requireRole('member'), (req, res) => res.json(all(`SELECT p.*, i.name, i.quality FROM dkp_prices p LEFT JOIN wow_items i ON i.id = p.item_id ORDER BY i.name`)));
+router.put('/dkp/prices/:item', requireRole('member'), (req, res) => {
+  if (!auth.hasRole(req.user, 'admin')) throw new HttpError(403, 'Only admins can set item prices.');
+  const id = int(req.params.item);
+  if (!get('SELECT 1 FROM wow_items WHERE id = ?', id)) throw new HttpError(404, 'Unknown item.');
+  if (req.body.remove) run('DELETE FROM dkp_prices WHERE item_id = ?', id);
+  else run('INSERT OR REPLACE INTO dkp_prices (item_id, price, min_bid, note) VALUES (?,?,?,?)', id,
+    req.body.price === '' || req.body.price == null ? null : Number(req.body.price), req.body.min_bid === '' || req.body.min_bid == null ? null : Number(req.body.min_bid), req.body.note ? String(req.body.note).slice(0, 120) : null);
+  res.json({ ok: true, ...dkp.priceFor(id) });
+});
+router.get('/dkp/items', requireRole('member'), (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return res.json([]);
+  res.json(all("SELECT id, name, quality FROM wow_items WHERE name LIKE ? AND COALESCE(quality, 0) >= 3 ORDER BY quality DESC, name LIMIT 20", `%${q}%`).map((i) => ({ ...i, ...dkp.priceFor(i.id) })));
+});
+router.get('/dkp/price/:item', requireRole('member'), (req, res) => res.json(dkp.priceFor(int(req.params.item))));
+
 // ================= First-run setup =================
 function setupSteps(req) {
   const st = getSettings();
@@ -1071,7 +1158,7 @@ router.post('/raids/:id/addon/prepare', requireRole('member'), (req, res) => {
 router.get('/raids/:id/addon', requireRole('member'), (req, res) => {
   const raid = loadRaid(req);
   const ax = require('./addonexport');
-  res.json({ status: ax.status(raid.id), export: ax.exportString(raid.id) });
+  res.json({ status: ax.status(raid.id), export: ax.exportString(raid.id, req.user) });
 });
 router.get('/gearsim/:job', requireRole('member'), (req, res) => {
   const job = require('./gearsim').getJob(String(req.params.job));

@@ -685,3 +685,9 @@ input[type=color] { padding: 2px; height: 38px; }
 .signup-table tbody.team-block tr:not(.section-row) td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--gold) 35%, transparent); }
 .signup-table tbody + tbody { border-top: 6px solid transparent; }
 .signup-table .dimmed-row { opacity: .6; }
+/* DKP */
+.dkp-table .neg, .table .neg { color: #e5636a; }
+.table .pos { color: #4fd46b; }
+.dkp-table tr.mine td { background: color-mix(in srgb, var(--gold) 7%, transparent); }
+.dkp-table tr.clickable { cursor: pointer; }
+.grid.g-6 { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }

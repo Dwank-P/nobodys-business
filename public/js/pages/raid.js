@@ -199,7 +199,7 @@ export async function raidPage(view, id) {
         <div class="card-b stack" style="gap:10px">
           <textarea id="ax-text" readonly rows="6" style="font-family:ui-monospace,monospace;font-size:11.5px;word-break:break-all">${ex.text}</textarea>
           <div class="small dim">${ex.length.toLocaleString()} characters · ${ex.players} players · ${ex.items} items with ${ex.results} results · ${saved}% shorter than base64 (${ex.bytes.toLocaleString()} bytes packed to ${ex.compressed.toLocaleString()})</div>
-          <div class="small muted">In game: <b>/nb</b> → <b>Import</b> tab → paste → <b>Import</b>. The string includes the roster with groups, teams, raid leader and assists, so <b>Invite team</b> and <b>Arrange groups</b> work straight away.</div>
+          <div class="small muted">In game: <b>/nb</b> → <b>Import</b> tab → paste → <b>Import</b>. The string includes the roster with groups, teams, raid leader and assists, so <b>Invite team</b> and <b>Arrange groups</b> work straight away. With DKP on, it also carries the DKP rules and the balances you're allowed to see; the addon shares it with the guild by itself.</div>
           <div class="small"><a href="https://github.com/Dwank-P/nobodys-business/releases" target="_blank" rel="noopener">Get the addon ${icon('external')}</a></div>
         </div>
       </div></div>`);

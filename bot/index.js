@@ -50,6 +50,7 @@ const commands = [
     .addIntegerOption((o) => o.setName('raid').setDescription('Raid').setRequired(true).setAutocomplete(true))
     .addStringOption((o) => o.setName('status').setDescription('Status').addChoices(
       { name: 'Signed up', value: 'signed' }, { name: 'Tentative', value: 'tentative' }, { name: 'Late', value: 'late' }, { name: 'Absent', value: 'absent' })),
+  new SlashCommandBuilder().setName('dkp').setDescription('Your DKP points'),
   new SlashCommandBuilder().setName('search').setDescription('Find who in the guild can craft a recipe, and ask them')
     .addStringOption((o) => o.setName('recipe').setDescription('Recipe or item name, e.g. Flask of the Titans').setRequired(true).setAutocomplete(true)),
   new SlashCommandBuilder().setName('armory').setDescription('Get the armory link for a Forever character')
@@ -332,6 +333,14 @@ async function onCraftButton(i) {
     if (orig) await orig.edit(craftMessage(q)).catch(() => {});
   }
   if (q.state === 'completed') await i.channel.send(`✅ **${q.recipe_name}** is done. Thanks, <@${q.crafter_discord}>!`).catch(() => {});
+  await closeIfDone(i.channel, q);
+}
+// every request between the two is finished: close (archive) the thread; a new request reopens it
+async function closeIfDone(thread, q) {
+  if (!thread || q.pair_open > 0 || ['open', 'pending', 'posting'].includes(q.state)) return;
+  if (thread.archived) return;
+  await thread.send('📦 All requests between you two are finished, so this thread is closing. A new request opens it again.').catch(() => {});
+  await thread.setArchived(true, 'Crafting requests finished').catch(() => {});
 }
 // Follow-ups when one side has marked it done and the other hasn't (declined/cancelled requests are closed, so never)
 async function craftReminders(client) {
@@ -356,8 +365,10 @@ async function craftReminders(client) {
   let changed; try { changed = await api('GET', '/craft-requests/changed'); } catch { return; }
   for (const q of changed) {
     const thread = await client.channels.fetch(q.thread_id).catch(() => null);
+    if (thread?.archived && ['open', 'pending', 'posting'].includes(q.state)) await thread.setArchived(false).catch(() => {});
     const msg = thread && (await thread.messages.fetch(q.message_id).catch(() => null));
     if (msg) await msg.edit(craftMessage(q)).catch(() => {});
+    await closeIfDone(thread, q);
     await api('POST', `/craft-requests/${q.id}/cleaned`, {}).catch(() => {});
   }
 }
@@ -727,6 +738,15 @@ async function onCommand(i) {
     return i.reply(eph(lines.join('\n')));
   }
   if (name === 'search') return onSearch(i);
+  if (name === 'dkp') {
+    try {
+      const r = await api('GET', `/dkp/${i.user.id}`);
+      const lines = r.recent.map((e) => `${e.amount > 0 ? '+' : ''}${e.amount} · ${e.what} · <t:${Math.floor(new Date(e.at).getTime() / 1000)}:R>`);
+      const embed = new EmbedBuilder().setColor(0xe2b866).setTitle(`${r.name}: ${r.balance} DKP`).setDescription(lines.length ? lines.join('\n') : 'No point changes yet.');
+      if (SITE_URL) embed.setURL(`${SITE_URL}/dkp`);
+      return i.reply(eph(undefined, { embeds: [embed] }));
+    } catch (e) { return i.reply(eph(`⚠️ ${e.message}`)); }
+  }
   if (name === 'signup') return characterPicker(i, i.options.getInteger('raid'), i.options.getString('status') || 'signed');
   if (name === 'armory') {
     const r = await api('GET', `/armory?q=${encodeURIComponent(i.options.getString('character'))}`);

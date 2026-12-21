@@ -74,6 +74,12 @@ local function reader(s)
 		return v
 	end
 	function r.left() return #s - pos + 1 end
+	function r.raw(n)
+		local v = sub(s, pos, pos + n - 1)
+		if #v < n then error("truncated", 0) end
+		pos = pos + n
+		return v
+	end
 	return r
 end
 
@@ -84,7 +90,8 @@ local function bit(flags, b) return floor(flags / b) % 2 == 1 end
 
 local function parse(payload)
 	local r = reader(payload)
-	if r.byte() ~= 1 then error("This export is from a newer version of the site. Update the addon.", 0) end
+	local version = r.byte()
+	if version ~= 1 and version ~= 3 then error("This export is from a different version of the site. Update the addon and the site.", 0) end
 	local strings = {}
 	for i = 1, r.uint() do strings[i] = r.str() end
 	local function ref() return strings[r.uint() + 1] or "" end
@@ -153,8 +160,65 @@ local function parse(payload)
 			return (a.rank or 99) < (b.rank or 99)
 		end)
 	end
+	if version >= 3 then d.dkp = ns.ParseDkp(r, ref) end
 	if r.left() ~= 0 then error("Unexpected data at the end of the string.", 0) end
 	return d
+end
+
+-- DKP rules, balances and the events the site already has (export version 2)
+ns.SLOTS = { "head", "neck", "shoulder", "back", "chest", "wrist", "hands", "waist", "legs", "feet", "finger", "trinket", "weapon_2h", "weapon_1h", "offhand", "ranged", "other" }
+function ns.ParseDkp(r, ref)
+	if r.byte() ~= 1 then return nil end -- DKP is off on the site
+	local function t() return r.int() / 10 end
+	local k = { shareAlts = r.byte() == 1 }
+	k.onTime = t(); k.onTimeEarly = r.uint(); k.raidEnd = t(); k.bossDefault = t(); k.intervalPoints = t(); k.intervalMinutes = r.uint(); k.standbyPercent = r.uint()
+	k.boss = {}
+	for _ = 1, r.uint() do local name = ref(); k.boss[name:lower()] = t() end
+	k.mode = ({ [0] = "open", "second_price", "static" })[r.byte()] or "second_price"
+	k.zeroSum = r.byte() == 1
+	k.minBid = t(); k.increment = t(); k.timer = r.uint(); k.antiSnipe = r.uint(); k.osPercent = r.uint(); k.maxNegative = t()
+	k.tie = ({ [0] = "roll", "balance", "first" })[r.byte()] or "roll"
+	k.showBids = r.byte() == 1
+	k.rarePercent = r.uint()
+	k.slotPrice = {}
+	for _, slot in ipairs(ns.SLOTS) do k.slotPrice[slot] = t() end
+	k.maxBalance = t()
+	k.prices = {}
+	local id = 0
+	for _ = 1, r.uint() do
+		id = id + r.uint()
+		local price, minBid = t(), t()
+		k.prices[id] = { price = price >= 0 and price or nil, minBid = minBid >= 0 and minBid or nil }
+	end
+	k.accounts, k.byName, k.synced = {}, {}, {}
+	-- trust: DKP managers (accepted as senders of synced data and points) and who may see everyone's points
+	k.open = r.byte() == 1
+	k.managers, k.viewers = {}, {}
+	for _ = 1, r.uint() do k.managers[(ref() or ""):lower():gsub("[%s%-]", "")] = true end
+	for _ = 1, r.uint() do k.viewers[(ref() or ""):lower():gsub("[%s%-]", "")] = true end
+	return k
+end
+
+-- the private part: balances (all, or just the exporter's own) and the addon events the site has
+function ns.ParsePrivate(payload, k)
+	local r = reader(payload)
+	if r.byte() ~= 1 then error("unknown balances format", 0) end
+	local strings = {}
+	for i = 1, r.uint() do strings[i] = r.str() end
+	local function ref() return strings[r.uint() + 1] or "" end
+	local p = { at = r.uint(), viewAll = r.byte() == 1, accounts = {}, byName = {}, synced = {} }
+	for i = 1, r.uint() do
+		local a = { index = i, balance = r.int() / 10, chars = {} }
+		for c = 1, r.uint() do a.chars[c] = ref(); p.byName[a.chars[c]:lower():gsub("[%s%-]", "")] = a end
+		a.name = a.chars[1]
+		p.accounts[i] = a
+	end
+	for _ = 1, r.uint() do
+		local b = { byte(r.raw(6), 1, 6) }
+		p.synced[string.format("%02x%02x%02x%02x%02x%02x", unpack(b))] = true
+	end
+	if r.left() ~= 0 then error("unexpected data", 0) end
+	return p
 end
 
 local function adler32(s)
@@ -170,20 +234,165 @@ function ns.Decode(text, LibDeflate)
 	text = (text or ""):gsub("%s", "")
 	local at = text:find(PREFIX, 1, true)
 	if not at then return nil, "That isn't a Nobody's Business export. On the site, open the raid and copy the addon string." end
-	local raw, err = decode91(sub(text, at + #PREFIX))
-	if not raw then return nil, err end
-	local payload = LibDeflate:DecompressDeflate(raw)
-	if not payload or #payload < 5 then return nil, "The string is incomplete or damaged. Copy it again from the site." end
-	local body, tail = sub(payload, 1, -5), sub(payload, -4)
-	local b1, b2, b3, b4 = byte(tail, 1, 4)
-	if adler32(body) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then
-		return nil, "The string is incomplete or damaged. Copy it again from the site."
+	local rest = sub(text, at + #PREFIX)
+	local q = rest:find('"', 1, true)
+	local publicText, privateText = q and sub(rest, 1, q - 1) or rest, q and sub(rest, q + 1) or nil
+	local function unpackPart(part)
+		local raw, err = decode91(part)
+		if not raw then return nil, err end
+		local payload = LibDeflate:DecompressDeflate(raw)
+		if not payload or #payload < 5 then return nil, "The string is incomplete or damaged. Copy it again from the site." end
+		local body, tail = sub(payload, 1, -5), sub(payload, -4)
+		local b1, b2, b3, b4 = byte(tail, 1, 4)
+		if adler32(body) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then
+			return nil, "The string is incomplete or damaged. Copy it again from the site."
+		end
+		return body
 	end
+	local body, err = unpackPart(publicText)
+	if not body then return nil, err end
 	local ok, data = pcall(parse, body)
 	if not ok then return nil, "Couldn't read the string: " .. tostring(data) end
+	data.publicText = PREFIX .. publicText
+	if privateText and privateText ~= "" and data.dkp then
+		local pbody, perr = unpackPart(privateText)
+		if not pbody then return nil, perr end
+		local pok, priv = pcall(ns.ParsePrivate, pbody)
+		if not pok then return nil, "Couldn't read the balances: " .. tostring(priv) end
+		ns.ApplyPrivate(data.dkp, priv)
+		data.privateText = privateText
+	end
 	data.length = #text
 	return data
 end
 
+-- ---------- encoding the addon's DKP log ("!NBL1!") for the site ----------
+local ALPHA = {}
+for c, v in pairs(VALUE) do ALPHA[v] = char(c) end
+local function encode91(bytes)
+	local out, n = {}, 0
+	local acc, bits = 0, 0
+	for i = 1, #bytes do
+		acc = acc + byte(bytes, i) * 2 ^ bits; bits = bits + 8
+		while bits >= 13 do
+			local v = acc % 8192
+			acc = (acc - v) / 8192; bits = bits - 13
+			n = n + 1; out[n] = ALPHA[v % 91] .. ALPHA[floor(v / 91)]
+		end
+	end
+	if bits > 0 then
+		n = n + 1
+		out[n] = bits <= 6 and ALPHA[acc] or (ALPHA[acc % 91] .. ALPHA[floor(acc / 91)])
+	end
+	return concat(out)
+end
+
+local function writer()
+	local parts, n = {}, 0
+	local w = { strings = {}, table = {} }
+	local function put(s) n = n + 1; parts[n] = s end
+	function w.byte(v) put(char(v % 256)) end
+	function w.uint(v)
+		v = floor(math.max(v or 0, 0))
+		repeat
+			local b = v % 128; v = (v - b) / 128
+			if v > 0 then b = b + 128 end
+			put(char(b))
+		until v == 0
+	end
+	function w.int(v) v = floor((v or 0) + 0.5); if v >= 0 then w.uint(v * 2) else w.uint(-v * 2 - 1) end end
+	function w.str(v) v = v or ""; w.uint(#v); put(v) end
+	function w.hex(h) for i = 1, 12, 2 do put(char(tonumber(h:sub(i, i + 1), 16) or 0)) end end
+	function w.ref(v) -- 0 = none
+		if v == nil or v == "" then return 0 end
+		if not w.strings[v] then w.table[#w.table + 1] = v; w.strings[v] = #w.table end
+		return w.strings[v]
+	end
+	function w.put(s) put(s) end
+	function w.bytes() return concat(parts) end
+	return w
+end
+
+local KIND = { award = 0, spend = 1, adjust = 2, reversal = 3 }
+local REASON = { on_time = 0, boss = 1, raid_end = 2, interval = 3, standby = 4, zero_sum = 5, item = 6, manual = 7 }
+
+-- events: { uid (12 hex), kind, reason, amount, at, item, boss, note, reverts, names = {} } -> "!NBL1!..."
+function ns.EncodeLog(events, recorder, raidId, LibDeflate)
+	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
+	local body = writer()
+	body.uint(body.ref(recorder)); body.uint(raidId or 0)
+	body.uint(#events)
+	for _, e in ipairs(events) do
+		body.hex(e.uid); body.byte(KIND[e.kind] or 0); body.byte(REASON[e.reason] or 7)
+		body.int((e.amount or 0) * 10); body.uint(e.at or 0); body.uint(e.item or 0)
+		body.uint(body.ref(e.boss)); body.uint(body.ref(e.note))
+		if e.kind == "reversal" then body.hex(e.reverts) end
+		body.uint(#e.names)
+		for _, name in ipairs(e.names) do body.uint(body.ref(name)) end
+	end
+	local head = writer()
+	head.byte(1)
+	head.uint(#body.table)
+	for _, v in ipairs(body.table) do head.str(v) end
+	local payload = head.bytes() .. body.bytes()
+	local sum = adler32(payload)
+	local b4 = sum % 256; sum = (sum - b4) / 256
+	local b3 = sum % 256; sum = (sum - b3) / 256
+	local b2 = sum % 256; local b1 = (sum - b2) / 256
+	payload = payload .. char(b1, b2, b3, b4)
+	return "!NBL1!" .. encode91(LibDeflate:CompressDeflate(payload, { level = 9 }))
+end
+
+-- put balances into the rules table (also used when balances arrive later by sync)
+function ns.ApplyPrivate(k, priv)
+	k.accounts, k.byName, k.synced, k.viewAll, k.balancesAt = priv.accounts, priv.byName, priv.synced, priv.viewAll, priv.at
+	return k
+end
+ns.unpackPrivate = function(text, LibDeflate)
+	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
+	local raw = decode91(text or ""); if not raw then return nil end
+	local payload = LibDeflate:DecompressDeflate(raw); if not payload or #payload < 5 then return nil end
+	local body, tail = sub(payload, 1, -5), sub(payload, -4)
+	local b1, b2, b3, b4 = byte(tail, 1, 4)
+	if adler32(body) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then return nil end
+	local ok, priv = pcall(ns.ParsePrivate, body)
+	return ok and priv or nil
+end
+
+-- reading a log string (events synced from another manager)
+local KIND_NAME = { [0] = "award", "spend", "adjust", "reversal" }
+local REASON_NAME = { [0] = "on_time", "boss", "raid_end", "interval", "standby", "zero_sum", "item", "manual" }
+function ns.DecodeLog(text, LibDeflate)
+	LibDeflate = LibDeflate or (LibStub and LibStub("LibDeflate", true))
+	local at = (text or ""):find("!NBL1!", 1, true)
+	if not at then return nil end
+	local raw = decode91(sub(text, at + 6)); if not raw then return nil end
+	local payload = LibDeflate:DecompressDeflate(raw); if not payload or #payload < 5 then return nil end
+	local body, tail = sub(payload, 1, -5), sub(payload, -4)
+	local b1, b2, b3, b4 = byte(tail, 1, 4)
+	if adler32(body) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then return nil end
+	local ok, res = pcall(function()
+		local r = reader(body)
+		if r.byte() ~= 1 then error("version", 0) end
+		local strings = {}
+		for i = 1, r.uint() do strings[i] = r.str() end
+		local function ref() local i = r.uint(); return i > 0 and strings[i] or nil end
+		local function hex() local b = { byte(r.raw(6), 1, 6) }; return string.format("%02x%02x%02x%02x%02x%02x", unpack(b)) end
+		local out = { recorder = ref(), raidId = r.uint(), events = {} }
+		for i = 1, r.uint() do
+			local e = { uid = hex(), kind = KIND_NAME[r.byte()], reason = REASON_NAME[r.byte()] }
+			e.amount = r.int() / 10; e.at = r.uint(); local item = r.uint(); e.item = item > 0 and item or nil
+			e.boss = ref(); e.note = ref()
+			if e.kind == "reversal" then e.reverts = hex() end
+			e.names = {}
+			for k = 1, r.uint() do e.names[k] = ref() end
+			out.events[i] = e
+		end
+		return out
+	end)
+	return ok and res or nil
+end
+
 ns.decode91 = decode91
+ns.encode91 = encode91
 return ns

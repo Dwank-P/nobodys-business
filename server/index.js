@@ -97,4 +97,5 @@ app.listen(port, () => {
   require('./series').start();
   require('./guild').start();
   require('./tradeskills').start();
+  require('./dkp').start();
 });

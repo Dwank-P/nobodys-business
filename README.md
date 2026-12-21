@@ -5,6 +5,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 ## Features
 
 - **Raid calendar** with instance banners, composition targets (tanks, healers, DPS), weekly repeats, signup cut-off times and lock/cancel/complete states.
+- **DKP** with an append-only ledger: on-time (counted from an early window), boss, time-in-raid and raid-end points, standby share, open / second-price / static auctions, zero-sum, off-spec bids, minimum bid and steps, anti-snipe, ties, negative limits, caps, alts sharing a balance, and scheduled decay with a floor. Rules are set on the site and sent to the companion addon, which runs points and auctions in the raid and syncs them over guild addon messages. Visibility by role: members can be limited to their own points. `/dkp` in Discord shows your balance.
 - **Pugs from the armory**: in a raid's *Add a character* window, typing a full name or pasting an armory link that matches nobody on the site looks up anyone on the Forever armory, in the guild or not, and adds them to the raid without a site account. Pugs carry a PUG tag on the roster and are hidden from the guild roster unless you tick *Show pugs*. Guildmates who aren't on the site yet aren't tagged. If a pug joins the site and adds that character, it becomes theirs.
 - **Site tour**: new members get a quick, skippable walkthrough of the tools that ends at adding their character. When features are added, existing members see a short *What's new* covering only what changed since they last looked. Replay it from the profile page.
 - **Drag-and-drop roster builder**: groups of 5, bench, swap players, one-click **auto-fill** from your composition targets, and export as a Discord post, `/inv` macro or CSV.
@@ -61,6 +62,18 @@ Slash commands: `/nb`, `/nb import`, `/nb upgrades`, `/nb invite`, `/nb arrange`
 **String format** (`server/addonexport.js` and `addon/NobodysBusiness/Decode.lua`): varints and a string table, results stored column by column, raw DEFLATE, then 91 printable characters (no `|`, `"` or `\`) at 13 bits per 2 characters. That's about 8% shorter than base64 on top of the compression. An Adler-32 checksum catches a bad paste.
 
 **Releasing**: on GitHub, Actions → **Release addon** → **Run workflow** with a version (e.g. `1.0.0`), or push a tag like `addon-v1.0.0`. The workflow builds the zip, creates a GitHub release, and uploads to CurseForge when the `CF_API_KEY` secret and the project id (`## X-Curse-Project-ID` in the TOC, or a `CF_PROJECT_ID` variable) are set. The game version defaults to `1.60.1` (Forever); override with a `CF_GAME_VERSION` variable. Changes under `addon/` don't rebuild the site image.
+
+### DKP
+
+Rules live under **DKP → Rules** (admins): who manages points, who can see everyone's points (members below that role only see their own, on the site, in their export string and in the addon), how points are earned, auction pricing, prices by slot and per item, decay schedule, and caps.
+
+In game, a DKP manager runs it from the addon's **DKP** tab:
+
+- **Start raid**: from the early window (e.g. 15 minutes before start), anyone in the raid is noted. At the start time, all of them get on-time points, even if they've dropped since. Boss kills and time in the raid then award automatically, and **End raid** gives raid-end points. The site's bench is put on standby, and players can whisper `!standby`. Standby gets its share of every raid award.
+- **Auctions**: shift-click an item into the box, then press **Auction**. Raiders with the addon get a bid window; others whisper `!bid 50`, `!bid os 30`, `!bid all`, `!need` (static prices) or `!pass`. Anyone can whisper `!dkp` for their balance.
+- **Undo** any change from the log, then **Upload**. On the site, use **DKP → Import from the addon**. Importing is idempotent, so every manager can upload their log. Points recorded for someone not on the site yet count once their character is added.
+
+**Guild sync** (addon messages on the guild channel): a manager's import is shared with the whole guild. Balances and every point change go to everyone allowed to see them, live, with catch-up for anyone who logs in later. Members who can only see their own points ask a manager for their balance. Only DKP managers (listed in the data) are trusted to send data or points; before anything is imported, only the top two guild ranks are trusted.
 
 ### First-run setup
 

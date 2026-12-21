@@ -227,7 +227,10 @@ function requestRow(id) {
     FROM craft_requests q JOIN users a ON a.id = q.requester_id JOIN users b ON b.id = q.crafter_user_id WHERE q.id = ?`, id);
   if (!q) return null;
   const det = get('SELECT data FROM recipe_details WHERE recipe_id = ?', q.recipe_id)?.data;
-  return { ...q, details: det ? JSON.parse(det) : null };
+  // requests between these two people (either way round) still open: when none are left the thread can close
+  const pair_open = get(`SELECT COUNT(*) AS n FROM craft_requests WHERE state IN ('pending','posting','open')
+    AND ((requester_id = ? AND crafter_user_id = ?) OR (requester_id = ? AND crafter_user_id = ?))`, q.requester_id, q.crafter_user_id, q.crafter_user_id, q.requester_id).n;
+  return { ...q, details: det ? JSON.parse(det) : null, pair_open };
 }
 // requests changed on the website, whose Discord message the bot should redraw
 const dirtyRequests = () => all("SELECT id FROM craft_requests WHERE dirty = 1 AND message_id IS NOT NULL AND thread_id IS NOT NULL").map((r) => requestRow(r.id));

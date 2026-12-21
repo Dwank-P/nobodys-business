@@ -193,7 +193,7 @@ function decode91(str) { // used by tests and to check our own output
   return Buffer.from(out);
 }
 
-function buildPayload(raidId) {
+function buildPayload(raidId, user = null) {
   const svc = require('./service');
   const raid = svc.getRaid(raidId);
   const G = Math.ceil(raid.size / 5);
@@ -248,29 +248,116 @@ function buildPayload(raidId) {
   for (const u of rows) body.uint(u.bis_rank ?? 0);
   for (const u of rows) if (u.metric) body.int(Math.round((u.pct || 0) * 10));
   for (const u of rows) if (u.metric) body.int(Math.round(u.gain || 0));
+  // DKP: rules, balances, and the addon events the site already has
+  const dkp = require('./dkp');
+  const cfg = dkp.config();
+  body.byte(cfg.enabled ? 1 : 0);
+  if (cfg.enabled) {
+    const t = (n) => body.int(Math.round((Number(n) || 0) * 10)); // points in tenths
+    const a = cfg.awards; const b = cfg.bidding; const d = cfg.decay;
+    body.byte(cfg.share_alts ? 1 : 0);
+    t(a.on_time); body.uint(a.on_time_early_min); t(a.raid_end); t(a.boss_default); t(a.interval_points); body.uint(a.interval_minutes); body.uint(a.standby_percent);
+    const bossPts = Object.entries(a.boss);
+    body.uint(bossPts.length); for (const [name, pts] of bossPts) { body.uint(w.ref(name)); t(pts); }
+    body.byte(['open', 'second_price', 'static'].indexOf(b.mode)); body.byte(b.zero_sum ? 1 : 0);
+    t(b.min_bid); t(b.increment); body.uint(b.timer); body.uint(b.anti_snipe); body.uint(b.os_percent); t(b.max_negative);
+    body.byte(['roll', 'balance', 'first'].indexOf(b.tie)); body.byte(b.show_bids ? 1 : 0);
+    body.uint(cfg.prices.rare_percent); for (const slot of dkp.SLOTS) t(cfg.prices.slots[slot]);
+    t(cfg.caps.max_balance);
+    // custom prices for this raid's loot
+    const own = all(`SELECT p.* FROM dkp_prices p WHERE p.item_id IN (SELECT d.item_id FROM bosses b JOIN item_drops d ON d.npc_id = b.npc_id WHERE b.instance_id = ?) ORDER BY p.item_id`, raid.instance_id);
+    body.uint(own.length); let last = 0;
+    for (const p of own) { body.uint(p.item_id - last); last = p.item_id; t(p.price ?? -1); t(p.min_bid ?? -1); }
+    // who the addon trusts for synced data and point changes (managers), and who may see everyone's points
+    const managers = dkp.namesAtRole(cfg.manage_role);
+    const viewers = [...new Set([...managers, ...dkp.namesAtRole(cfg.view_role)])];
+    body.byte(cfg.view_role === 'member' ? 1 : 0); // everyone sees everything
+    body.uint(managers.length); for (const n of managers) body.uint(w.ref(n));
+    body.uint(viewers.length); for (const n of viewers) body.uint(w.ref(n));
+  }
   // string table first, then the body
-  w.byte(1); // payload version
+  w.byte(3); // payload version
   w.uint(w.table.length); for (const s of w.table) w.str(s);
   w.parts.push(body.buffer());
   const payload = w.buffer();
   const sum = Buffer.alloc(4); sum.writeUInt32BE(adler32(payload));
-  return { payload: Buffer.concat([payload, sum]), counts: { players: people.length, items: ids.length, results: ups.length } };
+  return { payload: Buffer.concat([payload, sum]), private: privatePayload(user), counts: { players: people.length, items: ids.length, results: ups.length } };
 }
 
-function exportString(raidId) {
-  const { payload, counts } = buildPayload(raidId);
-  const packed = zlib.deflateRawSync(payload, { level: 9, memLevel: 9, strategy: zlib.constants.Z_DEFAULT_STRATEGY });
-  const text = PREFIX + encode91(packed);
+// The private part: balances by account (every character on it, so standby and alts are found by name) and the addon
+// events the site already has. Someone who may only see their own points gets only their own account.
+function privatePayload(user) {
+  const dkp = require('./dkp');
+  const cfg = dkp.config();
+  if (!cfg.enabled) return null;
+  const w = new Writer(); const body = new Writer(); body.strings = w.strings; body.table = w.table;
+  const t = (n) => body.int(Math.round((Number(n) || 0) * 10));
+  const viewAll = !user || dkp.canViewAll(user);
+  const mine = user ? new Set(dkp.accountsOf(user.id)) : null;
+  const accts = viewAll ? dkp.accounts() : dkp.accounts().filter((a) => mine.has(a.key));
+  body.uint(Math.floor(Date.now() / 1000));
+  body.byte(viewAll ? 1 : 0);
+  body.uint(accts.length);
+  for (const ac of accts) { t(ac.balance); body.uint(ac.characters.length); for (const c of ac.characters) body.uint(w.ref(c.full_name)); }
+  const synced = dkp.syncedUids().filter((u) => /^[0-9a-f]{12}$/.test(u)).slice(0, 60);
+  body.uint(synced.length); for (const u of synced) body.parts.push(Buffer.from(u, 'hex'));
+  w.byte(1);
+  w.uint(w.table.length); for (const v of w.table) w.str(v);
+  w.parts.push(body.buffer());
+  const p = w.buffer();
+  const sum = Buffer.alloc(4); sum.writeUInt32BE(adler32(p));
+  return Buffer.concat([p, sum]);
+}
+
+// "!NB1!<public>" or "!NB1!<public>\"<private>": the quote isn't one of the 91 characters, so it can't appear inside either part
+function exportString(raidId, user = null) {
+  const { payload, private: priv, counts } = buildPayload(raidId, user);
+  const pack = (b) => encode91(zlib.deflateRawSync(b, { level: 9, memLevel: 9 }));
+  const packed = zlib.deflateRawSync(payload, { level: 9, memLevel: 9 });
+  const text = PREFIX + encode91(packed) + (priv ? `"${pack(priv)}` : '');
   return { text, bytes: payload.length, compressed: packed.length, length: text.length, base64_length: Math.ceil(packed.length / 3) * 4, ...counts };
+}
+
+// ---------- the addon's DKP log ("!NBL1!") ----------
+const LOG_PREFIX = '!NBL1!';
+const KINDS = ['award', 'spend', 'adjust', 'reversal'];
+const REASONS = ['on_time', 'boss', 'raid_end', 'interval', 'standby', 'zero_sum', 'item', 'manual'];
+function decodeLog(text) {
+  text = String(text || '').replace(/\s+/g, '');
+  const at = text.indexOf(LOG_PREFIX);
+  if (at < 0) throw new Error('That isn\'t a DKP log from the addon. In game: /nb → DKP → Upload, then copy the text.');
+  let raw;
+  try { raw = zlib.inflateRawSync(decode91(text.slice(at + LOG_PREFIX.length))); } catch { throw new Error('The log is incomplete or damaged. Copy it again.'); }
+  if (raw.length < 5 || adler32(raw.subarray(0, -4)) !== raw.readUInt32BE(raw.length - 4)) throw new Error('The log is incomplete or damaged. Copy it again.');
+  const buf = raw.subarray(0, -4); let pos = 0;
+  const byte = () => { if (pos >= buf.length) throw new Error('The log is cut short.'); return buf[pos++]; };
+  const uint = () => { let v = 0, mul = 1, b; do { b = byte(); v += (b & 127) * mul; mul *= 128; } while (b & 128); return v; };
+  const int = () => { const u = uint(); return u % 2 ? -(u + 1) / 2 : u / 2; };
+  const str = () => { const n = uint(); const v = buf.subarray(pos, pos + n).toString('utf8'); pos += n; return v; };
+  const hex6 = () => { const v = buf.subarray(pos, pos + 6).toString('hex'); pos += 6; return v; };
+  if (byte() !== 1) throw new Error('This log is from a newer addon. Update the site.');
+  const table = []; for (let i = uint(); i > 0; i--) table.push(str());
+  const ref = () => { const i = uint(); return i ? table[i - 1] : null; };
+  const recorder = ref(); const raid_id = uint() || null;
+  const events = [];
+  for (let n = uint(); n > 0; n--) {
+    const e = { uid: hex6(), kind: KINDS[byte()], reason: REASONS[byte()] };
+    e.amount = int() / 10; e.at = uint(); e.item_id = uint() || null; e.boss = ref(); e.note = ref();
+    if (e.kind === 'reversal') e.reverts = `a-${hex6()}`;
+    e.names = []; for (let k = uint(); k > 0; k--) e.names.push(ref());
+    if (!e.kind || !e.reason) throw new Error('The log has an event this site doesn\'t know. Update the site.');
+    events.push(e);
+  }
+  return { recorder, raid_id, events };
 }
 
 // For tests: the original payload back from a string
 function decodeString(text) {
   if (!text.startsWith(PREFIX)) throw new Error('not an export');
-  const raw = zlib.inflateRawSync(decode91(text.slice(PREFIX.length)));
+  const raw = zlib.inflateRawSync(decode91(text.slice(PREFIX.length).split('"')[0]));
   const sum = raw.readUInt32BE(raw.length - 4);
   if (adler32(raw.subarray(0, -4)) !== sum) throw new Error('checksum');
   return raw.subarray(0, -4);
 }
 
-module.exports = { prepare, status, exportString, decodeString, encode91, decode91, ALPHABET, PREFIX, adler32, raidItems };
+module.exports = { prepare, status, exportString, decodeString, decodeLog, encode91, decode91, ALPHABET, PREFIX, LOG_PREFIX, adler32, raidItems };

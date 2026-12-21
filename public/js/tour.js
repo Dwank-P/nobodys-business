@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 2;
+export const TOUR_VERSION = 3;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -37,6 +37,8 @@ const STEPS = [
     body: 'Live boards for each fight, with player markers and drawings. Leaders move things during the raid and everyone sees it update.' },
   { v: 1, target: nav('/crafting'), title: 'Crafting',
     body: 'Search a recipe to see who in the guild can make it, and send them a crafting request.' },
+  { v: 3, target: nav('/dkp'), title: 'DKP',
+    body: 'Points for raiding, spent on loot. Standings and history are here (or just your own points, if that\'s how the guild set it up). In game, the companion addon gives points for being on time, bosses and standby, and runs loot auctions with a bid window. You can also type <b>/dkp</b> in Discord.' },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

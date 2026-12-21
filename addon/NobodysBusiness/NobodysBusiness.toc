@@ -11,4 +11,7 @@ Libs\LibStub\LibStub.lua
 Libs\LibDeflate\LibDeflate.lua
 Decode.lua
 Core.lua
+Sync.lua
+Dkp.lua
 UI.lua
+UIDkp.lua

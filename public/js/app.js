@@ -16,6 +16,7 @@ import { craftingPage } from './pages/crafting.js';
 import { mountBell } from './notifications.js';
 import { maybeStartTour } from './tour.js';
 import { setupPage } from './pages/setup.js';
+import { dkpPage } from './pages/dkp.js';
 import { bossesIndexPage, bossPage } from './pages/boss.js';
 
 const routes = [
@@ -34,6 +35,7 @@ const routes = [
   [/^\/bosses\/(\d+)$/, bossPage, 'Boss'],
   [/^\/live\/([\w]+)$/, boardPage, 'Live board'],
   [/^\/setup$/, setupPage, 'Setup'],
+  [/^\/dkp$/, dkpPage, 'DKP'],
 ];
 
 let cleanup = null;
@@ -59,6 +61,7 @@ function shell() {
           ${link('/strategies', 'map', 'Strategy boards')}
           ${link('/characters', 'sword', 'Characters')}
           ${link('/crafting', 'flask', 'Crafting')}
+          ${link('/dkp', 'crown', 'DKP')}
           ${state.meta.sims_mode !== 'off' ? link('/sims', 'activity', 'Sims') : ''}
           ${state.meta.pending_count ? html`<a href="/members" data-link>${icon('users')}<span>Members</span><span class="badge amber" style="margin-left:auto">${state.meta.pending_count} waiting</span></a>` : link('/members', 'users', 'Members')}
           ${can('admin') ? html`<div class="section">Guild Admin</div>${state.me.role === 'owner' && state.meta.settings.setup_open ? html`<a href="/setup" data-link>${icon('bolt')}<span>Setup guide</span><span class="badge amber" style="margin-left:auto">to do</span></a>` : ''}${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
