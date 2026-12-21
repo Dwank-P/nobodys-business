@@ -83,7 +83,7 @@ function buildServer(ctx) {
   tool('armory_lookup', {
     title: 'Armory lookup', annotations: RO,
     description: `Blizzard's WoW: Forever armory for one character, raw. Endpoints: ${ARMORY_ENDPOINTS.join(', ')}.`,
-    inputSchema: { character: z.string().describe('"First Surname", e.g. "Howl Gz"'), endpoint: z.enum(ARMORY_ENDPOINTS).default('profile'), region: z.enum(['us', 'eu']).optional() },
+    inputSchema: { character: z.string().describe('"First Surname", e.g. "Mira Ashford"'), endpoint: z.enum(ARMORY_ENDPOINTS).default('profile'), region: z.enum(['us', 'eu']).optional() },
   }, async ({ character, endpoint, region }) => {
     const armory = require('./armory');
     if (!armory.enabled()) return fail('Armory lookups are not set up on this server.');
