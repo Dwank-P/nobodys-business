@@ -9,8 +9,9 @@ const { getSettings, setSetting, all, get, run, audit } = require('./db');
 if (!process.env.BOT_API_TOKEN) process.env.BOT_API_TOKEN = crypto.randomBytes(24).toString('hex');
 
 // View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Use Application Commands, Manage Messages (tidy #recipe-search),
-// Create Private Threads, Send Messages in Threads, Manage Threads (crafting requests), Manage Channels and Manage Roles (one-click channel setup)
-const BOT_PERMISSIONS = '363193297936';
+// Create Private Threads, Send Messages in Threads, Manage Threads (crafting requests), Manage Channels and Manage Roles (one-click channel setup),
+// Manage Nicknames (optional: set new members' nicknames to their main character)
+const BOT_PERMISSIONS = '363327515664';
 let bot = null;
 let port = 3000;
 let status = { state: 'off' };
@@ -34,7 +35,11 @@ const loginEnabled = () => !!(clientId() && secret());
 const inviteUrl = () => (clientId() ? `https://discord.com/oauth2/authorize?client_id=${clientId()}&scope=bot%20applications.commands&permissions=${BOT_PERMISSIONS}` : null);
 const hiddenChannels = () => { try { return new Set(JSON.parse(s().discord_hidden_channels || '[]')); } catch { return new Set(); } };
 
-async function restart() {
+// Welcome messages need Discord's privileged Server Members intent. If it's not switched on in the Developer
+// Portal, Discord refuses the login: the bot then runs without it and the Discord page says what to switch on.
+let membersRefused = false;
+async function restart({ keepRefused = false } = {}) {
+  if (!keepRefused) membersRefused = false;
   if (bot) { const b = bot; bot = null; await b.stop().catch(() => {}); }
   status = { state: 'off' };
   if (process.env.RUN_BOT === 'false' || !token()) return;
@@ -45,8 +50,17 @@ async function restart() {
     apiUrl: `http://127.0.0.1:${port}`,
     siteUrl: siteUrl(),
     guildId: process.env.DISCORD_GUILD_ID || s().discord_guild_id || null,
-    onStatus: (st) => { status = { ...status, ...st }; if (st.state !== 'error') delete status.error; if (st.error) status.error = st.error; },
+    membersIntent: s().welcome_enabled === '1' && !membersRefused,
+    onIntentRefused: () => { membersRefused = true; restart({ keepRefused: true }).catch(() => {}); },
+    onStatus: (st) => {
+      status = { ...status, ...st }; if (st.state !== 'error') delete status.error; if (st.error) status.error = st.error;
+      if (membersRefused) status.members_intent_missing = true;
+    },
   });
+}
+async function welcomeTest(discordId) {
+  if (!bot || !bot.welcomeTest) throw Object.assign(new Error('The bot isn\'t running.'), { status: 400 });
+  return bot.welcomeTest(discordId);
 }
 
 function start(p) {
@@ -205,5 +219,5 @@ function setHiddenChannels(ids) {
 
 module.exports = {
   start, restart, configured, loginEnabled, clientId, secret, siteUrl, inviteUrl, adminInfo, saveSettings, hiddenChannels, setHiddenChannels,
-  accessSettings, saveAccess, guildId, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
+  accessSettings, saveAccess, guildId, welcomeTest, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
 };

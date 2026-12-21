@@ -2,7 +2,7 @@
 // Nobody's Business Discord bot: posts raid signup messages with buttons, keeps them updated,
 // and offers slash commands for linking accounts, adding characters and signing up.
 const {
-  Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, EmbedBuilder,
+  Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, EmbedBuilder, Partials,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags, ChannelType, PermissionFlagsBits,
   ModalBuilder, TextInputBuilder, TextInputStyle, PermissionsBitField,
 } = require('discord.js');
@@ -51,6 +51,7 @@ const commands = [
     .addStringOption((o) => o.setName('status').setDescription('Status').addChoices(
       { name: 'Signed up', value: 'signed' }, { name: 'Tentative', value: 'tentative' }, { name: 'Late', value: 'late' }, { name: 'Absent', value: 'absent' })),
   new SlashCommandBuilder().setName('dkp').setDescription('Your DKP points'),
+  new SlashCommandBuilder().setName('help').setDescription('What this bot can do'),
   new SlashCommandBuilder().setName('search').setDescription('Find who in the guild can craft a recipe, and ask them')
     .addStringOption((o) => o.setName('recipe').setDescription('Recipe or item name, e.g. Flask of the Titans').setRequired(true).setAutocomplete(true)),
   new SlashCommandBuilder().setName('armory').setDescription('Get the armory link for a Forever character')
@@ -582,6 +583,7 @@ function sync(client) {
   return syncRun;
 }
 async function syncOnce(client) {
+  await sendRaidNotifications(client).catch(() => {});
   await syncRecipeChannel(client);
   await syncCraftRequests(client);
   await craftReminders(client);
@@ -701,11 +703,147 @@ async function doSignup(i, raidId, status, characterId, specId) {
     const msg = `${statusIc(r.status)} **${r.character}**${r.spec ? ` (${r.spec})` : ''} is **${r.status}** for ${r.raid_title}.`;
     if (i.isStringSelectMenu()) await i.update({ content: msg, components: [] });
     else await i.reply(eph(msg));
+    if (r.notify_offer) await i.followUp(notifyOffer(r.notify_offer)).catch(() => {});
     sync(i.client); // refresh embed promptly
   } catch (e) {
     const content = `⚠️ ${e.message}`;
     if (i.isStringSelectMenu()) await i.update({ content, components: [] });
     else await i.reply(eph(content));
+  }
+}
+
+// ---------- /help ----------
+function helpEmbed() {
+  const e = new EmbedBuilder().setColor(0xe2b866).setTitle('What I can do')
+    .setDescription([
+      '**/raids**: upcoming raids',
+      '**/signup**: sign up for a raid (or use the buttons on a raid post)',
+      '**/character add**, **/character list**: your characters',
+      '**/dkp**: your DKP points',
+      '**/search**: who in the guild can craft something, and ask them',
+      '**/armory**: a Forever character\'s armory link',
+      '**/link**: link Discord to your website account',
+      '',
+      'In a DM with me: send your main character\'s name (first name and surname) to set it, or **help** for this list.',
+    ].join('\n'));
+  if (SITE_URL) e.addFields({ name: 'Website', value: SITE_URL });
+  return e;
+}
+
+// ---------- new members ----------
+let welcomeCfg = null; let welcomeAt = 0;
+async function welcome() {
+  if (!welcomeCfg || Date.now() - welcomeAt > 60e3) { welcomeCfg = await api('GET', '/welcome'); welcomeAt = Date.now(); }
+  return welcomeCfg;
+}
+const fill = (text, vars) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : m));
+function welcomeMessage(cfg, member, guild) {
+  const vars = { name: member.displayName || member.user?.username || 'there', server: guild?.name || cfg.guild_name || 'our', site: cfg.site_url || '', guild: cfg.guild_name || guild?.name || '' };
+  const parts = [fill(cfg.message, vars)];
+  if (cfg.ask_main) parts.push('', '**What\'s your main character\'s name?** Reply here with the first name and surname (for example `Peace Handle`) and I\'ll look it up.');
+  parts.push('', 'For a list of commands, type **/help** anywhere on the server, or **help** here.');
+  const rows = [];
+  if (cfg.site_url) rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Open the website').setStyle(ButtonStyle.Link).setURL(cfg.site_url)));
+  return { content: parts.join('\n').slice(0, 1900), components: rows };
+}
+// DM the newcomer; if their DMs are closed, greet them in the fallback channel instead
+async function greet(member, { test = false } = {}) {
+  const cfg = await welcome();
+  if (!cfg.enabled && !test) return { sent: false, reason: 'off' };
+  if (!test && cfg.only_new) {
+    const k = await api('GET', `/welcome/known/${member.id}`).catch(() => ({ known: false }));
+    if (k.known) return { sent: false, reason: 'known' };
+  }
+  const msg = welcomeMessage(cfg, member, member.guild);
+  try { await member.send(msg); return { sent: true, via: 'dm' }; }
+  catch {
+    if (cfg.channel_id && !test) {
+      const ch = await member.client.channels.fetch(cfg.channel_id).catch(() => null);
+      if (ch?.isTextBased?.()) { await ch.send({ ...msg, content: `<@${member.id}> ${msg.content}`.slice(0, 1990), allowedMentions: { users: [member.id] } }).catch(() => {}); return { sent: true, via: 'channel' }; }
+    }
+    return { sent: false, reason: 'dms closed' };
+  }
+}
+// a DM to the bot: "help", or a character name to look up
+async function onDirectMessage(client, m) {
+  if (m.author.bot || m.guildId) return;
+  const text = m.content.trim();
+  if (!text) return;
+  if (/^[!/]?help$/i.test(text)) return m.reply({ embeds: [helpEmbed()] });
+  const cfg = await welcome().catch(() => null);
+  if (!cfg?.enabled && !cfg?.ask_main) return;
+  const words = text.replace(/[^\p{L}\s'-]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 3 || text.length > 40) {
+    return m.reply('Send me your main character\'s first name and surname, like `Peace Handle`, or **help** for what I can do.');
+  }
+  let d;
+  try { d = await api('GET', `/armory?q=${encodeURIComponent(words.slice(0, 2).join(' '))}`); } catch (e) { return m.reply(`⚠️ ${e.message}`); }
+  if (!d.surname) return m.reply('Forever characters have a first name and a surname. Send both, like `Peace Handle`.');
+  const id = `${d.name}:${d.surname}:${d.region || ''}`.slice(0, 80);
+  const buttons = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`wm:yes:${id}`).setLabel("Yes, that's me").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId('wm:no').setLabel('No').setStyle(ButtonStyle.Secondary),
+  );
+  if (!d.found) {
+    return m.reply({ content: `I couldn't find **${d.name} ${d.surname}** on the armory${d.configured === false ? ' (lookups are off on the site)' : ''}. Check the spelling and send it again, or press Yes to use it anyway.`, components: [buttons] });
+  }
+  const e = new EmbedBuilder().setColor(0xe2b866).setTitle(`${d.name} ${d.surname}`)
+    .setDescription([`Level ${d.level ?? '?'} ${d.race || ''} ${d.class_name || ''}`.replace(/\s+/g, ' ').trim(), d.guild ? `<${d.guild}>` : 'No guild'].join('\n'));
+  if (d.armory_url) e.setURL(d.armory_url);
+  if (d.avatar) e.setThumbnail(d.avatar);
+  return m.reply({ content: 'Is this you?', embeds: [e], components: [buttons] });
+}
+async function onMainButton(i) {
+  const [, choice, name, surname, region] = i.customId.split(':');
+  if (choice === 'no') return i.update({ content: 'No problem. Send me the name again (first name and surname).', embeds: [], components: [] });
+  await i.deferUpdate();
+  try {
+    const c = await api('POST', '/welcome/main', { ...who(i), name, surname, region: region || undefined });
+    let note = '';
+    if (c.nickname) {
+      // set their nickname in every server we share that the site manages
+      for (const g of i.client.guilds.cache.values()) {
+        const mem = await g.members.fetch(i.user.id).catch(() => null);
+        if (!mem) continue;
+        await mem.setNickname(c.nickname.slice(0, 32), 'Main character').then(() => { note = `\nYour nickname in ${g.name} is now **${c.nickname}**.`; })
+          .catch(() => { note = `\nI couldn't change your nickname in ${g.name} (I need Manage Nicknames and a role above yours).`; });
+      }
+    }
+    return i.editReply({ content: `✅ **${c.full_name}** is your main${c.class_name ? ` (${c.class_name})` : ''}. You can sign up for raids with the buttons on raid posts.${note}${SITE_URL ? `\nSign in at ${SITE_URL} with Discord any time to manage your characters.` : ''}`, embeds: [], components: [] });
+  } catch (e) { return i.editReply({ content: `⚠️ ${e.message}`, embeds: [], components: [] }); }
+}
+
+// ---------- raid notifications ----------
+function notifyOffer(o) {
+  return eph(`🔔 Want a message when the next **${o.title}** opens for signups?`, { components: [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`rn:${o.series_id}:yes`).setLabel('Yes, tell me').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`rn:${o.series_id}:later`).setLabel('Not now').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`rn:${o.series_id}:never`).setLabel("Don't ask again").setStyle(ButtonStyle.Secondary),
+  )] });
+}
+async function onNotifyButton(i) {
+  const [, seriesId, choice] = i.customId.split(':');
+  try { await api('POST', '/raid-notify-answer', { ...who(i), series_id: Number(seriesId), choice }); }
+  catch (e) { return i.update({ content: `⚠️ ${e.message}`, components: [] }); }
+  const text = { yes: "🔔 Done. I'll DM you when the next one opens. Turn it off any time on your profile on the website.", later: 'OK, not now.', never: "OK, I won't ask again. You can still turn notifications on from your profile." }[choice];
+  return i.update({ content: text, components: [] });
+}
+async function sendRaidNotifications(client) {
+  let list; try { list = await api('GET', '/raid-notify'); } catch { return; }
+  for (const r of list) {
+    const ch = r.discord_posted_channel_id && (await client.channels.fetch(r.discord_posted_channel_id).catch(() => null));
+    const link = ch ? `https://discord.com/channels/${ch.guildId}/${ch.id}/${r.discord_message_id}` : null;
+    const rows = [];
+    const btns = [];
+    if (link) btns.push(new ButtonBuilder().setLabel('Go to the signup').setStyle(ButtonStyle.Link).setURL(link));
+    if (SITE_URL) btns.push(new ButtonBuilder().setLabel('Open on the website').setStyle(ButtonStyle.Link).setURL(`${SITE_URL}/raids/${r.id}`));
+    if (btns.length) rows.push(new ActionRowBuilder().addComponents(...btns));
+    for (const id of r.discord_ids) {
+      const u = await client.users.fetch(id).catch(() => null);
+      if (u) await u.send({ content: `📅 Signups are open for **${r.title}**, ${ts(r.starts_at, 'F')}${ch ? ` in <#${ch.id}>` : ''}.`, components: rows }).catch(() => {});
+      await new Promise((res) => setTimeout(res, 400)); // a gentle pace
+    }
+    await api('POST', `/raid-notify/${r.id}`, {}).catch(() => {});
   }
 }
 
@@ -738,6 +876,7 @@ async function onCommand(i) {
     return i.reply(eph(lines.join('\n')));
   }
   if (name === 'search') return onSearch(i);
+  if (name === 'help') return i.reply(eph(undefined, { embeds: [helpEmbed()] }));
   if (name === 'dkp') {
     try {
       const r = await api('GET', `/dkp/${i.user.id}`);
@@ -787,9 +926,16 @@ function createBot(cfg = {}) {
   const onStatus = cfg.onStatus || (() => {});
   const timers = [];
   let stopped = false;
-  // GuildMessages (not privileged, no message content) lets the bot tidy the recipe search channel
-  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] });
-  client.on(Events.MessageCreate, (m) => onRecipeChannelMessage(client, m).catch(() => {}));
+  // GuildMessages (not privileged, no message content) lets the bot tidy the recipe search channel; DirectMessages lets
+  // members reply with their character name. GuildMembers (privileged: "Server Members Intent") only with welcome messages on.
+  const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages];
+  if (cfg.membersIntent) intents.push(GatewayIntentBits.GuildMembers);
+  const client = new Client({ intents, partials: [Partials.Channel] });
+  client.on(Events.MessageCreate, (m) => {
+    if (!m.guildId) return onDirectMessage(client, m).catch((e) => console.warn('[bot] DM:', e.message));
+    return onRecipeChannelMessage(client, m).catch(() => {});
+  });
+  client.on(Events.GuildMemberAdd, (member) => greet(member).catch((e) => console.warn('[bot] welcome:', e.message)));
   const statusNow = (state, extra = {}) => onStatus({
     state, tag: client.user?.tag || null, app_id: client.application?.id || null,
     guilds: [...client.guilds.cache.values()].map((g) => ({ id: g.id, name: g.name, icon: g.iconURL?.({ size: 64 }) || null })), ...extra,
@@ -824,6 +970,8 @@ function createBot(cfg = {}) {
       if (i.isAutocomplete()) return onAutocomplete(i);
       if (i.isChatInputCommand()) return onCommand(i);
       if (i.isButton() && i.customId.startsWith('cr:')) return onCraftButton(i);
+      if (i.isButton() && i.customId.startsWith('wm:')) return onMainButton(i);
+      if (i.isButton() && i.customId.startsWith('rn:')) return onNotifyButton(i);
       if (i.isStringSelectMenu() && (i.customId.startsWith('rq:') || i.customId === 'rs:pick')) return onRecipeSelect(i);
       if (i.isModalSubmit() && i.customId.startsWith('rm:')) return onRequestModal(i);
       if (i.isButton() && i.customId.startsWith('su:')) {
@@ -846,10 +994,12 @@ function createBot(cfg = {}) {
   client.login(TOKEN).catch((e) => {
     const msg = /TOKEN_INVALID|invalid token/i.test(e.message) || e.code === 'TokenInvalid' ? 'Discord rejected the bot token. Copy a fresh one from the Bot page (Reset Token).'
       : /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|fetch failed/i.test(e.message) ? "Can't reach Discord from this server. Check the server's internet connection and DNS, then retry."
+      : /disallowed intents/i.test(e.message) && cfg.membersIntent ? 'Welcome messages need "Server Members Intent": Discord Developer Portal → your app → Bot → Privileged Gateway Intents. The bot is running without welcome messages until then.'
       : /disallowed intents/i.test(e.message) ? 'Discord refused the connection settings. Make sure the app is a bot application.'
       : e.message;
     console.error('[bot] Login failed:', msg);
     onStatus({ state: 'error', error: msg });
+    if (/disallowed intents/i.test(e.message) && cfg.membersIntent && cfg.onIntentRefused) cfg.onIntentRefused();
   });
 
   return {
@@ -868,6 +1018,16 @@ function createBot(cfg = {}) {
       }
     },
     // Re-reads the server's channels and roles right now (the site's "Refresh from Discord" buttons)
+    // sends the welcome DM to one member (the admin testing it)
+    async welcomeTest(userId) {
+      if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });
+      welcomeCfg = null;
+      for (const g of client.guilds.cache.values()) {
+        const m = await g.members.fetch(userId).catch(() => null);
+        if (m) return greet(m, { test: true });
+      }
+      throw Object.assign(new Error("You're not in a server the bot is in."), { status: 400 });
+    },
     async setupGuild(opts) {
       if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });
       return setupGuild(client, GUILD_ID, opts);
@@ -903,4 +1063,4 @@ function startFromEnv() {
 if (require.main === module) startFromEnv();
 // for tests: point the sync loop at a site without logging in to Discord
 function configure(cfg) { BOT_API_TOKEN = cfg.apiToken; API = (cfg.apiUrl || API).replace(/\/$/, ''); SITE_URL = (cfg.siteUrl || '').replace(/\/$/, ''); }
-module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton, _setupGuild: setupGuild, _onSearch: onSearch, _onRecipeSelect: onRecipeSelect, _onRequestModal: onRequestModal, _onRecipeChannelMessage: onRecipeChannelMessage, _recipeCard: recipeCard };
+module.exports = { raidMessage, rosterMessage, commands, sync, createBot, configure, _ensureEmojis: ensureEmojis, _onCraftButton: onCraftButton, _setupGuild: setupGuild, _onSearch: onSearch, _onRecipeSelect: onRecipeSelect, _onRequestModal: onRequestModal, _onRecipeChannelMessage: onRecipeChannelMessage, _recipeCard: recipeCard, _onDirectMessage: onDirectMessage, _onMainButton: onMainButton, _greet: greet, _onNotifyButton: onNotifyButton, _sendRaidNotifications: sendRaidNotifications, _notifyOffer: notifyOffer };

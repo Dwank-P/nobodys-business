@@ -263,6 +263,24 @@ async function discordSection(view, head) {
             <div class="row"><button class="btn primary" id="as-go">${icon('bolt')}Set up channels…</button><span class="small dim grow" id="as-out"></span></div>
           </div></div>` : ''}
 
+        ${(() => { const S = state.meta.settings; return html`<div class="card" id="welcomecard">
+          <div class="card-h"><h3 class="grow">New members & notifications</h3></div>
+          <div class="card-b stack" style="gap:12px">
+            ${st.members_intent_missing ? html`<div class="badge red" style="white-space:normal">Welcome messages need <b>Server Members Intent</b>: Discord Developer Portal → your app → Bot → Privileged Gateway Intents. Switch it on, save, then press Restart bot.</div>` : ''}
+            <label class="row" style="gap:8px"><input type="checkbox" id="w-on" ${S.welcome_enabled === '1' ? 'checked' : ''} /><b>Welcome new members by DM</b></label>
+            <label class="field">Message<textarea id="w-msg" rows="3" maxlength="1500">${S.welcome_message || 'Welcome to the {server} server, {name}!'}</textarea>
+              <span class="hint">{name} = their Discord name, {server} = the server, {guild} = guild name, {site} = the website. A line about /help is added at the end.</span></label>
+            <label class="row" style="gap:8px"><input type="checkbox" id="w-main" ${S.welcome_ask_main !== '0' ? 'checked' : ''} />Ask for their main character (looked up on the armory, they confirm, then it's linked to them, even before they use the site)</label>
+            <label class="row" style="gap:8px"><input type="checkbox" id="w-nick" ${S.welcome_rename === '1' ? 'checked' : ''} />Change their server nickname to that character's name <span class="small dim">(needs Manage Nicknames, and the bot's role above theirs)</span></label>
+            <label class="row" style="gap:8px"><input type="checkbox" id="w-new" ${S.welcome_only_new !== '0' ? 'checked' : ''} />Skip people already on the site</label>
+            <label class="field">If their DMs are closed, greet them in
+              <select id="w-chan"><option value="">Nowhere</option>${d.channels.map((c) => html`<option value="${c.id}" ${S.welcome_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select></label>
+            <div class="row" style="gap:8px"><button class="btn primary" id="w-save">Save</button><button class="btn" id="w-test" title="The bot sends you the welcome as a new member would get it">Send me a test</button></div>
+            <hr style="border:0;border-top:1px solid var(--line);margin:4px 0" />
+            <label class="row" style="gap:8px"><input type="checkbox" id="n-on" ${S.raid_notify_enabled === '1' ? 'checked' : ''} /><b>Raid notifications</b></label>
+            <div class="small muted">The first time someone signs up for a repeating raid, they're asked if they'd like a DM when the next one opens (Yes / Not now / Don't ask again). Members manage this on their profile.</div>
+          </div></div>`; })()}
+
         <div class="card">
           <div class="card-h"><h3 class="grow">Channels</h3><span class="small dim">${d.channels.length} text channels</span>${st.state === 'online' ? html`<button class="btn sm" id="chanrefresh" title="Re-read channels and roles from Discord now">${icon('refresh')}Refresh from Discord</button>` : ''}</div>
           <div class="card-b stack" style="gap:12px">
@@ -313,6 +331,28 @@ async function discordSection(view, head) {
       try { await api('/discord/channels/refresh', { method: 'POST', body: {} }); await loadChannels(true); toast('Channels and roles refreshed'); }
       catch (err) { toast(err.message, 'err'); }
       reload();
+    });
+    const saveWelcome = async (extra = {}) => {
+      await api('/settings', { method: 'PUT', body: {
+        welcome_enabled: q('#w-on').checked ? '1' : '0', welcome_message: q('#w-msg').value, welcome_ask_main: q('#w-main').checked ? '1' : '0',
+        welcome_rename: q('#w-nick').checked ? '1' : '0', welcome_only_new: q('#w-new').checked ? '1' : '0', welcome_channel_id: q('#w-chan').value,
+        raid_notify_enabled: q('#n-on').checked ? '1' : '0', ...extra } });
+      await loadMeta();
+    };
+    q('#w-save')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try { await saveWelcome(); toast('Saved'); } catch (err) { toast(err.message, 'err'); }
+      busy(e.currentTarget, false);
+    });
+    q('#n-on')?.addEventListener('change', async () => { try { await saveWelcome(); toast('Saved'); } catch (err) { toast(err.message, 'err'); } });
+    q('#w-test')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try {
+        await saveWelcome();
+        const r = await api('/admin/discord/welcome-test', { method: 'POST', body: {} });
+        toast(r.sent ? 'Sent: check your Discord DMs' : r.reason === 'dms closed' ? 'Your DMs are closed for this server' : 'Not sent', r.sent ? 'ok' : 'err');
+      } catch (err) { toast(err.message, 'err'); }
+      busy(e.currentTarget, false);
     });
     q('#recipechan')?.addEventListener('change', async (e) => {
       await api('/settings', { method: 'PUT', body: { recipe_channel_id: e.target.value } }).catch((err) => toast(err.message, 'err'));

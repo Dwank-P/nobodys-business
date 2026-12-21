@@ -38,6 +38,7 @@ export async function profilePage(view) {
           <div class="full"><button class="btn primary">Save</button></div>
         </div>
       </form>
+      <div class="card" id="notify" style="margin-top:18px"></div>
       <div class="card" id="agents" style="margin-top:18px"></div>
       <div class="card" style="margin-top:18px">
         <div class="card-h"><h3 class="grow">Site tour</h3></div>
@@ -47,6 +48,7 @@ export async function profilePage(view) {
     </div>`);
   view.querySelector('#tour').onclick = () => startTour('full');
   agentsCard(view.querySelector('#agents'));
+  notifyCard(view.querySelector('#notify'));
   const setAvatar = async (body) => {
     try { await api('/me/avatar', { method: 'PUT', body }); await loadMeta(); toast(body.remove ? (state.me.discord_id ? 'Back to your Discord picture' : 'Picture removed') : 'Picture updated'); rerenderShell(); }
     catch (err) { toast(err.message, 'err'); }
@@ -94,6 +96,21 @@ export async function profilePage(view) {
 }
 
 // Your AI agents: connect an assistant such as Claude to the site with your access (or less)
+// Raid notifications: Discord DMs when the next raid of a series opens
+async function notifyCard(card) {
+  const d = await api('/me/raid-notify').catch(() => null);
+  if (!d || !d.enabled) { card.remove(); return; }
+  card.innerHTML = html`<div class="card-h"><h3 class="grow">Raid notifications</h3></div>
+    <div class="card-b stack" style="gap:10px">
+      <div class="small muted">A Discord DM when the next raid of a repeating series opens for signups.${d.discord ? '' : ' Link Discord above to get them.'}</div>
+      ${d.list.length ? d.list.map((x) => html`<div class="row" style="gap:8px"><span class="grow">🔔 ${x.title}</span><button class="btn sm ghost" data-off="${x.series_id}">Stop</button></div>`)
+        : html`<div class="small dim">None yet. You'll be asked the first time you sign up for a repeating raid.</div>`}
+      <label class="row" style="gap:8px"><input type="checkbox" id="nask" ${d.prompt_off ? '' : 'checked'} /><span class="small">Ask me when I sign up for a repeating raid</span></label>
+    </div>`.s;
+  card.querySelectorAll('[data-off]').forEach((b) => b.onclick = async () => { await api(`/me/raid-notify/${b.dataset.off}`, { method: 'DELETE' }); toast('Stopped'); notifyCard(card); });
+  card.querySelector('#nask').onchange = async (e) => { await api('/me/raid-notify', { method: 'POST', body: { prompt_off: !e.target.checked } }); toast('Saved'); };
+}
+
 async function agentsCard(card, shown = null) {
   if (!card) return;
   let d;

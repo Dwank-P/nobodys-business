@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const express = require('express');
 const { all, get, run, tx, getSettings, setSetting, audit, raidChannel } = require('./db');
 const svc = require('./service');
+const DEFAULT_WELCOME = 'Welcome to the {server} server, {name}!';
 const armory = require('./armory');
 
 const router = express.Router();
@@ -125,6 +126,45 @@ router.get('/dkp/:discordId', (req, res) => {
   const recent = keys.length ? dkp.history({ account: keys[0], limit: 8 }).map((r) => ({ amount: r.amount, at: r.at, what: r.kind === 'reversal' ? `Undo: ${r.boss || r.item_name || (r.note || '').replace(/^Undid: /, '')}` : r.reason === 'item' ? (r.item_name || 'Item') : r.boss || r.note || REASON[r.reason] || r.reason })) : [];
   res.json({ name: u.display_name, balance, recent });
 });
+// ---- new members: welcome DM, main character, nickname ----
+router.get('/welcome', (req, res) => {
+  const st = getSettings();
+  res.json({
+    enabled: st.welcome_enabled === '1', message: st.welcome_message || DEFAULT_WELCOME, ask_main: st.welcome_ask_main !== '0',
+    rename: st.welcome_rename === '1', channel_id: st.welcome_channel_id || null, only_new: st.welcome_only_new !== '0',
+    guild_name: st.guild_name || '', site_url: process.env.SITE_URL || st.site_url || '',
+  });
+});
+// already known: a site account, or characters linked to this Discord user
+router.get('/welcome/known/:discordId', (req, res) => {
+  const u = get('SELECT * FROM users WHERE discord_id = ?', String(req.params.discordId));
+  const main = u ? get('SELECT name, surname FROM characters WHERE user_id = ? ORDER BY is_main DESC, id LIMIT 1', u.id) : null;
+  res.json({ known: !!(u && (!u.is_shadow || main)), has_main: !!main, main: main ? `${main.name}${main.surname ? ` ${main.surname}` : ''}` : null });
+});
+// "that's me": add (or claim) the character and make it their main; works before they ever sign in to the site
+router.post('/welcome/main', async (req, res) => {
+  const known = svc.userForDiscord(String(req.body.discord_id));
+  const existing = get("SELECT * FROM characters WHERE lower(name) = lower(?) AND lower(COALESCE(surname,'')) = lower(?)", String(req.body.name || ''), String(req.body.surname || ''));
+  // check ownership before creating anyone, so a refused link leaves nothing behind
+  if (existing && existing.user_id && existing.user_id !== known?.id) throw new HttpError(409, `${existing.name} ${existing.surname || ''} already belongs to someone on the site. Ask an officer if it's yours.`.replace(' .', '.'));
+  const u = known || svc.userForDiscord(String(req.body.discord_id), req.body.discord_name, { create: true });
+  if (u.role === 'pending') throw new HttpError(403, 'Your account is waiting for approval from an officer.');
+  const c = await svc.createCharacter({ ownerId: u.id, name: String(req.body.name || ''), surname: String(req.body.surname || ''), region: req.body.region || getSettings().region, lookup: true, actorId: u.id });
+  tx(() => { run('UPDATE characters SET is_main = 0 WHERE user_id = ?', u.id); run('UPDATE characters SET is_main = 1 WHERE id = ?', c.id); });
+  if (u.is_shadow && c.name) run('UPDATE users SET display_name = ? WHERE id = ? AND is_shadow = 1', c.name, u.id);
+  audit(u.id, 'character.main', `${c.full_name} (set from Discord)`);
+  res.json({ ...svc.getCharacter(c.id), nickname: getSettings().welcome_rename === '1' ? c.full_name : null });
+});
+// ---- raid notifications ----
+router.get('/raid-notify', (req, res) => res.json(require('./notify').pending()));
+router.post('/raid-notify/:id', (req, res) => { require('./notify').sent(int(req.params.id)); res.json({ ok: true }); });
+router.post('/raid-notify-answer', (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id));
+  if (!u) throw new HttpError(400, 'Unknown user.');
+  const choice = ['yes', 'later', 'never'].includes(req.body.choice) ? req.body.choice : 'later';
+  require('./notify').answer(u.id, int(req.body.series_id), choice);
+  res.json({ ok: true, choice });
+});
 router.get('/craft-requests/reminders', (req, res) => res.json(require('./tradeskills').remindersDue()));
 router.get('/craft-requests/changed', (req, res) => res.json(require('./tradeskills').dirtyRequests()));
 router.post('/craft-requests/:id/cleaned', (req, res) => { require('./tradeskills').cleaned(int(req.params.id)); res.json({ ok: true }); });
@@ -206,7 +246,8 @@ router.post('/signup', (req, res) => {
     status: req.body.status || 'signed', note: req.body.note || null, source: 'discord',
   });
   const mine = raid.signups.find((s) => s.user_id === u.id);
-  res.json({ ok: true, character: mine ? mine.full_name : null, spec: mine?.spec_name, status: mine?.status, raid_title: raid.title });
+  const offer = mine && mine.status !== 'absent' ? require('./notify').offerFor(u, raid) : null;
+  res.json({ ok: true, character: mine ? mine.full_name : null, spec: mine?.spec_name, status: mine?.status, raid_title: raid.title, notify_offer: offer });
 });
 
 router.post('/withdraw', (req, res) => {

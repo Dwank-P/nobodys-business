@@ -8,6 +8,20 @@ import { newBoardModal } from './strategies.js';
 
 const ROLES = ['tank', 'healer', 'melee', 'ranged'];
 
+// After a first signup for a repeating raid: offer a Discord DM when the next one opens
+function offerNotifications(o) {
+  const hasDiscord = !!state.me.discord_id;
+  const { el, close } = modal({ title: 'Get told about the next one?', body: html`<div class="stack" style="gap:8px">
+      <div>Want a Discord message when the next <b>${o.title}</b> opens for signups?</div>
+      ${hasDiscord ? '' : html`<div class="small muted">Link Discord on your profile first, so the bot can message you.</div>`}</div>`,
+    footer: html`<button class="btn ghost" data-a="never">Don't ask again</button><button class="btn" data-a="later">Not now</button><button class="btn primary" data-a="yes" ${hasDiscord ? '' : 'disabled'}>Yes, tell me</button>` });
+  el.querySelectorAll('[data-a]').forEach((b) => b.onclick = async () => {
+    try { await api('/me/raid-notify', { method: 'POST', body: { series_id: o.series_id, choice: b.dataset.a } }); } catch { /* ignore */ }
+    if (b.dataset.a === 'yes') toast("You'll get a Discord DM when the next one opens");
+    close();
+  });
+}
+
 export async function raidPage(view, id) {
   let raid;
   let myChars = [];
@@ -161,9 +175,11 @@ export async function raidPage(view, id) {
     view.querySelectorAll('[data-signup]').forEach((b) => b.onclick = async () => {
       busy(b);
       try {
-        raid = { ...(await api(`/raids/${id}/signup`, { method: 'POST', body: { character_id: Number(cs.value), spec_id: Number(view.querySelector('#my-spec').value) || null, status: b.dataset.signup, note: view.querySelector('#my-note').value } })), can_manage: raid.can_manage, signups_open: raid.signups_open };
+        const res = await api(`/raids/${id}/signup`, { method: 'POST', body: { character_id: Number(cs.value), spec_id: Number(view.querySelector('#my-spec').value) || null, status: b.dataset.signup, note: view.querySelector('#my-note').value } });
+        raid = { ...res, can_manage: raid.can_manage, signups_open: raid.signups_open };
         toast(b.dataset.signup === 'absent' ? 'Marked absent' : 'Signup saved');
         draw();
+        if (res.notify_offer) offerNotifications(res.notify_offer);
       } catch (e) { toast(e.message, 'err'); busy(b, false); }
     });
     view.querySelector('#withdraw')?.addEventListener('click', async () => {

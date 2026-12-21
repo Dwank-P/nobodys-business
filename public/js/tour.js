@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 3;
+export const TOUR_VERSION = 4;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -39,6 +39,10 @@ const STEPS = [
     body: 'Search a recipe to see who in the guild can make it, and send them a crafting request.' },
   { v: 3, target: nav('/dkp'), title: 'DKP',
     body: 'Points for raiding, spent on loot. Standings and history are here (or just your own points, if that\'s how the guild set it up). In game, the companion addon gives points for being on time, bosses and standby, and runs loot auctions with a bid window. You can also type <b>/dkp</b> in Discord.' },
+  { v: 4, when: () => state.meta.settings.raid_notify_enabled === '1', target: '.sidebar .me', title: 'Raid notifications',
+    body: 'Sign up for a repeating raid and you can ask for a Discord message whenever the next one opens. Manage them on your profile. In Discord, <b>/help</b> lists what the bot can do.' },
+  { v: 4, role: 'admin', target: nav('/admin/discord'), title: 'Welcome new members',
+    body: 'Under Discord → New members & notifications, the bot can DM people who join the server: your welcome, then their main character, looked up on the armory and linked to them before they ever sign in, and optionally their server nickname set to it.' },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

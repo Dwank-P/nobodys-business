@@ -268,10 +268,21 @@ CREATE INDEX IF NOT EXISTS idx_raids_start ON raids(starts_at);
 // ---------- Column migrations ----------
 function addColumn(table, col, def) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  if (cols.includes(col)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  return true;
 }
 addColumn('instances', 'discord_channel_id', 'TEXT');
 addColumn('discord_channels', 'can_thread', 'INTEGER NOT NULL DEFAULT 0'); // bot can open private threads there (crafting requests)
+// raid notifications: who wants a DM when the next raid of a repeating series opens for signups
+db.exec(`CREATE TABLE IF NOT EXISTS raid_subscriptions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  series_id INTEGER NOT NULL REFERENCES raid_series(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (user_id, series_id)
+)`);
+addColumn('users', 'notify_prompt_off', 'INTEGER NOT NULL DEFAULT 0'); // "don't ask again" about raid notifications
+if (addColumn('raids', 'notify_sent', 'INTEGER NOT NULL DEFAULT 0')) db.exec('UPDATE raids SET notify_sent = 1 WHERE discord_message_id IS NOT NULL'); // only raids posted from now on
 addColumn('users', 'title', 'TEXT');
 addColumn('users', 'avatar_file', 'TEXT'); // uploaded profile picture (in the uploads folder)
 addColumn('users', 'discord_avatar', 'TEXT'); // their Discord picture (server picture if set), used when they haven't uploaded one

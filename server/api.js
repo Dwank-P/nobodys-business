@@ -220,7 +220,9 @@ router.get('/meta', (req, res) => {
     me: publicUser(req.user),
     classes,
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
-    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined },
+    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
+      ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
+      raid_notify_enabled: s.raid_notify_enabled },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
     discord_login: discordLoginEnabled(),
@@ -492,6 +494,11 @@ router.get('/dkp/items', requireRole('member'), (req, res) => {
   res.json(all("SELECT id, name, quality FROM wow_items WHERE name LIKE ? AND COALESCE(quality, 0) >= 3 ORDER BY quality DESC, name LIMIT 20", `%${q}%`).map((i) => ({ ...i, ...dkp.priceFor(i.id) })));
 });
 router.get('/dkp/price/:item', requireRole('member'), (req, res) => res.json(dkp.priceFor(int(req.params.item))));
+
+router.post('/admin/discord/welcome-test', requireRole('admin'), async (req, res) => {
+  if (!req.user.discord_id) throw new HttpError(400, 'Link your Discord account on your profile first, so the bot knows where to send it.');
+  res.json(await discord.welcomeTest(req.user.discord_id));
+});
 
 // ================= First-run setup =================
 function setupSteps(req) {
@@ -1012,11 +1019,22 @@ router.delete('/raids/:id/managers/:userId', (req, res) => {
 // Signups
 router.post('/raids/:id/signup', requireRole('member'), (req, res) => {
   const raid = loadRaid(req);
-  res.json(svc.signUp({
+  const out = svc.signUp({
     raidId: raid.id, user: req.user, characterId: int(req.body.character_id), specId: int(req.body.spec_id),
     status: req.body.status || 'signed', note: str(req.body.note, 200), source: 'web',
-  }));
+  });
+  const status = req.body.status || 'signed';
+  res.json({ ...out, notify_offer: status !== 'absent' ? require('./notify').offerFor(req.user, out) : null });
 });
+// raid notifications (profile, and the prompt after a signup)
+router.get('/me/raid-notify', requireRole('member'), (req, res) => res.json({ enabled: require('./notify').enabled(), list: require('./notify').list(req.user.id), prompt_off: !!get('SELECT notify_prompt_off FROM users WHERE id = ?', req.user.id)?.notify_prompt_off, discord: !!req.user.discord_id }));
+router.post('/me/raid-notify', requireRole('member'), (req, res) => {
+  const choice = ['yes', 'later', 'never'].includes(req.body.choice) ? req.body.choice : 'later';
+  if (req.body.series_id) require('./notify').answer(req.user.id, int(req.body.series_id), choice);
+  if (req.body.prompt_off !== undefined) run('UPDATE users SET notify_prompt_off = ? WHERE id = ?', req.body.prompt_off ? 1 : 0, req.user.id);
+  res.json({ ok: true });
+});
+router.delete('/me/raid-notify/:series', requireRole('member'), (req, res) => { require('./notify').unsubscribe(req.user.id, int(req.params.series)); res.json({ ok: true }); });
 router.delete('/raids/:id/signup', (req, res) => {
   const raid = loadRaid(req);
   res.json(svc.withdraw({ raidId: raid.id, userId: req.user.id }));
@@ -1224,15 +1242,18 @@ router.post('/raids/:id/discord/roster', (req, res) => {
 
 // ================= Admin: settings, classes, specs, instances =================
 router.put('/settings', requireRole('admin'), (req, res) => {
-  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id'];
+  const allowed = ['guild_name', 'site_tagline', 'region', 'registration', 'discord_channel_id', 'post_before_hours', 'craft_channel_id', 'recipe_channel_id',
+    'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled'];
   if (req.body.recipe_channel_id !== undefined) setSetting('recipe_howto_message_id', ''); // the bot posts its how-to in the new channel
+  const restartBot = req.body.welcome_enabled !== undefined && String(req.body.welcome_enabled) !== (getSettings().welcome_enabled || '');
   for (const k of allowed) if (req.body[k] !== undefined) {
-    let v = str(req.body[k], 100);
+    let v = str(req.body[k], k === 'welcome_message' ? 1500 : 100);
     if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');
     if (k === 'registration' && !['open', 'approval', 'closed'].includes(v)) throw new HttpError(400, 'Invalid registration mode.');
     if (k === 'post_before_hours') v = v === '' || v == null ? '' : String(Math.min(Math.max(int(v) || 0, 0), 1440));
     setSetting(k, v);
   }
+  if (restartBot) discord.restart().catch(() => {}); // joining members are only reported with the Server Members intent
   audit(req.user.id, 'settings.update', null);
   const { discord_bot_token, discord_client_secret, ...safe } = getSettings(); // never send secrets to the browser
   res.json(safe);
