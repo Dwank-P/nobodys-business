@@ -341,6 +341,14 @@ addColumn('raids', 'roster_post', 'INTEGER NOT NULL DEFAULT 0'); // 1 = post/ref
 addColumn('raids', 'roster_message_id', 'TEXT');
 addColumn('raids', 'roster_channel_id', 'TEXT');
 addColumn('raids', 'series_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = this date's time or notes were changed by hand; series edits leave those alone
+addColumn('audit_log', 'subject_user_id', 'INTEGER'); // the member a change was about (role, title), for their history
+db.exec(`CREATE TABLE IF NOT EXISTS member_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
 addColumn('raids', 'remind_min', 'INTEGER'); // reminder this many minutes before the start (NULL = the site default, 0 = none)
 addColumn('raids', 'remind_sent', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('raids', 'loot_mode', 'TEXT'); // 'dkp' | 'roll' | 'softres' | 'council' (NULL = the site default)
@@ -441,11 +449,11 @@ function getSettings() {
 function setSetting(k, v) {
   run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, String(v ?? ''));
 }
-function audit(userId, action, details, raidId = null) {
+function audit(userId, action, details, raidId = null, subjectUserId = null) {
   // changes an AI agent makes are logged as its member, marked with the agent
   let agent = null; try { agent = require('./agents').current(); } catch { /* */ }
   const d = agent && !String(details || '').includes('via AI agent') ? `${details ?? ''} · via AI agent “${agent.name}”` : details;
-  run('INSERT INTO audit_log (user_id, raid_id, action, details) VALUES (?,?,?,?)', userId ?? null, raidId, action, d ?? null);
+  run('INSERT INTO audit_log (user_id, raid_id, action, details, subject_user_id) VALUES (?,?,?,?,?)', userId ?? null, raidId, action, d ?? null, subjectUserId);
 }
 // Which channel a raid posts to: its own choice, else its instance's channel, else the site default.
 function raidChannel(raid) {

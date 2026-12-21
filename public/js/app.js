@@ -5,6 +5,7 @@ import { raidsPage } from './pages/raids.js';
 import { raidPage } from './pages/raid.js';
 import { charactersPage } from './pages/characters.js';
 import { membersPage } from './pages/members.js';
+import { memberPage } from './pages/member.js';
 import { adminPage } from './pages/admin.js';
 import { profilePage } from './pages/profile.js';
 import { authPage } from './pages/auth.js';
@@ -25,6 +26,7 @@ const routes = [
   [/^\/raids\/(\d+)$/, raidPage, 'Raid'],
   [/^\/characters$/, charactersPage, 'Characters'],
   [/^\/members$/, membersPage, 'Members'],
+  [/^\/members\/(\d+)$/, memberPage, 'Member'],
   [/^\/admin(?:\/(\w+))?$/, adminPage, 'Admin'],
   [/^\/profile$/, profilePage, 'Profile'],
   [/^\/strategies$/, strategiesPage, 'Strategy boards'],

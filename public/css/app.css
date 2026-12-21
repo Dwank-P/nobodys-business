@@ -707,3 +707,10 @@ input[type=color] { padding: 2px; height: 38px; }
 .sg-group { border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
 .sg-p { font-size: 13px; }
 .gold-t { color: var(--gold, #e2b866); }
+
+/* member history */
+.tl-row { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.tl-row:last-child { border-bottom: 0; }
+.tl-ic { width: 18px; flex: none; }
+.note-item { border-left: 3px solid var(--amber); padding: 4px 0 4px 10px; }
+.tabs.sm a { padding: 4px 8px; font-size: 13px; }

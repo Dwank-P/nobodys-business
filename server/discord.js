@@ -123,7 +123,7 @@ function applyRole(user, access, why = 'Discord roles') {
   if (!access.allowed) role = 'pending';
   if (!role || role === user.role) return user;
   run('UPDATE users SET role = ? WHERE id = ?', role, user.id);
-  audit(null, 'user.role', `${user.display_name}: ${user.role} → ${role} (${why})`);
+  audit(null, 'user.role', `${user.display_name}: ${user.role} → ${role} (${why})`, null, user.id);
   return { ...user, role };
 }
 

@@ -489,6 +489,31 @@ router.post('/dkp/import', requireRole('member'), (req, res) => {
   }
   res.json({ ...r, recorder: parsed.recorder, attendance, raid_id: raidId });
 });
+// ---- member history and officer notes (raid leaders and up; never the member themselves) ----
+router.get('/members/:id/history', requireRole('raid_leader'), (req, res) => {
+  const id = int(req.params.id);
+  if (id === req.user.id && !auth.hasRole(req.user, 'admin')) throw new HttpError(403, "Officers' notes about you aren't shown to you.");
+  const h = require('./members').history(id);
+  if (!h) throw new HttpError(404, 'Member not found.');
+  const a = require('./attendance').stats({ userId: id }).members[0] || null;
+  const accts = dkp.accountsOf(id);
+  const bal = dkp.config().enabled ? dkp.accounts().filter((x) => accts.includes(x.key)).reduce((n, x) => n + x.balance, 0) : null;
+  res.json({ ...h, attendance: a, dkp: bal });
+});
+router.post('/members/:id/notes', requireRole('raid_leader'), (req, res) => {
+  const id = int(req.params.id);
+  if (id === req.user.id) throw new HttpError(400, "You can't write notes about yourself.");
+  if (!get('SELECT 1 FROM users WHERE id = ?', id)) throw new HttpError(404, 'Member not found.');
+  require('./members').addNote(id, req.user.id, req.body.text);
+  res.json(require('./members').notes(id));
+});
+router.delete('/member-notes/:id', requireRole('raid_leader'), (req, res) => {
+  const n = get('SELECT * FROM member_notes WHERE id = ?', int(req.params.id));
+  if (!n) throw new HttpError(404, 'Note not found.');
+  if (n.author_id !== req.user.id && !auth.hasRole(req.user, 'admin')) throw new HttpError(403, 'Only the author or an admin can delete a note.');
+  run('DELETE FROM member_notes WHERE id = ?', n.id);
+  res.json(require('./members').notes(n.user_id));
+});
 // ---- readiness (raid managers) ----
 router.get('/raids/:id/readiness', requireRole('member'), (req, res) => res.json(require('./readiness').forRaid(attendanceRaid(req).id)));
 router.post('/raids/:id/readiness/check', requireRole('member'), async (req, res) => {
@@ -870,7 +895,7 @@ router.patch('/users/:id', requireRole('admin'), wrap(async (req, res) => {
       if (role === 'owner') run("UPDATE users SET role = 'admin' WHERE id = ?", me.id); // transfer ownership
       run('UPDATE users SET role = ?, role_locked = 1 WHERE id = ?', role, target.id); // hand-set: Discord sync leaves it alone
     });
-    audit(me.id, 'user.role', `${target.display_name}: ${target.role} → ${role}`);
+    audit(me.id, 'user.role', `${target.display_name}: ${target.role} → ${role}`, null, target.id);
   }
   if (req.body.role_from_discord) {
     if (!isOwner && auth.RANK[target.role] >= auth.RANK.admin) throw new HttpError(403, 'Only the guild owner can change admin roles.');
@@ -882,7 +907,7 @@ router.patch('/users/:id', requireRole('admin'), wrap(async (req, res) => {
   }
   if (req.body.title !== undefined) {
     run('UPDATE users SET title = ? WHERE id = ?', str(req.body.title, 32) || null, target.id);
-    audit(me.id, 'user.title', `${target.display_name}: ${str(req.body.title, 32) || '(none)'}`);
+    audit(me.id, 'user.title', `${target.display_name}: ${str(req.body.title, 32) || '(none)'}`, null, target.id);
   }
   if (req.body.display_name) run('UPDATE users SET display_name = ? WHERE id = ?', str(req.body.display_name, 48), target.id);
   if (req.body.reset_password) {
