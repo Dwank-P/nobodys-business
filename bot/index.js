@@ -102,12 +102,17 @@ function raidMessage(r) {
   // the spec icon already says the spec, so the name is only spelled out when there's no icon for it
   const line = (s, withGroup) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${withGroup && s.group_no ? ` · G${((s.group_no - 1) % G) + 1}` : ''}`;
   // one inline field per role; custom emojis don't show in field titles, so the role heading sits at the top of the field
-  const roleFields = (list, { withGroup = false, showTargets = false, skipEmpty = false } = {}) => {
+  // titled: the role name is the field's title (plain text, as Discord can't show custom emojis there), so the
+  // columns sit right under a team header instead of below an empty title line
+  const roleFields = (list, { withGroup = false, showTargets = false, skipEmpty = false, titled = false } = {}) => {
     for (const role of ['tank', 'healer', 'melee', 'ranged']) {
       const l = list.filter((x) => x.role === role).sort((a, b) => (a.group_no || 99) - (b.group_no || 99) || (a.position ?? 0) - (b.position ?? 0));
       if (skipEmpty && !l.length) continue;
       const count = showTargets && targets[role] != null ? `${l.length}/${targets[role]}` : `${l.length}`;
-      embed.addFields({ name: '\u200b', value: trimList([`${roleIc(role)} **${ROLE_NAME[role]}** (${count})`, ...(l.length ? l.map((x) => line(x, withGroup)) : ['—'])]), inline: true });
+      const lines = l.length ? l.map((x) => line(x, withGroup)) : ['—'];
+      embed.addFields(titled
+        ? { name: `${ROLE_NAME[role]} (${count})`, value: trimList(lines), inline: true }
+        : { name: '\u200b', value: trimList([`${roleIc(role)} **${ROLE_NAME[role]}** (${count})`, ...lines]), inline: true });
     }
   };
   if (!rostered) {
@@ -118,13 +123,13 @@ function raidMessage(r) {
     for (let t = 1; t <= T; t++) {
       const team = active.filter((x) => inTeam(x, t));
       if (!team.length && T > 1) continue;
-      embed.addFields({ name: `${T > 1 ? `Team ${t}` : 'Roster'} · ${team.length}/${r.size}`, value: '\u200b', inline: false });
-      roleFields(team, { withGroup: true, skipEmpty: true });
+      embed.addFields({ name: '\u200b', value: `**${T > 1 ? `Team ${t}` : 'Roster'} · ${team.length}/${r.size}**`, inline: false });
+      roleFields(team, { withGroup: true, skipEmpty: true, titled: true });
     }
     const pool = active.filter((x) => !x.roster_state || x.roster_state === 'pending');
     if (pool.length) {
-      embed.addFields({ name: `Not assigned yet · ${pool.length}`, value: '\u200b', inline: false });
-      roleFields(pool, { skipEmpty: true });
+      embed.addFields({ name: '\u200b', value: `**Not assigned yet · ${pool.length}**`, inline: false });
+      roleFields(pool, { skipEmpty: true, titled: true });
     }
     const bench = active.filter((x) => x.roster_state === 'bench');
     if (bench.length) embed.addFields({ name: `Bench (${bench.length})`, value: trimList(bench.map((x) => `${specIcon(x)} ${x.full_name}`), 900), inline: false });
