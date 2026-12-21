@@ -701,3 +701,9 @@ input[type=color] { padding: 2px; height: 38px; }
 .member-pick { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-top: 6px; }
 .member-pick .mp-q { width: 100%; margin-bottom: 6px; }
 .member-pick .mp-list { max-height: 150px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 10px; font-size: 13px; }
+
+/* roster suggestion */
+.sg-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.sg-group { border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+.sg-p { font-size: 13px; }
+.gold-t { color: var(--gold, #e2b866); }

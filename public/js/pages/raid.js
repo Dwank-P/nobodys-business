@@ -409,7 +409,7 @@ export async function raidPage(view, id) {
     const poolByRole = ROLES.map((ro) => [ro, pool.filter((s) => s.role === ro)]).filter(([, l]) => l.length);
     render(t, html`
       <div class="row wrap" style="margin-bottom:14px">
-        <button class="btn primary sm" id="autofill">${icon('wand')}Auto-fill roster</button>
+        <button class="btn primary sm" id="autofill" title="Suggests teams and groups from the signups: attendance, bench rotation and class buffs. You see it before anything changes.">${icon('wand')}Suggest roster</button>
         <button class="btn sm" id="addsignup">${icon('plus')}Add a character</button>
         <button class="btn sm" id="export">${icon('download')}Export</button>
         <button class="btn sm ghost" id="clear">${icon('refresh')}Clear roster</button>
@@ -443,10 +443,30 @@ export async function raidPage(view, id) {
     };
     t.querySelector('#teamless').onclick = () => setTeams(T - 1);
     t.querySelector('#teammore').onclick = () => setTeams(T + 1);
-    t.querySelector('#autofill').onclick = async () => {
-      if (r.summary.counts.roster && !(await confirmDialog('Auto-fill the roster?', T > 1 ? `This rebuilds all ${T} teams from the signups, giving each team your composition targets and sharing players out evenly. Manual placements will be replaced.` : 'This rebuilds every group from the signups, using your composition targets. Manual placements will be replaced.', { danger: false, ok: 'Auto-fill' }))) return;
-      raid = { ...(await api(`/raids/${id}/autofill`, { method: 'POST', body: {} })), can_manage: true, signups_open: raid.signups_open };
-      toast('Roster filled'); draw();
+    t.querySelector('#autofill').onclick = async (e) => {
+      busy(e.currentTarget);
+      let p;
+      try { p = await api(`/raids/${id}/suggest`); } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); return; }
+      busy(e.currentTarget, false);
+      const who = (x) => html`<div class="sg-p"><span style="color:${x.class_color || '#9aa0b0'}">${roleIcon(x.role)} ${x.name}</span>${x.note ? html` <span class="small gold-t">${x.note}</span>` : ''}</div>`;
+      const { el, close } = modal({
+        title: 'Suggested roster', wide: true,
+        body: html`<div class="stack" style="gap:14px">
+          <div class="small muted">Signed up first, then running late, then tentative. Within that: attendance${p.attendance_tracked ? '' : ' (none tracked yet)'}, people benched recently move up so the bench rotates, and no-shows move down. Each team gets your composition targets, and a benched player is swapped in to cover a missing class buff where possible.${r.summary.counts.roster ? html` <b>This replaces the current roster.</b>` : ''}</div>
+          ${p.teams.map((tm) => html`<div>
+            ${p.teams.length > 1 ? html`<h4 style="margin:0 0 6px">Team ${tm.team}</h4>` : ''}
+            ${tm.missing_buffs.length ? html`<div class="small amber-t" style="margin-bottom:6px">No one for: ${tm.missing_buffs.join(', ')}</div>` : ''}
+            <div class="sg-groups">${tm.groups.map((g, gi) => html`<div class="sg-group"><div class="small dim">Group ${gi + 1}</div>${g.map(who)}</div>`)}</div></div>`)}
+          ${p.bench.length ? html`<div><h4 style="margin:0 0 6px">Bench</h4><div class="stack" style="gap:3px">${p.bench.map((b) => html`<div class="small"><span style="color:${b.class_color || '#9aa0b0'}">${b.name}</span> <span class="dim">· ${b.reason}</span></div>`)}</div></div>` : ''}
+        </div>`,
+        footer: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="sg-use">${icon('check')}Use this roster</button>`,
+      });
+      el.querySelector('[data-close]').onclick = close;
+      el.querySelector('#sg-use').onclick = async (ev) => {
+        busy(ev.currentTarget);
+        try { raid = { ...(await api(`/raids/${id}/autofill`, { method: 'POST', body: {} })), can_manage: true, signups_open: raid.signups_open }; toast('Roster filled'); close(); draw(); }
+        catch (err) { toast(err.message, 'err'); busy(ev.currentTarget, false); }
+      };
     };
     t.querySelector('#clear').onclick = async () => {
       if (!(await confirmDialog('Clear roster?', 'Everyone goes back to the signup list. Signups are kept.', { ok: 'Clear' }))) return;

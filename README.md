@@ -15,7 +15,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - **DKP** with an append-only ledger: on-time (counted from an early window), boss, time-in-raid and raid-end points, standby share, open / second-price / static auctions, zero-sum, off-spec bids, minimum bid and steps, anti-snipe, ties, negative limits, caps, alts sharing a balance, and scheduled decay with a floor. Rules are set on the site and sent to the companion addon, which runs points and auctions in the raid and syncs them over guild addon messages. Visibility by role: members can be limited to their own points. `/dkp` in Discord shows your balance.
 - **Pugs from the armory**: in a raid's *Add a character* window, typing a full name or pasting an armory link that matches nobody on the site looks up anyone on the Forever armory, in the guild or not, and adds them to the raid without a site account. Pugs carry a PUG tag on the roster and are hidden from the guild roster unless you tick *Show pugs*. Guildmates who aren't on the site yet aren't tagged. If a pug joins the site and adds that character, it becomes theirs.
 - **Site tour**: new members get a quick, skippable walkthrough of the tools that ends at adding their character. When features are added, existing members see a short *What's new* covering only what changed since they last looked. Replay it from the profile page.
-- **Drag-and-drop roster builder**: groups of 5, bench, swap players, one-click **auto-fill** from your composition targets, and export as a Discord post, `/inv` macro or CSV.
+- **Drag-and-drop roster builder**: groups of 5, bench, swap players, **Suggest roster** (a preview of teams and groups from your composition targets, attendance, bench rotation and class buffs, with the reason each benched player sits out), and export as a Discord post, `/inv` macro or CSV.
 - **Signups**: signed, tentative, late or absent, with spec choice per raid and notes for the raid leader. Pages refresh live when people sign up from Discord.
 - **Characters and specs**: main and off spec per character, main/alt flags, guild roster with class and role filters. Admins can edit classes, specs, roles and colours to match Forever.
 - **Armory links** for every character (`worldofwarcraft.blizzard.com/.../forever/{region}/armory/character/{name}-{surname}`). Type "Firstname Surname" or paste an armory link to look a character up. With Battle.net API keys, class, spec, level, race, guild, item level and portrait fill in automatically.
@@ -150,7 +150,7 @@ After creating a raid or two on the site:
 docker compose exec -e SITE=http://localhost:3000 web node scripts/demo-seed.js
 ```
 
-This adds 38 characters (from fake Discord users) and signs them up, so you can try auto-fill and drag-and-drop.
+This adds 38 characters (from fake Discord users) and signs them up, so you can try Suggest roster and drag-and-drop.
 
 ## Armory lookups (optional, free)
 

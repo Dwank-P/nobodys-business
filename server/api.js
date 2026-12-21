@@ -1302,6 +1302,11 @@ router.put('/raids/:id/teams', (req, res) => {
   audit(req.user.id, 'raid.update', `${raid.title}: ${n} team${n === 1 ? '' : 's'}`, raid.id);
   res.json(svc.getRaid(raid.id));
 });
+router.get('/raids/:id/suggest', (req, res) => {
+  const raid = loadRaid(req);
+  mustManage(req, raid);
+  res.json(require('./suggest').plan(svc.getRaid(raid.id)));
+});
 router.post('/raids/:id/autofill', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);

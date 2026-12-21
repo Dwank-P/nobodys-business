@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 10;
+export const TOUR_VERSION = 11;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -59,6 +59,8 @@ const STEPS = [
     body: "Before a raid you're signed up for, the bot sends you a reminder on Discord with <b>Running late</b> and <b>Can't make it</b> buttons. Each raid sets how long before (raid leaders can change it in the raid's settings)." },
   { v: 10, target: '.sidebar .me', title: 'Raids in your calendar',
     body: "Your profile has a <b>Calendar</b> link: subscribe to it in Google, Apple or Outlook and raids appear in your own calendar, in your time zone. It's off until you turn it on. In game, the addon's Import tab can add upcoming raids to the in-game calendar." },
+  { v: 11, role: 'raid_leader', target: nav('/raids'), title: 'Suggest roster',
+    body: "On a raid's Roster tab, <b>Suggest roster</b> builds the teams for you: signed-up players first, then by attendance, with people benched recently moving up so the bench rotates. It covers class buffs where it can and shows why each benched player sits out. Nothing changes until you press Use this roster." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',
