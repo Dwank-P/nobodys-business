@@ -30,7 +30,7 @@ export async function charactersPage(view) {
           <div class="sub">${scope === 'mine' ? 'Your characters, specs and armory links.' : `${chars.filter((c) => !c.is_pug).length} characters across the guild.`}</div></div>
         <div class="actions">
           <div class="btn-group"><button class="btn sm ${scope === 'mine' ? 'on' : ''}" data-scope="mine">Mine</button><button class="btn sm ${scope === 'all' ? 'on' : ''}" data-scope="all">Whole guild</button></div>
-          ${state.me.role !== 'pending' ? html`<button class="btn primary" id="add">${icon('plus')}Add character</button>` : ''}
+          <button class="btn primary" id="add">${icon('plus')}Add character</button>
         </div>
       </div>
       ${scope === 'all' ? html`<div class="card card-b stack" style="margin-bottom:18px;gap:12px">
@@ -89,7 +89,7 @@ export async function charactersPage(view) {
         <td><span class="row" style="gap:6px">${c.off_role ? roleIcon(c.off_role) : ''}${c.off_spec_name || html`<span class="dim">—</span>`}</span></td>
         <td>${c.level || html`<span class="dim">—</span>`}</td>
         <td>${c.is_pug ? html`<b class="pug-tag">PUG</b>` : c.owner_name || html`<span class="dim">Unclaimed</span>`}${c.owner_discord ? html` <span class="discord small">@${c.owner_discord}</span>` : ''}
-          ${!c.user_id && state.me.role !== 'pending' ? html` <button class="btn sm" data-claim="${c.id}" title="Make this character yours">${icon('plus')}Claim</button>` : ''}</td>
+          ${!c.user_id ? html` <button class="btn sm" data-claim="${c.id}" title="Make this character yours">${icon('plus')}Claim</button>` : ''}</td>
         <td class="nowrap"><a class="btn sm icon ghost" href="${c.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a>
           ${mineOrLead(c) ? html`<button class="btn sm icon ghost" data-edit="${c.id}" title="Edit">${icon('edit')}</button><button class="btn sm icon ghost" data-del="${c.id}" title="Remove">${icon('trash')}</button>` : ''}</td>
       </tr>`)}</tbody></table></div>`;

@@ -148,7 +148,6 @@ router.post('/welcome/main', async (req, res) => {
   // check ownership before creating anyone, so a refused link leaves nothing behind
   if (existing && existing.user_id && existing.user_id !== known?.id) throw new HttpError(409, `${existing.name} ${existing.surname || ''} already belongs to someone on the site. Ask an officer if it's yours.`.replace(' .', '.'));
   const u = known || svc.userForDiscord(String(req.body.discord_id), req.body.discord_name, { create: true });
-  if (u.role === 'pending') throw new HttpError(403, 'Your account is waiting for approval from an officer.');
   const c = await svc.createCharacter({ ownerId: u.id, name: String(req.body.name || ''), surname: String(req.body.surname || ''), region: req.body.region || getSettings().region, lookup: true, actorId: u.id });
   tx(() => { run('UPDATE characters SET is_main = 0 WHERE user_id = ?', u.id); run('UPDATE characters SET is_main = 1 WHERE id = ?', c.id); });
   if (u.is_shadow && c.name) run('UPDATE users SET display_name = ? WHERE id = ? AND is_shadow = 1', c.name, u.id);
@@ -223,8 +222,7 @@ router.get('/users/:discordId/characters', (req, res) => {
 
 router.post('/characters', async (req, res) => {
   const u = svc.userForDiscord(String(req.body.discord_id), req.body.discord_name, { create: true });
-  if (u.role === 'pending') throw new HttpError(403, 'Your account is awaiting approval from an officer.');
-  const input = [req.body.name, req.body.surname].filter(Boolean).join(' ');
+    const input = [req.body.name, req.body.surname].filter(Boolean).join(' ');
   const spec = req.body.spec ? get('SELECT s.*, c.name AS class_name FROM specs s JOIN classes c ON c.id = s.class_id WHERE s.id = ?', int(req.body.spec)) : null;
   const c = await svc.createCharacter({
     ownerId: u.id, input, region: req.body.region || getSettings().region,

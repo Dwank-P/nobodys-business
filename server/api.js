@@ -766,7 +766,7 @@ router.delete('/admin/agents/:id', requireRole('owner'), (req, res) => {
 });
 
 // ================= Guild roster (from the armory) =================
-router.get('/guild-roster', requireRole('member'), (req, res) => res.json({ ...require('./guild').info(), members: require('./guild').list() }));
+router.get('/guild-roster', requireRole('pending'), (req, res) => res.json({ ...require('./guild').info(), members: require('./guild').list() }));
 router.put('/admin/guild', requireRole('admin'), wrap(async (req, res) => {
   const g = require('./guild');
   if (req.body.clear) { g.clear(); return res.json(g.info()); }
@@ -799,7 +799,8 @@ router.get('/characters', (req, res) => {
   res.json(scope === 'all' ? svc.listCharacters() : svc.listCharacters({ userId: req.user.id }));
 });
 
-router.post('/characters', requireRole('member'), wrap(async (req, res) => {
+// pending members can add their characters too, so officers can see who they are before approving them
+router.post('/characters', requireRole('pending'), wrap(async (req, res) => {
   const b = req.body;
   let ownerId = req.user.id;
   if (b.user_id !== undefined && int(b.user_id) !== req.user.id) {
@@ -815,7 +816,7 @@ router.post('/characters', requireRole('member'), wrap(async (req, res) => {
 }));
 
 // Claim an unowned character (released by a removed account, or a pug who joined the site)
-router.post('/characters/:id/claim', requireRole('member'), (req, res) => {
+router.post('/characters/:id/claim', requireRole('pending'), (req, res) => {
   const c = get('SELECT * FROM characters WHERE id = ?', int(req.params.id));
   if (!c) throw new HttpError(404, 'Character not found.');
   if (c.user_id === req.user.id) return res.json(svc.getCharacter(c.id));

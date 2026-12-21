@@ -23,7 +23,7 @@ export async function dashboardPage(view) {
       </div>
     </div>
 
-    ${state.me.role === 'pending' ? html`<div class="card card-b mt" style="margin:0 0 18px;border-color:rgba(240,173,78,.35)"><b>Your account is waiting for approval.</b> <span class="muted">An officer will let you in shortly. You can look around in the meantime.</span></div>` : ''}
+    ${state.me.role === 'pending' ? html`<div class="card card-b mt" style="margin:0 0 18px;border-color:rgba(240,173,78,.35)"><b>Your account is waiting for approval.</b> <span class="muted">An officer will let you in shortly. Meanwhile, <a href="/characters" data-link>add your characters</a> so they know who you are.</span></div>` : ''}
 
     ${live.length ? html`<div class="row" style="margin-bottom:10px"><h2>Live strategy boards</h2><a class="right small" href="/strategies" data-link>All boards →</a></div>
       <div style="margin-bottom:22px">${liveCards(live)}</div>` : ''}
