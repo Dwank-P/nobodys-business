@@ -828,6 +828,16 @@ async function onNotifyButton(i) {
   const text = { yes: "🔔 Done. I'll DM you when the next one opens. Turn it off any time on your profile on the website.", later: 'OK, not now.', never: "OK, I won't ask again. You can still turn notifications on from your profile." }[choice];
   return i.update({ content: text, components: [] });
 }
+// a reminder's buttons
+async function onReminderButton(i) {
+  const [, status, raidId] = i.customId.split(':');
+  try {
+    const r = await api('POST', '/reminder-answer', { ...who(i), raid_id: Number(raidId), status });
+    await i.update({ components: [] }).catch(() => {});
+    await i.followUp({ content: status === 'absent' ? `Got it: you're marked absent for **${r.raid_title}**. Thanks for letting us know.` : `Got it: you're marked as running late for **${r.raid_title}**.` });
+    sync(i.client);
+  } catch (e) { await i.reply({ content: `⚠️ ${e.message}` }).catch(() => {}); }
+}
 async function sendRaidNotifications(client) {
   let list; try { list = await api('GET', '/raid-notify'); } catch { return; }
   for (const r of list) {
@@ -972,6 +982,7 @@ function createBot(cfg = {}) {
       if (i.isButton() && i.customId.startsWith('cr:')) return onCraftButton(i);
       if (i.isButton() && i.customId.startsWith('wm:')) return onMainButton(i);
       if (i.isButton() && i.customId.startsWith('rn:')) return onNotifyButton(i);
+      if (i.isButton() && i.customId.startsWith('rm:')) return onReminderButton(i);
       if (i.isStringSelectMenu() && (i.customId.startsWith('rq:') || i.customId === 'rs:pick')) return onRecipeSelect(i);
       if (i.isModalSubmit() && i.customId.startsWith('rm:')) return onRequestModal(i);
       if (i.isButton() && i.customId.startsWith('su:')) {

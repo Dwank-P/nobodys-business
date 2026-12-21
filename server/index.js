@@ -102,4 +102,5 @@ app.listen(port, () => {
   require('./dkp').start();
   require('./backup').start();
   require('./readiness').start();
+  require('./reminders').start();
 });

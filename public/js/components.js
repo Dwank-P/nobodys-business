@@ -164,6 +164,7 @@ export function characterModal({ char = null, onSaved, forUserId, users } = {}) 
     }).catch(() => {});
   }
 
+  el.querySelector('#lootmode')?.addEventListener('change', (e) => { el.querySelector('#srbox').hidden = !(e.target.value === 'softres' || (!e.target.value && state.meta.settings.loot_default === 'softres')); });
   el.querySelector('#save').addEventListener('click', async (e) => {
     if (!f.reportValidity()) return;
     const d = formData(f);
@@ -285,6 +286,12 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
           <label class="field" style="flex:1"><span class="row" style="gap:6px">${roleIcon('melee')}${roleIcon('ranged')}DPS</span><input type="number" name="target_dps" id="td" min="0" max="40" value="${r.target_dps}" /></label>
         </div></div>
       <label class="field full">Description / notes<textarea name="description" placeholder="Consumables, strategy, loot rules, meeting point…">${r.description || ''}</textarea></label>
+      ${(() => { const LOOT = { dkp: 'DKP bidding', roll: 'Rolls: main spec over off spec', softres: 'Soft reserve, then rolls', council: 'Loot council' };
+        const def = LOOT[state.meta.settings.loot_default || 'roll'];
+        return html`<label class="field">Loot rules<select name="loot_mode" id="lootmode"><option value="">Guild default (${def})</option>${Object.entries(LOOT).map(([k, l]) => html`<option value="${k}" ${r.loot_mode === k ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <label class="field" id="srbox" ${r.loot_mode === 'softres' || (!r.loot_mode && state.meta.settings.loot_default === 'softres') ? '' : 'hidden'}>Soft reserves each<select name="sr_count"><option value="">Guild default (${state.meta.settings.sr_default || 1})</option>${[1, 2, 3].map((n) => html`<option value="${n}" ${r.sr_count === n ? 'selected' : ''}>${n}</option>`)}</select></label>`; })()}
+      ${state.meta.bot_enabled ? html`<label class="field">Discord reminder<select name="remind_min"><option value="">Guild default (${(() => { const m = state.meta.settings.remind_default_min ?? 60; return m ? (m >= 60 ? `${m / 60} h` : `${m} min`) + ' before' : 'none'; })()})</option>
+        ${[[0, 'No reminder'], [15, '15 min before'], [30, '30 min before'], [60, '1 hour before'], [120, '2 hours before'], [360, '6 hours before'], [1440, '1 day before']].map(([m, l]) => html`<option value="${m}" ${r.remind_min === m ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}
       ${state.meta.bot_enabled ? html`
         <label class="field">Discord channel${channelField('discord_channel_id', r.discord_channel_id, channels, 'Default for this raid instance')}</label>
         <div class="field">${editing ? 'Signup post goes up' : html`<label class="check" style="margin:0"><input type="checkbox" name="post_to_discord" id="postdc" checked /> Post signups to Discord</label>`}

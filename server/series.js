@@ -5,10 +5,16 @@ const { all, get, run, tx, audit, bumpRaid } = require('./db');
 const AHEAD = 4;          // how many upcoming raids an ongoing series keeps on the calendar
 const MAX_COUNT = 52;     // cap for "after N raids"
 
+// per-raid settings stored outside the main columns list: reminder and loot rules
+const EXTRAS = ['remind_min', 'loot_mode', 'sr_count'];
+function setExtras(id, t) {
+  run('UPDATE raids SET remind_min = ?, loot_mode = ?, sr_count = ? WHERE id = ?', t.remind_min ?? null, t.loot_mode ?? null, t.sr_count ?? null, id);
+}
 function insertRaid(t, startIso, seriesId, userId) {
   const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, discord_post, created_by, series_id, post_before_hours)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.title, t.instance_id, startIso, t.duration_min, t.size, t.target_tanks, t.target_healers, t.target_dps,
   t.description, t.signups_close_min, t.discord_channel_id, t.discord_post ? 1 : 0, userId, seriesId, t.post_before_hours ?? null);
+  setExtras(Number(r.lastInsertRowid), t);
   return Number(r.lastInsertRowid);
 }
 
@@ -64,7 +70,7 @@ function updateTemplate(seriesId, fields) {
   const s = get('SELECT * FROM raid_series WHERE id = ?', seriesId);
   if (!s) return;
   const t = { ...JSON.parse(s.template) };
-  for (const k of ['title', 'instance_id', 'duration_min', 'size', 'target_tanks', 'target_healers', 'target_dps', 'description', 'signups_close_min', 'discord_channel_id', 'post_before_hours']) if (k in fields) t[k] = fields[k];
+  for (const k of ['title', 'instance_id', 'duration_min', 'size', 'target_tanks', 'target_healers', 'target_dps', 'description', 'signups_close_min', 'discord_channel_id', 'post_before_hours', ...EXTRAS]) if (k in fields) t[k] = fields[k];
   run('UPDATE raid_series SET template = ? WHERE id = ?', JSON.stringify(t), seriesId);
 }
 
@@ -81,7 +87,7 @@ function tick() {
 }
 function start() { tick(); setInterval(tick, 60 * 60e3); }
 
-const FIELDS = ['title', 'instance_id', 'duration_min', 'size', 'target_tanks', 'target_healers', 'target_dps', 'description', 'signups_close_min', 'discord_channel_id', 'post_before_hours'];
+const FIELDS = ['title', 'instance_id', 'duration_min', 'size', 'target_tanks', 'target_healers', 'target_dps', 'description', 'signups_close_min', 'discord_channel_id', 'post_before_hours', ...EXTRAS];
 
 // The parent: its settings plus every raid it owns
 function detail(id) {
@@ -120,6 +126,7 @@ function update(id, fields, { shiftMs = 0, everyDays = null } = {}, userId = nul
         run(`UPDATE raids SET title=?, instance_id=?, duration_min=?, size=?, target_tanks=?, target_healers=?, target_dps=?, signups_close_min=?, discord_channel_id=?, post_before_hours=? WHERE id = ?`,
           t.title, t.instance_id, t.duration_min, t.size, t.target_tanks, t.target_healers, t.target_dps, t.signups_close_min, t.discord_channel_id, t.post_before_hours ?? null, r.id);
       }
+      setExtras(r.id, t);
       bumpRaid(r.id); // the Discord post updates too
       if (last == null || start > last) last = start;
     });
@@ -131,4 +138,4 @@ function update(id, fields, { shiftMs = 0, everyDays = null } = {}, userId = nul
   return detail(id);
 }
 
-module.exports = { create, stop, updateTemplate, info, detail, update, start, tick };
+module.exports = { setExtras, create, stop, updateTemplate, info, detail, update, start, tick };

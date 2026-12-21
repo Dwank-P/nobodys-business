@@ -250,6 +250,16 @@ router.post('/signup', (req, res) => {
   res.json({ ok: true, character: mine ? mine.full_name : null, spec: mine?.spec_name, status: mine?.status, raid_title: raid.title, notify_offer: offer });
 });
 
+// a reminder's buttons: running late / can't make it
+router.post('/reminder-answer', (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id));
+  if (!u) throw new HttpError(400, 'You are not signed up.');
+  const status = req.body.status === 'absent' ? 'absent' : 'late';
+  const s = get("SELECT * FROM signups WHERE raid_id = ? AND user_id = ? AND status != 'absent'", int(req.body.raid_id), u.id);
+  if (!s) throw new HttpError(400, "You're not signed up for that raid any more.");
+  const raid = svc.signUp({ raidId: s.raid_id, user: u, characterId: s.character_id, specId: s.spec_id, status, note: s.note, source: 'discord', asManager: true, actorId: u.id });
+  res.json({ ok: true, status, raid_title: raid.title });
+});
 router.post('/withdraw', (req, res) => {
   const u = svc.userForDiscord(String(req.body.discord_id));
   if (!u) throw new HttpError(400, 'You are not signed up.');

@@ -346,6 +346,9 @@ async function discordSection(view, head) {
             <hr style="border:0;border-top:1px solid var(--line);margin:4px 0" />
             <label class="row" style="gap:8px"><input type="checkbox" id="n-on" ${S.raid_notify_enabled === '1' ? 'checked' : ''} /><b>Raid notifications</b></label>
             <div class="small muted">The first time someone signs up for a repeating raid, they're asked if they'd like a DM when the next one opens (Yes / Not now / Don't ask again). Members manage this on their profile.</div>
+            <hr style="border:0;border-top:1px solid var(--line);margin:4px 0" />
+            <label class="field"><b>Raid reminders</b><select id="rm-def">${[[0, 'Off'], [15, '15 min before'], [30, '30 min before'], [60, '1 hour before'], [120, '2 hours before'], [360, '6 hours before'], [1440, '1 day before']].map(([m, l]) => html`<option value="${m}" ${Number(S.remind_default_min ?? 60) === m ? 'selected' : ''}>${l}</option>`)}</select>
+              <span class="hint">The bot DMs everyone signed up, with Running late and Can't make it buttons. Each raid can change this in its settings.</span></label>
           </div></div>`; })()}
 
         <div class="card">
@@ -403,7 +406,7 @@ async function discordSection(view, head) {
       await api('/settings', { method: 'PUT', body: {
         welcome_enabled: q('#w-on').checked ? '1' : '0', welcome_message: q('#w-msg').value, welcome_ask_main: q('#w-main').checked ? '1' : '0',
         welcome_rename: q('#w-nick').checked ? '1' : '0', welcome_only_new: q('#w-new').checked ? '1' : '0', welcome_channel_id: q('#w-chan').value,
-        raid_notify_enabled: q('#n-on').checked ? '1' : '0', ...extra } });
+        raid_notify_enabled: q('#n-on').checked ? '1' : '0', remind_default_min: q('#rm-def').value, ...extra } });
       await loadMeta();
     };
     q('#w-save')?.addEventListener('click', async (e) => {
@@ -412,6 +415,7 @@ async function discordSection(view, head) {
       busy(e.currentTarget, false);
     });
     q('#n-on')?.addEventListener('change', async () => { try { await saveWelcome(); toast('Saved'); } catch (err) { toast(err.message, 'err'); } });
+    q('#rm-def')?.addEventListener('change', async () => { try { await saveWelcome(); toast('Saved'); } catch (err) { toast(err.message, 'err'); } });
     q('#w-test')?.addEventListener('click', async (e) => {
       busy(e.currentTarget);
       try {
