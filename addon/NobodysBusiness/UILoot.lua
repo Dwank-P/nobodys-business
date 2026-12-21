@@ -1,5 +1,9 @@
 -- The loot window raiders see for rolls, soft reserve and council, and the council's voting window
 local ADDON, ns = ...
+-- newer game clients moved these into C_Item
+local GetItemInfo = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID)
+local GetItemQualityColor = GetItemQualityColor or (C_Item and C_Item.GetItemQualityColor)
 local GOLD = ns.GOLD
 local function ui() return ns.ui end
 

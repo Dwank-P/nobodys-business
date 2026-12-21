@@ -36,7 +36,7 @@ function ns.ClassColor(classID)
 end
 function ns.ColorName(p)
 	local r, g, b = ns.ClassColor(p.classID)
-	return string.format("|cff%02x%02x%02x%s|r", r * 255, g * 255, b * 255, p.name)
+	return string.format("|cff%02x%02x%02x%s|r", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), p.name)
 end
 
 function ns.Ago(ts)

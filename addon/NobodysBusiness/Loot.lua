@@ -9,6 +9,10 @@
 --   V|id|candidate                 council: a vote (whisper to the loot master)
 --   C|id|winner                    closed (to the raid); winner may be empty
 local ADDON, ns = ...
+-- newer game clients moved these into C_Item
+local GetItemInfo = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID)
+local GetItemQualityColor = GetItemQualityColor or (C_Item and C_Item.GetItemQualityColor)
 local PREFIX = "NBLOOT"
 local norm = function(s) return (s or ""):lower():gsub("[%s%-]", "") end
 local first = function(s) return (s or ""):match("^[^%s%-]+") or s end

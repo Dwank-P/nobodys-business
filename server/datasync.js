@@ -262,8 +262,12 @@ function start() {
     if (due('game', 12) || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
     if (due('bis', 24) || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
   }, 20e3).unref();
-  setInterval(() => { if (process.env.DATA_SYNC !== 'off') syncGameData(); }, 12 * 3600e3).unref();
-  setInterval(() => { if (process.env.DATA_SYNC !== 'off') syncBis(); }, 24 * 3600e3).unref();
+  // check hourly rather than wait a fixed 12 hours from start, so redeploys don't keep putting the next sync off
+  setInterval(() => {
+    if (process.env.DATA_SYNC === 'off') return;
+    if (due('game', 12)) syncGameData();
+    if (due('bis', 24)) syncBis();
+  }, 3600e3).unref();
 }
 
 const status = () => {

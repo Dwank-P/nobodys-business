@@ -1,5 +1,9 @@
 -- The window: Roster (invites and groups), Upgrades (prepared sims), Import (paste the site's string)
 local ADDON, ns = ...
+-- newer game clients moved these into C_Item
+local GetItemInfo = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID)
+local GetItemQualityColor = GetItemQualityColor or (C_Item and C_Item.GetItemQualityColor)
 local GOLD = ns.GOLD
 local MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 local WHITE = "Interface\\Buttons\\WHITE8x8"
@@ -105,7 +109,7 @@ end
 
 local function build()
 	frame = CreateFrame("Frame", "NobodysBusinessFrame", UIParent)
-	frame:SetSize(660, 480)
+	frame:SetSize(900, 640)
 	frame:SetPoint("CENTER")
 	frame:SetFrameStrata("HIGH")
 	frame:SetToplevel(true)
@@ -113,12 +117,13 @@ local function build()
 	frame:EnableMouse(true)
 	frame:SetMovable(true)
 	frame:SetResizable(true)
-	if frame.SetResizeBounds then frame:SetResizeBounds(520, 360, 1200, 900) else frame:SetMinResize(520, 360); frame:SetMaxResize(1200, 900) end
+	-- the DKP and Import tabs need about this much room before things overlap
+	if frame.SetResizeBounds then frame:SetResizeBounds(780, 560, 1400, 1000) else frame:SetMinResize(780, 560); frame:SetMaxResize(1400, 1000) end
 	tinsert(UISpecialFrames, "NobodysBusinessFrame")
 	local pos = ns.db.frame
 	if pos and pos.point then
 		frame:ClearAllPoints(); frame:SetPoint(pos.point, UIParent, pos.point, pos.x, pos.y)
-		frame:SetSize(pos.w or 660, pos.h or 480)
+		frame:SetSize(math.max(780, pos.w or 900), math.max(560, pos.h or 640))
 	end
 
 	-- body and frame
@@ -197,7 +202,7 @@ function ns.Toggle(tab, show)
 end
 function ns.ResetFrame()
 	ns.db.frame = nil
-	if frame then frame:ClearAllPoints(); frame:SetPoint("CENTER"); frame:SetSize(660, 480) end
+	if frame then frame:ClearAllPoints(); frame:SetPoint("CENTER"); frame:SetSize(900, 640) end
 	ns.Print("Window position reset.")
 end
 
@@ -480,7 +485,16 @@ function ns.BuildUpgrades(parent)
 	end
 
 	function v:Layout() self:Refresh() end
+	-- if drawing the list fails, say so in the tab (and once in chat) rather than leave it blank
+	local reported
 	function v:Refresh()
+		local ok, err = pcall(self.Draw, self)
+		if not ok then
+			self.empty:SetText("Couldn't show the upgrades: " .. tostring(err)); self.empty:Show()
+			if not reported then reported = true; ns.Print("|cffff6060Upgrades tab error|r (please send this to the site admin): " .. tostring(err)) end
+		end
+	end
+	function v:Draw()
 		local d = ns.data
 		for _, r in ipairs(self.rows) do r:Hide() end
 		for _, b in ipairs(self.bossButtons) do b:Hide() end
@@ -556,7 +570,7 @@ end
 function ns.BuildImport(parent)
 	local v = CreateFrame("Frame", nil, parent)
 	local help = text(v, "GameFontHighlight"); help:SetPoint("TOPLEFT", 0, -2); help:SetPoint("RIGHT", 0, 0); help:SetWordWrap(true)
-	help:SetText("On the website, open the raid and go to |cffe2b866Raid night → Addon|r. Press |cffe2b866Copy|r, then click the box below, paste (Ctrl+V) and press Import.")
+	help:SetText("On the website, open the raid and go to |cffe2b866Raid night > Addon|r. Press |cffe2b866Copy|r, then click the box below, paste (Ctrl+V) and press Import.")
 
 	local box = card(v)
 	box:SetPoint("TOPLEFT", 0, -40); box:SetPoint("RIGHT", 0, 0); box:SetHeight(150)
@@ -607,11 +621,14 @@ function ns.BuildImport(parent)
 	-- upcoming raids into the in-game calendar (one click each: the game needs a click to add an event)
 	local cal = text(info, "GameFontNormal"); cal:SetPoint("TOPLEFT", mmBtn, "BOTTOMLEFT", 0, -14); cal:SetText("In-game calendar"); cal:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
 	v.calNote = text(info, "GameFontDisableSmall"); v.calNote:SetPoint("TOPLEFT", cal, "BOTTOMLEFT", 0, -4); v.calNote:SetPoint("RIGHT", -10, 0); v.calNote:SetWordWrap(true)
+	-- a scrolling list, so a short window doesn't push it out of the card
+	v.calScroll = scrollArea(info)
+	v.calScroll:SetPoint("TOPLEFT", v.calNote, "BOTTOMLEFT", 0, -4); v.calScroll:SetPoint("BOTTOMRIGHT", -28, 8)
 	v.calRows = {}
 	local function calRow(i)
 		local r = v.calRows[i]
 		if r then return r end
-		r = CreateFrame("Frame", nil, info); r:SetHeight(22)
+		r = CreateFrame("Frame", nil, v.calScroll.child); r:SetHeight(22)
 		r.label = text(r, "GameFontHighlightSmall"); r.label:SetPoint("LEFT", 0, 0); r.label:SetPoint("RIGHT", -118, 0); r.label:SetWordWrap(false)
 		r.add = button(r, "Add", "normal", 110); r.add:SetHeight(20); r.add:SetPoint("RIGHT", 0, 0)
 		v.calRows[i] = r
@@ -634,9 +651,8 @@ function ns.BuildImport(parent)
 		else self.calNote:SetText("Add raids to your own calendar, one click each (the game needs a click per event).") end
 		if ns.CalendarAvailable() then
 			for i, u in ipairs(list) do
-				if i > 6 then break end
 				local r = calRow(i)
-				r:ClearAllPoints(); r:SetPoint("TOPLEFT", self.calNote, "BOTTOMLEFT", 0, -4 - (i - 1) * 22); r:SetPoint("RIGHT", info, "RIGHT", -10, 0)
+				r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -(i - 1) * 22); r:SetPoint("RIGHT", self.calScroll.child, "RIGHT", 0, 0)
 				r.label:SetText(string.format("%s  |cff8a8a8a%s|r", u.title, date("%a %d %b %H:%M", u.starts)))
 				local st = ns.CalendarState(u)
 				r.add.label:SetText(st == "added" and "Added" or st == "moved" and "Re-add (moved)" or "Add")
@@ -644,6 +660,7 @@ function ns.BuildImport(parent)
 				r.add:SetScript("OnClick", function() ns.AddRaidToCalendar(u); v:Refresh() end)
 				r:Show()
 			end
+			self.calScroll.child:SetHeight(math.max(1, #list * 22))
 		end
 	end
 	return v

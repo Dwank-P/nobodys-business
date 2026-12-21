@@ -1,6 +1,10 @@
 -- DKP in the raid: points (on time, bosses, interval, raid end, standby, manual), loot auctions, and the log for the site.
 -- The rules come from the site in the import string (ns.data.dkp); the log goes back as an upload string.
 local ADDON, ns = ...
+-- newer game clients moved these into C_Item
+local GetItemInfo = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID)
+local GetItemQualityColor = GetItemQualityColor or (C_Item and C_Item.GetItemQualityColor)
 local PREFIX = "NBDKP"
 local norm = function(s) return (s or ""):lower():gsub("[%s%-]", "") end
 

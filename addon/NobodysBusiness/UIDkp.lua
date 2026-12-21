@@ -1,5 +1,9 @@
 -- DKP tab (raid points, auctions, standings, log), the bid window raiders see, and the upload popup
 local ADDON, ns = ...
+-- newer game clients moved these into C_Item
+local GetItemInfo = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+local GetItemIcon = GetItemIcon or (C_Item and C_Item.GetItemIconByID)
+local GetItemQualityColor = GetItemQualityColor or (C_Item and C_Item.GetItemQualityColor)
 local GOLD = ns.GOLD
 local fmt = function(n) return ns.fmtPoints(n) end
 
@@ -11,7 +15,7 @@ local function classColorFor(name)
 end
 local function colored(name)
 	local r, g, b = classColorFor(name)
-	return string.format("|cff%02x%02x%02x%s|r", r * 255, g * 255, b * 255, name)
+	return string.format("|cff%02x%02x%02x%s|r", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), name)
 end
 
 -- ---------- small popups ----------
@@ -160,7 +164,9 @@ function ns.BuildDkp(parent)
 	end)
 	v.aucIcon = auc:CreateTexture(nil, "ARTWORK"); v.aucIcon:SetSize(30, 30); v.aucIcon:SetPoint("TOPLEFT", 10, -60)
 	v.aucName = U.text(auc, "GameFontHighlight"); v.aucName:SetPoint("TOPLEFT", v.aucIcon, "TOPRIGHT", 8, 0); v.aucName:SetPoint("RIGHT", -10, 0); v.aucName:SetWordWrap(false)
-	v.aucInfo = U.text(auc, "GameFontDisableSmall"); v.aucInfo:SetPoint("TOPLEFT", v.aucName, "BOTTOMLEFT", 0, -3)
+	v.aucInfo = U.text(auc, "GameFontDisableSmall"); v.aucInfo:SetPoint("TOPLEFT", v.aucName, "BOTTOMLEFT", 0, -3); v.aucInfo:SetPoint("RIGHT", -10, 0); v.aucInfo:SetWordWrap(false)
+	-- what to do, when nothing is up (wraps to the card's width)
+	v.aucHelp = U.text(auc, "GameFontDisableSmall"); v.aucHelp:SetPoint("TOPLEFT", 10, -62); v.aucHelp:SetPoint("RIGHT", -10, 0); v.aucHelp:SetWordWrap(true); v.aucHelp:SetJustifyV("TOP")
 	v.bidRows = {}
 	v.closeBtn = U.button(auc, "Close now", "normal", 90); v.closeBtn:SetPoint("BOTTOMLEFT", 10, 10)
 	v.closeBtn:SetScript("OnClick", function() if ns.data and ns.LootMode() ~= "dkp" then ns.LootClose() else ns.AuctionClose() end end)
@@ -218,14 +224,15 @@ function ns.BuildDkp(parent)
 		self.go.label:SetText("Hand out")
 		local c = ns.lootSession()
 		if not c or not c.master then
-			self.aucIcon:Hide(); self.aucName:SetText("")
-			self.aucInfo:SetText(runner and ({ roll = "Shift-click an item into the box, then Hand out. Raiders roll: /roll for main spec, /roll 99 for off spec.",
+			self.aucIcon:Hide(); self.aucName:SetText(""); self.aucInfo:SetText("")
+			self.aucHelp:SetText(runner and ({ roll = "Shift-click an item into the box, then Hand out. Raiders roll: /roll for main spec, /roll 99 for off spec.",
 				softres = "Shift-click an item into the box, then Hand out. Reserved items go to whoever reserved them (they roll if several did); the rest are rolled for.",
 				council = "Shift-click an item into the box, then Hand out. Raiders say need, greed or pass; the council votes and you award it." })[mode] or ""
 				or "The raid leader hands out loot. You'll get a loot window when an item is up.")
 			for _, b in ipairs({ self.closeBtn, self.cancelBtn, self.undoWin }) do b:Hide() end
 			return
 		end
+		self.aucHelp:SetText("")
 		local name, _, quality, _, _, _, _, _, _, icon = GetItemInfo(c.item)
 		self.aucIcon:SetTexture(icon or (GetItemIcon and GetItemIcon(c.item))); self.aucIcon:Show()
 		local qr, qg, qb = 1, 1, 1
@@ -270,7 +277,7 @@ function ns.BuildDkp(parent)
 		self.start:SetEnabled(runner and true or false)
 		self.upload:SetEnabled((manager or runner or lootRunner) and true or false)
 		self.item:SetEnabled(((lm == "dkp" and manager) or lootRunner) and true or false)
-		if lm == "dkp" then self.aucTitle:SetText("Auction"); self.go.label:SetText("Auction") end
+		if lm == "dkp" then self.aucTitle:SetText("Auction"); self.go.label:SetText("Auction"); self.aucHelp:SetText("") end
 		if not k then
 			local s = ns.db.dkp and ns.db.dkp.session or {}
 			self.start.label:SetText(s.active and "End raid" or "Start raid")
