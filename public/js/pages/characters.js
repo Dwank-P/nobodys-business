@@ -88,7 +88,8 @@ export async function charactersPage(view) {
         <td><span class="row" style="gap:6px">${c.main_role ? roleIcon(c.main_role) : ''}${c.main_spec_name || '—'}</span></td>
         <td><span class="row" style="gap:6px">${c.off_role ? roleIcon(c.off_role) : ''}${c.off_spec_name || html`<span class="dim">—</span>`}</span></td>
         <td>${c.level || html`<span class="dim">—</span>`}</td>
-        <td>${c.is_pug ? html`<b class="pug-tag">PUG</b>` : c.owner_name || html`<span class="dim">Unclaimed</span>`}${c.owner_discord ? html` <span class="discord small">@${c.owner_discord}</span>` : ''}</td>
+        <td>${c.is_pug ? html`<b class="pug-tag">PUG</b>` : c.owner_name || html`<span class="dim">Unclaimed</span>`}${c.owner_discord ? html` <span class="discord small">@${c.owner_discord}</span>` : ''}
+          ${!c.user_id && state.me.role !== 'pending' ? html` <button class="btn sm" data-claim="${c.id}" title="Make this character yours">${icon('plus')}Claim</button>` : ''}</td>
         <td class="nowrap"><a class="btn sm icon ghost" href="${c.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a>
           ${mineOrLead(c) ? html`<button class="btn sm icon ghost" data-edit="${c.id}" title="Edit">${icon('edit')}</button><button class="btn sm icon ghost" data-del="${c.id}" title="Remove">${icon('trash')}</button>` : ''}</td>
       </tr>`)}</tbody></table></div>`;
@@ -104,6 +105,12 @@ export async function charactersPage(view) {
       try { await api(`/characters/${b.dataset.sync}/sync`, { method: 'POST', body: {} }); toast('Synced from the armory'); }
       catch (e) { toast(e.message, 'err'); }
       await load(); draw();
+    });
+    view.querySelectorAll('[data-claim]').forEach((b) => b.onclick = async () => {
+      const c = chars.find((x) => x.id === Number(b.dataset.claim));
+      if (!(await confirmDialog(`Claim ${c.full_name}?`, 'It becomes one of your characters, so you can sign up for raids with it. Only claim characters that are yours.', { ok: 'Claim' }))) return;
+      try { await api(`/characters/${c.id}/claim`, { method: 'POST', body: {} }); toast(`${c.full_name} is now yours`); await load(); draw(); }
+      catch (e) { toast(e.message, 'err'); }
     });
     view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
       const c = chars.find((x) => x.id === Number(b.dataset.del));

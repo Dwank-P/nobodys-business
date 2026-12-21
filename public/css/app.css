@@ -673,3 +673,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .tour-dots i.done { background: var(--gold-deep); }
 .tour-dots i.on { background: var(--gold); width: 16px; border-radius: 3px; }
 .tour-actions { display: flex; align-items: center; gap: 8px; }
+.tour-pop.wide { width: min(430px, calc(100vw - 24px)); }
+.tour-form { margin-top: 12px; display: grid; gap: 8px; }
+.tour-form .lookup-preview { margin-top: 2px; }
+.tour-added { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(79, 212, 107, .05); }

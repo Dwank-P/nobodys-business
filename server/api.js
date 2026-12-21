@@ -588,6 +588,18 @@ router.post('/characters', requireRole('member'), wrap(async (req, res) => {
   res.status(201).json(c);
 }));
 
+// Claim an unowned character (released by a removed account, or a pug who joined the site)
+router.post('/characters/:id/claim', requireRole('member'), (req, res) => {
+  const c = get('SELECT * FROM characters WHERE id = ?', int(req.params.id));
+  if (!c) throw new HttpError(404, 'Character not found.');
+  if (c.user_id === req.user.id) return res.json(svc.getCharacter(c.id));
+  if (c.user_id) throw new HttpError(409, `${c.name} ${c.surname || ''} already belongs to someone. Ask an admin if it's yours.`.replace(' .', '.'));
+  const hasMain = get('SELECT 1 FROM characters WHERE user_id = ? AND is_main = 1', req.user.id);
+  run('UPDATE characters SET user_id = ?, is_pug = 0, is_main = ? WHERE id = ? AND user_id IS NULL', req.user.id, hasMain ? 0 : 1, c.id);
+  audit(req.user.id, 'character.claim', `${c.name}${c.surname ? ` ${c.surname}` : ''}`);
+  res.json(svc.getCharacter(c.id));
+});
+
 function loadOwnChar(req) {
   const c = get('SELECT * FROM characters WHERE id = ?', int(req.params.id));
   if (!c) throw new HttpError(404, 'Character not found.');
@@ -706,9 +718,14 @@ router.delete('/users/:id', requireRole('admin'), (req, res) => {
   if (!target) throw new HttpError(404, 'User not found.');
   if (target.id === req.user.id) throw new HttpError(400, 'You cannot remove yourself.');
   if (target.role === 'owner' || (target.role === 'admin' && req.user.role !== 'owner')) throw new HttpError(403, 'You cannot remove that account.');
-  run('DELETE FROM users WHERE id = ?', target.id);
-  audit(req.user.id, 'user.delete', target.display_name);
-  res.json({ ok: true });
+  // their characters are released (unowned), so a new account can claim them; private bits are cleared
+  const released = all('SELECT name, surname FROM characters WHERE user_id = ?', target.id);
+  tx(() => {
+    run('UPDATE characters SET user_id = NULL, is_main = 0, notes = NULL WHERE user_id = ?', target.id);
+    run('DELETE FROM users WHERE id = ?', target.id);
+  });
+  audit(req.user.id, 'user.delete', `${target.display_name}${released.length ? ` · released ${released.map((c) => `${c.name}${c.surname ? ` ${c.surname}` : ''}`).join(', ')}` : ''}`);
+  res.json({ ok: true, released: released.length });
 });
 
 // ================= Invites (admin) =================

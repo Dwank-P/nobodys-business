@@ -117,7 +117,7 @@ export async function membersPage(view) {
     view.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => setRole(users.find((x) => x.id === Number(b.dataset.approve)), 'member'));
     view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
       const u = users.find((x) => x.id === Number(b.dataset.del));
-      if (!(await confirmDialog(`Remove ${u.display_name}?`, 'Their account is deleted. Their characters stay on the guild roster as unclaimed.', { ok: 'Remove' }))) return;
+      if (!(await confirmDialog(`Remove ${u.display_name}?`, 'Their account is deleted. Their characters are released: they stay on the Characters page as unclaimed, so they (or a new account) can claim them again.', { ok: 'Remove' }))) return;
       try { await api(`/users/${u.id}`, { method: 'DELETE' }); users = await api('/users'); toast('Member removed'); draw(); }
       catch (e) { toast(e.message, 'err'); }
     });

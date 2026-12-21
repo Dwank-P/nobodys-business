@@ -3,13 +3,14 @@
 // HOW TO UPDATE THIS WHEN YOU ADD A FEATURE
 //   1. Bump TOUR_VERSION by one.
 //   2. Add a step for the feature to STEPS with `v` set to the new TOUR_VERSION, placed where it fits in the
-//      full tour (new members see every step in order; the "add a character" step always comes last).
+//      full tour (new members see every step in order; adding a character comes first, right after the welcome).
 //   3. Use `role` if only some members can use it (e.g. 'raid_leader'), and `when` for optional features.
 // Every member whose users.tour_seen is below TOUR_VERSION then sees only the steps newer than what they saw,
 // once, the next time they open the site. New accounts (tour_seen = 0) get the full tour.
-import { state, api, can } from './store.js';
-import { html, icon } from './ui.js';
-import { navigate } from './app.js';
+import { state, api, can, classById } from './store.js';
+import { html, raw, icon, toast, busy } from './ui.js';
+import { navigate, rerenderShell } from './app.js';
+import { classOptions, specOptions, portrait, classColor } from './components.js';
 
 export const TOUR_VERSION = 2;
 
@@ -18,7 +19,12 @@ const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 // v: the tour version the step was added in. fullOnly: only in the full tour. newOnly: only in "what's new".
 const STEPS = [
   { v: 1, fullOnly: true, title: () => `Welcome to ${state.meta.settings.guild_name}`,
-    body: 'A one-minute look around: where raids are, the tools you can use, and then adding your character so you can sign up. Skip any time; you can replay it from your profile.' },
+    body: 'First, add your character so you can sign up for raids. Then a one-minute look around. Skip any time; you can replay it from your profile.' },
+  // only for members with no characters yet: search and add right here in the popup
+  { v: 1, fullOnly: true, form: 'addChar', needsNoChars: true, title: 'Add your character',
+    body: 'Type your character\'s first name and surname (or pick from the guild list), press Find, then Add. The armory fills in class and spec.' },
+  { v: 1, target: nav('/characters'), title: 'Your characters',
+    body: 'Add more characters (alts) here: open Characters and press <b>Add character</b>. It also lists the whole guild, and you can <b>Claim</b> any of yours marked Unclaimed.' },
   { v: 1, target: nav('/'), title: 'Dashboard',
     body: 'Your home page: the next raids, whether you are signed up, and what has changed lately.' },
   { v: 1, target: nav('/raids'), title: 'Raids',
@@ -29,8 +35,6 @@ const STEPS = [
     body: 'Each raid boss with its loot, who has those items on a best-in-slot list, and notes from the raid leaders, plus your own private notes.' },
   { v: 1, target: nav('/strategies'), title: 'Strategy boards',
     body: 'Live boards for each fight, with player markers and drawings. Leaders move things during the raid and everyone sees it update.' },
-  { v: 1, target: nav('/characters'), title: 'Characters',
-    body: 'Your characters with their specs and armory links, and the whole guild roster.' },
   { v: 1, target: nav('/crafting'), title: 'Crafting',
     body: 'Search a recipe to see who in the guild can make it, and send them a crafting request.' },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
@@ -43,15 +47,13 @@ const STEPS = [
     body: 'Link Discord, change your picture, connect an AI assistant, and replay this tour.' },
   { v: 2, newOnly: true, target: '.sidebar .me', title: 'A tour of the site',
     body: 'New members now get a quick tour, and you will see a short "what\'s new" like this when features are added. Replay the full tour any time from your profile.' },
-  { v: 1, fullOnly: true, final: true, route: '/characters', target: '#add', title: 'Add your character',
-    body: 'Last step: add your main (and alts) so you can sign up for raids. Type the name and surname; the armory fills in class and spec.' },
 ];
 
 let active = null;
 let checked = false;
 
-function stepsFor(mode, seen) {
-  return STEPS.filter((s) => (s.role ? can(s.role) : true) && (s.when ? s.when() : true)
+function stepsFor(mode, seen, hasChars) {
+  return STEPS.filter((s) => (s.role ? can(s.role) : true) && (s.when ? s.when() : true) && !(s.needsNoChars && hasChars)
     && (mode === 'full' ? !s.newOnly && s.v <= TOUR_VERSION : !s.fullOnly && s.v > seen));
 }
 
@@ -69,10 +71,13 @@ export function maybeStartTour() {
   setTimeout(go, 400);
 }
 
-export function startTour(mode = 'full') {
+export async function startTour(mode = 'full') {
   if (active) end(false);
   const seen = state.me?.tour_seen ?? 0;
-  let steps = stepsFor(mode, seen);
+  let hasChars = true;
+  if (mode === 'full') { try { hasChars = (await api('/characters?scope=mine')).length > 0; } catch { /* show the step anyway */ hasChars = false; } }
+  if (active) return; // started twice
+  let steps = stepsFor(mode, seen, hasChars);
   if (!steps.length) { markSeen(); return; }
   if (mode === 'new') {
     steps = [{ title: "What's new", body: `${steps.length === 1 ? 'One new thing' : `${steps.length} new things`} since you last looked. It only takes a few seconds.` }, ...steps];
@@ -83,6 +88,7 @@ export function startTour(mode = 'full') {
   document.body.appendChild(root);
   active = { mode, steps, i: 0, root, token: 0 };
   const onKey = (e) => {
+    if (e.target.closest?.('input, select, textarea') && e.key !== 'Escape') return; // typing in the add-character form
     if (e.key === 'Escape') end(true);
     else if (e.key === 'ArrowRight') go(1);
     else if (e.key === 'ArrowLeft') go(-1);
@@ -137,13 +143,14 @@ async function show() {
     <div class="tour-meta"><span>${a.mode === 'new' ? "What's new" : 'Tour'} · ${a.i + 1} of ${n}</span>
       <button class="btn ghost icon sm" data-t="skip" title="Close">${icon('x')}</button></div>
     <h3>${title}</h3>
-    <p>${s.body}</p>
+    <p>${raw(s.body)}</p>
+    ${s.form === 'addChar' ? addCharForm() : ''}
     <div class="tour-dots">${a.steps.map((_, k) => html`<i class="${k === a.i ? 'on' : k < a.i ? 'done' : ''}"></i>`)}</div>
     <div class="tour-actions">
       ${!last ? html`<button class="btn ghost sm" data-t="skip">Skip tour</button>` : ''}
       <span style="flex:1"></span>
       ${a.i > 0 ? html`<button class="btn sm" data-t="back">Back</button>` : ''}
-      ${s.final && el ? html`<button class="btn sm" data-t="next">Finish</button><button class="btn primary sm" data-t="add">${icon('plus')}Add my character</button>`
+      ${s.form === 'addChar' ? html`<button class="btn ${a.added?.length ? 'primary' : ''} sm" data-t="next">${a.added?.length ? 'Next' : "I'll do it later"}</button>`
         : html`<button class="btn primary sm" data-t="next">${last ? 'Done' : a.i === 0 ? "Let's go" : 'Next'}</button>`}
     </div>`.s;
   pop.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => {
@@ -151,10 +158,86 @@ async function show() {
     if (t === 'skip') end(true);
     else if (t === 'back') go(-1);
     else if (t === 'next') go(1);
-    else if (t === 'add') { const target = a.el; end(true); target?.click(); }
   });
+  pop.classList.toggle('wide', s.form === 'addChar');
+  if (s.form === 'addChar') bindAddChar(pop, a);
   place();
-  pop.querySelector('[data-t="next"], [data-t="add"]')?.focus({ preventScroll: true });
+  if (s.form === 'addChar') pop.querySelector('#tc-q')?.focus({ preventScroll: true });
+  else pop.querySelector('[data-t="next"]')?.focus({ preventScroll: true });
+}
+
+// ---------- the add-character step ----------
+function addCharForm() {
+  const added = active?.added || [];
+  return html`<div class="tour-form">
+    ${added.length ? html`<div class="tour-added">${added.map((c) => html`<div class="row" style="gap:8px">${portrait(c, 'width:26px;height:26px;font-size:11px;border-radius:7px')}
+      <span><b style="color:${classColor(c)}">${c.full_name}</b> <span class="small muted">${[c.main_spec_name, c.class_name].filter(Boolean).join(' ')}</span></span>
+      <span class="badge green" style="margin-left:auto">${icon('check')}Added</span></div>`)}</div>` : ''}
+    <div class="row" style="gap:6px"><input id="tc-q" list="tc-guild" autocomplete="off" placeholder="${added.length ? 'Add another (an alt)?' : 'e.g. Peace Handle, or an armory link'}" style="flex:1;min-width:0" />
+      <button class="btn sm primary" id="tc-find">Find</button></div>
+    <datalist id="tc-guild"></datalist>
+    <div id="tc-res"></div></div>`;
+}
+function bindAddChar(pop, a) {
+  const q = pop.querySelector('#tc-q'); const res = pop.querySelector('#tc-res'); const find = pop.querySelector('#tc-find');
+  // names from the guild's armory roster that nobody owns yet
+  api('/guild-roster').then((g) => {
+    const dl = pop.querySelector('#tc-guild'); if (!dl) return;
+    dl.innerHTML = (g.members || []).filter((m) => !m.on_site).map((m) => html`<option value="${m.name}${m.surname ? ` ${m.surname}` : ''}">${m.class_name || ''} · level ${m.level || '?'}</option>`.s).join('');
+  }).catch(() => {});
+  const add = async (btn, body) => {
+    busy(btn);
+    try {
+      const c = await api('/characters', { method: 'POST', body: { ...body, is_main: !(a.added || []).length, lookup: true } });
+      a.added = [...(a.added || []), c];
+      toast(`${c.full_name} added`);
+      rerenderShell(); // the page behind the tour shows the new character
+      show(); // redraw the step with the added list
+    } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+  };
+  const doFind = async () => {
+    const text = q.value.trim();
+    if (!text) { q.focus(); return; }
+    busy(find);
+    try {
+      const d = await api(`/armory/lookup?q=${encodeURIComponent(text)}`);
+      const owned = d.existing && d.existing.user_id && d.existing.user_id !== state.me.id;
+      const mine = d.existing && d.existing.user_id === state.me.id;
+      const claim = d.existing && !d.existing.user_id;
+      const cc = classById(d.class_id)?.color || '#9aa0b0';
+      const card = d.found
+        ? html`<div class="lookup-preview">${portrait({ ...d, class_color: cc, full_name: `${d.name} ${d.surname}` })}
+            <div style="flex:1;min-width:0"><div style="font-weight:700;color:${cc}">${d.name} ${d.surname}</div>
+            <div class="small muted">Level ${d.level ?? '?'} ${d.class_name || ''}${d.spec_name ? ` · ${d.spec_name}` : ''}</div>
+            <div class="small dim">${d.guild ? `<${d.guild}>` : 'No guild'}</div></div></div>`
+        : html`<div class="lookup-preview"><div style="flex:1"><div style="font-weight:600">${d.name} ${d.surname || ''}</div>
+            <div class="small muted">${d.configured === false ? 'Armory lookups are off here: pick the class and spec.' : 'Not found on the armory. Check the spelling, or pick the class and spec to add it anyway.'}</div></div></div>`;
+      const pick = !d.found && !owned && !mine && !claim ? html`<div class="row" style="gap:6px;margin-top:8px"><select id="tc-cls" style="flex:1">${classOptions(null)}</select><select id="tc-spec" style="flex:1">${specOptions(null, null)}</select></div>` : '';
+      const action = owned ? html`<div class="badge red" style="margin-top:8px">Already claimed by ${d.existing.owner}. Ask an admin if it's yours.</div>`
+        : mine ? html`<div class="badge green" style="margin-top:8px">Already yours.</div>`
+        : html`<div style="margin-top:8px"><button class="btn primary sm" id="tc-add">${icon('plus')}${claim ? 'Claim it' : (a.added || []).length ? 'Add' : 'Add as my main'}</button>
+            ${claim ? html`<span class="small dim" style="margin-left:6px">It's on the site with no owner.</span>` : ''}</div>`;
+      res.innerHTML = html`${card}${pick}${action}`.s;
+      const cls = res.querySelector('#tc-cls');
+      cls?.addEventListener('change', () => { res.querySelector('#tc-spec').innerHTML = specOptions(cls.value, null).s; });
+      res.querySelector('#tc-add')?.addEventListener('click', (e) => {
+        if (claim) {
+          const btn = e.currentTarget; busy(btn);
+          return api(`/characters/${d.existing.id}/claim`, { method: 'POST', body: {} })
+            .then((c) => { a.added = [...(a.added || []), c]; toast(`${c.full_name} is now yours`); rerenderShell(); show(); })
+            .catch((err) => { toast(err.message, 'err'); busy(btn, false); });
+        }
+        if (!d.found && !cls?.value) { toast('Pick a class', 'err'); return; }
+        add(e.currentTarget, { name: d.name, surname: d.surname, region: d.region,
+          class_id: d.found ? d.class_id : Number(cls.value), main_spec_id: d.found ? d.spec_id : Number(res.querySelector('#tc-spec').value) || null });
+      });
+      place();
+    } catch (e) { toast(e.message, 'err'); }
+    busy(find, false);
+  };
+  find.onclick = doFind;
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doFind(); } });
+  q.addEventListener('change', () => { if (q.value.includes(' ')) doFind(); }); // picked from the guild list
 }
 
 function place() {

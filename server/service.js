@@ -58,7 +58,10 @@ async function createCharacter({ ownerId, input, name, surname, region, class_id
   if (existing) {
     if (existing.user_id && existing.user_id !== ownerId) throw new HttpError(409, `${name} ${surname} is already claimed by another member.`);
     // claiming an unowned character (e.g. a pug who joined the site) makes it theirs and no longer a pug
-    if (!existing.user_id && ownerId) run('UPDATE characters SET user_id = ?, is_pug = 0 WHERE id = ?', ownerId, existing.id);
+    if (!existing.user_id && ownerId) {
+      const hasMain = get('SELECT 1 FROM characters WHERE user_id = ? AND is_main = 1', ownerId);
+      run('UPDATE characters SET user_id = ?, is_pug = 0, is_main = ? WHERE id = ?', ownerId, hasMain ? 0 : 1, existing.id);
+    }
     return getCharacter(existing.id);
   }
 

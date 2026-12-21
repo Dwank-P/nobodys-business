@@ -52,7 +52,8 @@ function info() {
 
 // Roster for the add-character picker, marking who's already on the site
 function list() {
-  const claimed = new Set(all('SELECT name, surname FROM characters').map((c) => `${c.name}|${c.surname || ''}`.toLowerCase()));
+  // only characters someone owns count as taken: unowned ones (released by a removed account, or pugs) can still be picked and claimed
+  const claimed = new Set(all('SELECT name, surname FROM characters WHERE user_id IS NOT NULL').map((c) => `${c.name}|${c.surname || ''}`.toLowerCase()));
   return all('SELECT * FROM guild_roster ORDER BY rank, name').map((m) => ({ ...m, surname: m.surname || null, on_site: claimed.has(`${m.name}|${m.surname || ''}`.toLowerCase()) }));
 }
 
