@@ -139,7 +139,7 @@ router.get('/welcome', (req, res) => {
 router.get('/welcome/known/:discordId', (req, res) => {
   const u = get('SELECT * FROM users WHERE discord_id = ?', String(req.params.discordId));
   const main = u ? get('SELECT name, surname FROM characters WHERE user_id = ? ORDER BY is_main DESC, id LIMIT 1', u.id) : null;
-  res.json({ known: !!(u && (!u.is_shadow || main)), has_main: !!main, main: main ? `${main.name}${main.surname ? ` ${main.surname}` : ''}` : null });
+  res.json({ known: !!(u && (!u.is_shadow || main)), has_main: !!main, main: main ? `${main.name}${main.surname ? ` ${main.surname}` : ''}`.slice(0, 32) : null, rename: getSettings().welcome_rename === '1' });
 });
 // "that's me": add (or claim) the character and make it their main; works before they ever sign in to the site
 router.post('/welcome/main', async (req, res) => {
@@ -152,7 +152,8 @@ router.post('/welcome/main', async (req, res) => {
   tx(() => { run('UPDATE characters SET is_main = 0 WHERE user_id = ?', u.id); run('UPDATE characters SET is_main = 1 WHERE id = ?', c.id); });
   if (u.is_shadow && c.name) run('UPDATE users SET display_name = ? WHERE id = ? AND is_shadow = 1', c.name, u.id);
   audit(u.id, 'character.main', `${c.full_name} (set from Discord)`);
-  res.json({ ...svc.getCharacter(c.id), nickname: getSettings().welcome_rename === '1' ? c.full_name : null });
+  const nick = await require('./nicknames').sync(u.id).catch(() => ({ ok: false }));
+  res.json({ ...svc.getCharacter(c.id), nickname: nick.ok ? require('./nicknames').mainName(u.id) : null, nickname_error: !nick.ok && nick.reason !== 'off' ? nick.reason : null });
 });
 // ---- raid notifications ----
 router.get('/raid-notify', (req, res) => res.json(require('./notify').pending()));
@@ -228,6 +229,7 @@ router.post('/characters', async (req, res) => {
     ownerId: u.id, input, region: req.body.region || getSettings().region,
     class_id: spec?.class_id || null, main_spec_id: spec?.id || null, lookup: true,
   });
+  require('./nicknames').soon(u.id);
   res.json(c);
 });
 

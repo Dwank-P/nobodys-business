@@ -50,13 +50,18 @@ async function restart({ keepRefused = false } = {}) {
     apiUrl: `http://127.0.0.1:${port}`,
     siteUrl: siteUrl(),
     guildId: process.env.DISCORD_GUILD_ID || s().discord_guild_id || null,
-    membersIntent: s().welcome_enabled === '1' && !membersRefused,
+    membersIntent: (s().welcome_enabled === '1' || s().welcome_rename === '1') && !membersRefused,
     onIntentRefused: () => { membersRefused = true; restart({ keepRefused: true }).catch(() => {}); },
     onStatus: (st) => {
       status = { ...status, ...st }; if (st.state !== 'error') delete status.error; if (st.error) status.error = st.error;
       if (membersRefused) status.members_intent_missing = true;
     },
   });
+}
+// sets a member's server nickname; resolves { ok, changed, reason }
+async function rename(discordId, nick) {
+  if (!bot || !bot.rename) return { ok: false, reason: 'the bot is offline' };
+  try { return await bot.rename(discordId, nick); } catch (e) { return { ok: false, reason: e.message }; }
 }
 // a DM from the bot; resolves false if the bot is off or their DMs are closed
 async function dm(discordId, msg) {
@@ -224,5 +229,5 @@ function setHiddenChannels(ids) {
 
 module.exports = {
   start, restart, configured, loginEnabled, clientId, secret, siteUrl, inviteUrl, adminInfo, saveSettings, hiddenChannels, setHiddenChannels,
-  accessSettings, saveAccess, guildId, welcomeTest, dm, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
+  accessSettings, saveAccess, guildId, welcomeTest, dm, rename, resolveAccess, applyRole, memberFromBot, avatarUrl, syncAllMembers, refreshChannels, setupGuild, status: () => status,
 };

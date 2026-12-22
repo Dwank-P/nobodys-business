@@ -1,5 +1,5 @@
 import { state, api, can, loadMeta } from '../store.js';
-import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText, relTime } from '../ui.js';
+import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, formData, busy, copyText, relTime, modal } from '../ui.js';
 import { activityRow } from './dashboard.js';
 import { openChannelSetup } from '../discord-setup.js';
 import { loadChannels, channelPicker, channelField, bindChannelRefresh, postWhenField, bindPostWhen, readPostWhen } from '../components.js';
@@ -342,7 +342,9 @@ async function discordSection(view, head) {
             <label class="field">Message<textarea id="w-msg" rows="3" maxlength="1500">${S.welcome_message || 'Welcome to the {server} server, {name}!'}</textarea>
               <span class="hint">{name} = their Discord name, {server} = the server, {guild} = guild name, {site} = the website. A line about /help is added at the end.</span></label>
             <label class="row" style="gap:8px"><input type="checkbox" id="w-main" ${S.welcome_ask_main !== '0' ? 'checked' : ''} />Ask for their main character (looked up on the armory, they confirm, then it's linked to them, even before they use the site)</label>
-            <label class="row" style="gap:8px"><input type="checkbox" id="w-nick" ${S.welcome_rename === '1' ? 'checked' : ''} />Change their server nickname to that character's name <span class="small dim">(needs Manage Nicknames, and the bot's role above theirs)</span></label>
+            <div class="row" style="gap:8px;flex-wrap:wrap"><label class="row" style="gap:8px"><input type="checkbox" id="w-nick" ${S.welcome_rename === '1' ? 'checked' : ''} />Set server nicknames to members' main character</label>
+              <button class="btn sm" id="w-renameall" ${S.welcome_rename === '1' ? '' : 'disabled'} title="Everyone on the site with Discord linked and a main">Rename everyone now</button></div>
+            <div class="small dim" style="margin-top:-6px">Happens when someone sets or changes their main (site, /character add or the welcome DM) and when someone already on the site joins. Needs Manage Nicknames and the bot's role above theirs; Discord never lets bots rename the server owner.</div>
             <label class="row" style="gap:8px"><input type="checkbox" id="w-new" ${S.welcome_only_new !== '0' ? 'checked' : ''} />Skip people already on the site</label>
             <label class="field">If their DMs are closed, greet them in
               <select id="w-chan"><option value="">Nowhere</option>${d.channels.map((c) => html`<option value="${c.id}" ${S.welcome_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select></label>
@@ -420,6 +422,17 @@ async function discordSection(view, head) {
     });
     q('#n-on')?.addEventListener('change', async () => { try { await saveWelcome(); toast('Saved'); } catch (err) { toast(err.message, 'err'); } });
     q('#rm-def')?.addEventListener('change', async () => { try { await saveWelcome(); toast('Saved'); } catch (err) { toast(err.message, 'err'); } });
+    q('#w-renameall')?.addEventListener('click', async (e) => {
+      busy(e.currentTarget);
+      try {
+        const r = await api('/admin/discord/rename-all', { method: 'POST', body: {} });
+        toast(`${r.renamed} renamed, ${r.unchanged} already right${r.not_in_server ? `, ${r.not_in_server} not in the server` : ''}${r.failed.length ? `, ${r.failed.length} couldn't be` : ''}`, r.failed.length ? 'err' : 'ok');
+        if (r.failed.length) {
+          modal({ title: "Couldn't rename everyone", body: html`<div class="stack" style="gap:6px">${r.failed.map((f) => html`<div class="small"><b>${f.name}</b>: ${f.reason}</div>`)}</div>` });
+        }
+      } catch (err) { toast(err.message, 'err'); }
+      busy(e.currentTarget, false);
+    });
     q('#w-test')?.addEventListener('click', async (e) => {
       busy(e.currentTarget);
       try {

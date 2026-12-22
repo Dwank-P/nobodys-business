@@ -759,8 +759,28 @@ function welcomeMessage(cfg, member, guild) {
   if (cfg.site_url) rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Open the website').setStyle(ButtonStyle.Link).setURL(cfg.site_url)));
   return { content: parts.join('\n').slice(0, 1900), components: rows };
 }
+// sets a member's nickname, with a plain reason when Discord won't allow it
+async function setNick(member, nick) {
+  if (!nick) return { ok: false, reason: 'no main character' };
+  if (member.nickname === nick) return { ok: true, changed: false };
+  if (member.id === member.guild.ownerId) return { ok: false, reason: "Discord doesn't let bots rename the server owner" };
+  const me = member.guild.members.me;
+  if (me && !me.permissions.has(PermissionFlagsBits.ManageNicknames)) return { ok: false, reason: 'the bot needs the Manage Nicknames permission (re-open the invite link on the Discord admin page)' };
+  if (me && member.roles.highest.position >= me.roles.highest.position) return { ok: false, reason: `their highest role (${member.roles.highest.name}) is at or above the bot's role; drag the bot's role higher in Server Settings → Roles` };
+  try { await member.setNickname(nick.slice(0, 32), 'Main character'); return { ok: true, changed: true }; }
+  catch (e) { return { ok: false, reason: e.message }; }
+}
+
 // DM the newcomer; if their DMs are closed, greet them in the fallback channel instead
 async function greet(member, { test = false } = {}) {
+  // someone already on the site with a main: give them their character's name straight away
+  if (!test) {
+    const k = await api('GET', `/welcome/known/${member.id}`).catch(() => null);
+    if (k?.rename && k.has_main) {
+      const r = await setNick(member, k.main);
+      if (!r.ok) console.warn(`[bot] Couldn't rename ${member.user?.username}: ${r.reason}`);
+    }
+  }
   const cfg = await welcome();
   if (!cfg.enabled && !test) return { sent: false, reason: 'off' };
   if (!test && cfg.only_new) {
@@ -813,15 +833,9 @@ async function onMainButton(i) {
   try {
     const c = await api('POST', '/welcome/main', { ...who(i), name, surname, region: region || undefined });
     let note = '';
-    if (c.nickname) {
-      // set their nickname in every server we share that the site manages
-      for (const g of i.client.guilds.cache.values()) {
-        const mem = await g.members.fetch(i.user.id).catch(() => null);
-        if (!mem) continue;
-        await mem.setNickname(c.nickname.slice(0, 32), 'Main character').then(() => { note = `\nYour nickname in ${g.name} is now **${c.nickname}**.`; })
-          .catch(() => { note = `\nI couldn't change your nickname in ${g.name} (I need Manage Nicknames and a role above yours).`; });
-      }
-    }
+    // the site sets the nickname (it does so whenever a main changes); just say how it went
+    if (c.nickname) note = `\nYour server nickname is now **${c.nickname}**.`;
+    else if (c.nickname_error) note = `\nI couldn't change your server nickname: ${c.nickname_error}`;
     return i.editReply({ content: `✅ **${c.full_name}** is your main${c.class_name ? ` (${c.class_name})` : ''}. You can sign up for raids with the buttons on raid posts.${note}${SITE_URL ? `\nSign in at ${SITE_URL} with Discord any time to manage your characters.` : ''}`, embeds: [], components: [] });
   } catch (e) { return i.editReply({ content: `⚠️ ${e.message}`, embeds: [], components: [] }); }
 }
@@ -1103,6 +1117,18 @@ function createBot(cfg = {}) {
       }
     },
     // Re-reads the server's channels and roles right now (the site's "Refresh from Discord" buttons)
+    // sets someone's nickname in the server(s) the bot is in: { ok, changed, reason }
+    async rename(userId, nick) {
+      if (!client.isReady()) return { ok: false, reason: 'the bot is offline' };
+      let last = { ok: false, reason: 'not in server' };
+      for (const g of client.guilds.cache.values()) {
+        const m = await g.members.fetch(String(userId)).catch(() => null);
+        if (!m) continue;
+        last = await setNick(m, nick);
+        if (!last.ok) console.warn(`[bot] Couldn't rename ${m.user?.username}: ${last.reason}`);
+      }
+      return last;
+    },
     // a DM to one member: { content, links: [{ label, url }], buttons: [{ id, label, style }] }. Returns false if their DMs are closed.
     async dm(userId, msg) {
       if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });

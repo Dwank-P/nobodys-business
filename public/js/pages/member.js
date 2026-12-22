@@ -24,7 +24,22 @@ export async function memberPage(view, id) {
         <div class="card card-b"><div class="small dim">Attendance</div><div style="font-size:24px;font-weight:700" class="${a?.pct >= 80 ? 'green-t' : a?.pct >= 50 ? 'amber-t' : a?.pct != null ? 'red-t' : ''}">${a?.pct != null ? `${a.pct}%` : '—'}</div><div class="small dim">${a ? `${a.attended} of ${a.counted} raids` : 'not tracked yet'}</div></div>
         <div class="card card-b"><div class="small dim">Late · left early</div><div style="font-size:24px;font-weight:700">${a ? `${a.late} · ${a.left_early}` : '—'}</div></div>
         <div class="card card-b"><div class="small dim">No-shows · benched</div><div style="font-size:24px;font-weight:700" class="${a?.no_shows ? 'red-t' : ''}">${a ? `${a.no_shows} · ${a.benched}` : '—'}</div></div>
-        <div class="card card-b"><div class="small dim">DKP</div><div style="font-size:24px;font-weight:700">${d.dkp != null ? Math.round(d.dkp * 10) / 10 : '—'}</div><div class="small dim">${d.characters.map((c) => c.full_name).join(', ') || 'no characters'}</div></div>
+        <div class="card card-b"><div class="small dim">DKP</div><div style="font-size:24px;font-weight:700">${d.dkp != null ? Math.round(d.dkp * 10) / 10 : '—'}</div></div>
+      </div>
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-h"><h3 class="grow">Characters</h3><span class="small dim">${d.characters.length || 'none yet'}</span></div>
+        ${d.characters.length ? html`<div class="table-wrap"><table class="table">
+          <thead><tr><th>Character</th><th>Class</th><th>Spec</th><th>Level</th><th>Item level</th><th>Last checked</th><th></th></tr></thead>
+          <tbody>${d.characters.map((c) => html`<tr>
+            <td><b style="color:${classColor(c)}">${c.full_name}</b>${c.is_main ? html` <span class="badge" title="Main character">Main</span>` : ''}${c.is_pug ? html` <span class="badge dim">pug</span>` : ''}</td>
+            <td>${c.class_name || '—'}</td>
+            <td>${c.main_spec_name || '—'}${c.off_spec_name ? html`<span class="small dim"> / ${c.off_spec_name}</span>` : ''}</td>
+            <td>${c.level || '—'}</td>
+            <td>${c.item_level || '—'}</td>
+            <td class="small dim">${c.last_synced ? relTime(c.last_synced) : 'never'}${c.sync_error ? html` <span class="red-t" title="${c.sync_error}">${icon('alert')}</span>` : ''}</td>
+            <td class="nowrap"><a class="btn sm icon ghost" href="${c.armory_url}" target="_blank" rel="noopener" title="Armory">${icon('external')}</a></td>
+          </tr>`)}</tbody></table></div>`
+        : html`<div class="card-b small dim">They haven't added a character yet.</div>`}
       </div>
       <div class="grid g-2" style="align-items:start;grid-template-columns:1fr 2fr">
         <div class="card">

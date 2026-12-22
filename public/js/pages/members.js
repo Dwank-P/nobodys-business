@@ -73,7 +73,7 @@ export async function membersPage(view) {
           <tbody>${list.map((u) => {
             const opts = assignable(u);
             return html`<tr>
-              <td><span class="row">${userAvatar(u)}<span>${can('raid_leader') && u.id !== state.me.id ? html`<a href="/members/${u.id}" data-link title="History and officer notes"><b>${u.display_name}</b></a>` : html`<b>${u.display_name}</b>`}<br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
+              <td><span class="row">${userAvatar(u)}<span>${can('raid_leader') && (u.id !== state.me.id || can('admin')) ? html`<a href="/members/${u.id}" data-link title="History and officer notes"><b>${u.display_name}</b></a>` : html`<b>${u.display_name}</b>`}<br /><span class="small dim">${u.username ? `@${u.username}` : 'Discord login'}</span></span></span></td>
               <td>${can('admin') ? html`<input class="title-input" data-title="${u.id}" value="${u.title || ''}" placeholder="e.g. Guild Master" maxlength="32" list="title-suggest" />`
                 : u.title ? html`<span class="badge gold">${icon('crown', 'role-ic')}${u.title}</span>` : html`<span class="dim">—</span>`}</td>
               <td>${opts.length ? html`<select data-role="${u.id}" style="width:auto;padding:6px 10px">${opts.map((r) => html`<option value="${r}" ${u.role === r ? 'selected' : ''}>${USER_ROLES[r].label}</option>`)}</select>`

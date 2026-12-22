@@ -518,7 +518,7 @@ router.get('/members/:id/history', requireRole('raid_leader'), (req, res) => {
   const a = require('./attendance').stats({ userId: id }).members[0] || null;
   const accts = dkp.accountsOf(id);
   const bal = dkp.config().enabled ? dkp.accounts().filter((x) => accts.includes(x.key)).reduce((n, x) => n + x.balance, 0) : null;
-  res.json({ ...h, attendance: a, dkp: bal });
+  res.json({ ...h, characters: svc.listCharacters({ userId: id }), attendance: a, dkp: bal });
 });
 router.post('/members/:id/notes', requireRole('raid_leader'), (req, res) => {
   const id = int(req.params.id);
@@ -676,6 +676,14 @@ router.put('/admin/discord/channels', requireRole('admin'), (req, res) => {
   discord.setHiddenChannels(Array.isArray(req.body.hidden) ? req.body.hidden : []);
   res.json({ ok: true });
 });
+// sets every linked member's Discord nickname to their main character now
+router.post('/admin/discord/rename-all', requireRole('admin'), async (req, res) => {
+  const nn = require('./nicknames');
+  if (!nn.enabled()) throw new HttpError(400, 'Turn on "Change their server nickname" first.');
+  const r = await nn.syncAll();
+  audit(req.user.id, 'discord.rename_all', `${r.renamed} renamed, ${r.failed.length} couldn't be`);
+  res.json(r);
+});
 router.post('/admin/discord/restart', requireRole('admin'), async (req, res) => {
   await discord.restart();
   res.json(discord.adminInfo(reqOrigin(req)));
@@ -812,6 +820,7 @@ router.post('/characters', requireRole('pending'), wrap(async (req, res) => {
     class_id: int(b.class_id), main_spec_id: int(b.main_spec_id), off_spec_id: int(b.off_spec_id),
     notes: str(b.notes, 500), is_main: !!b.is_main, lookup: b.lookup !== false, actorId: req.user.id,
   });
+  require('./nicknames').soon(ownerId); // their Discord nickname follows their main
   res.status(201).json(c);
 }));
 
@@ -824,6 +833,7 @@ router.post('/characters/:id/claim', requireRole('pending'), (req, res) => {
   const hasMain = get('SELECT 1 FROM characters WHERE user_id = ? AND is_main = 1', req.user.id);
   run('UPDATE characters SET user_id = ?, is_pug = 0, is_main = ? WHERE id = ? AND user_id IS NULL', req.user.id, hasMain ? 0 : 1, c.id);
   audit(req.user.id, 'character.claim', `${c.name}${c.surname ? ` ${c.surname}` : ''}`);
+  require('./nicknames').soon(req.user.id);
   res.json(svc.getCharacter(c.id));
 });
 
@@ -853,6 +863,7 @@ router.patch('/characters/:id', wrap(async (req, res) => {
     // Keep open signups' spec in sync if it is no longer valid for the class
     if (classChanged) run('UPDATE signups SET spec_id = ? WHERE character_id = ?', main, c.id);
   });
+  if (c.user_id) require('./nicknames').soon(c.user_id);
   res.json(svc.getCharacter(c.id));
 }));
 
@@ -1410,7 +1421,9 @@ router.put('/settings', requireRole('admin'), (req, res) => {
   }
   if (req.body.sims_view_role !== undefined && !['member', 'raid_leader', 'admin'].includes(req.body.sims_view_role)) throw new HttpError(400, 'Pick who can see everyone\'s upgrades.');
   if (req.body.recipe_channel_id !== undefined) setSetting('recipe_howto_message_id', ''); // the bot posts its how-to in the new channel
-  const restartBot = req.body.welcome_enabled !== undefined && String(req.body.welcome_enabled) !== (getSettings().welcome_enabled || '');
+  // joining members are only reported with the Server Members intent, which the bot asks for when welcomes or renaming are on
+  const restartBot = ['welcome_enabled', 'welcome_rename'].some((k) => req.body[k] !== undefined && String(req.body[k]) !== (getSettings()[k] || ''));
+  const renameTurnedOn = req.body.welcome_rename === '1' && getSettings().welcome_rename !== '1';
   for (const k of allowed) if (req.body[k] !== undefined) {
     let v = str(req.body[k], k === 'welcome_message' ? 1500 : 100);
     if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');
@@ -1418,7 +1431,9 @@ router.put('/settings', requireRole('admin'), (req, res) => {
     if (k === 'post_before_hours') v = v === '' || v == null ? '' : String(Math.min(Math.max(int(v) || 0, 0), 1440));
     setSetting(k, v);
   }
-  if (restartBot) discord.restart().catch(() => {}); // joining members are only reported with the Server Members intent
+  if (restartBot) discord.restart().catch(() => {});
+  // just turned renaming on: bring everyone's nickname in line once the bot is back
+  if (renameTurnedOn) setTimeout(() => require('./nicknames').syncAll().catch(() => {}), 20e3);
   audit(req.user.id, 'settings.update', null);
   const { discord_bot_token, discord_client_secret, ...safe } = getSettings(); // never send secrets to the browser
   res.json(safe);
