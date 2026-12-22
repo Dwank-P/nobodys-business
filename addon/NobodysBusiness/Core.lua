@@ -11,6 +11,8 @@ local DEFAULTS = {
 	team = 1,
 	inviteAs = "auto",    -- auto | dash | space | first
 	tooltip = true,
+	tooltipScope = "all", -- all | group (only players in my current group, e.g. when several teams raid)
+	lootPanel = 4,        -- loot panel: lowest quality to list (2 uncommon .. 5 legendary), 0 = off
 }
 
 -- ---------- small helpers ----------
@@ -345,11 +347,25 @@ local function addTooltip(tt, itemID)
 	local it = ns.data.byItem[itemID]
 	if not it or #it.results == 0 then return end
 	if tt.nbItem == itemID and tt.nbShown then return end
+	-- only players in my current group, if set (and I'm in one)
+	local results = it.results
+	if ns.db.tooltipScope == "group" and IsInGroup() then
+		local here = {}
+		for _, m in pairs(ns.GroupMembers()) do here[(m.name or ""):lower()] = true end
+		here[(UnitName("player") or ""):lower()] = true
+		results = {}
+		for _, r in ipairs(it.results) do
+			local p = r.player
+			local first = (p.full or p.name or ""):match("^[^%s%-]+") or ""
+			if here[(p.name or ""):lower()] or here[first:lower()] or here[(p.full or ""):lower()] then results[#results + 1] = r end
+		end
+		if #results == 0 then return end
+	end
 	tt.nbItem, tt.nbShown = itemID, true
 	tt:AddLine(" ")
-	tt:AddLine(ns.name .. " · " .. ns.data.title, ns.GOLD[1], ns.GOLD[2], ns.GOLD[3])
-	for i, r in ipairs(it.results) do
-		if i > 8 then tt:AddLine(string.format("  …and %d more", #it.results - 8), 0.6, 0.6, 0.6); break end
+	tt:AddLine(ns.name .. " · " .. ns.data.title .. (results ~= it.results and " · your group" or ""), ns.GOLD[1], ns.GOLD[2], ns.GOLD[3])
+	for i, r in ipairs(results) do
+		if i > 8 then tt:AddLine(string.format("  …and %d more", #results - 8), 0.6, 0.6, 0.6); break end
 		local left = "  " .. ns.ColorName(r.player) .. (r.rank and ("  |cff999999BiS #" .. r.rank .. "|r") or "")
 		local right, cr, cg, cb
 		if r.already then right, cr, cg, cb = "has it", 0.6, 0.6, 0.6
@@ -361,6 +377,7 @@ local function addTooltip(tt, itemID)
 	end
 	tt:Show()
 end
+ns._addTooltip = addTooltip
 local function idFromLink(link) return link and tonumber(link:match("item:(%d+)")) end
 local function hookTooltips()
 	if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then

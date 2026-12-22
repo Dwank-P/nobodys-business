@@ -17,4 +17,5 @@ Loot.lua
 UI.lua
 UIDkp.lua
 UILoot.lua
+LootPanel.lua
 CombatLog.lua

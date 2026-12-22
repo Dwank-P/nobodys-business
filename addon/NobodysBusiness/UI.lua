@@ -615,7 +615,15 @@ function ns.BuildImport(parent)
 	end)
 	tip(modeBtn, "How invites spell names", "From guild list copies the exact name from your guild roster, and falls back to First-Surname for anyone not in it. Change this if invites say the player wasn't found.")
 	local ttBtn = button(info, "", "normal", 220); ttBtn:SetPoint("LEFT", modeBtn, "RIGHT", 6, 0)
-	ttBtn:SetScript("OnClick", function(self) ns.db.tooltip = not ns.db.tooltip; self.label:SetText(ns.db.tooltip and "Item tooltips: on" or "Item tooltips: off") end)
+	-- off -> everyone -> only my group -> off
+	local function ttLabel() return not ns.db.tooltip and "Item tooltips: off" or ns.db.tooltipScope == "group" and "Item tooltips: my group" or "Item tooltips: everyone" end
+	ttBtn:SetScript("OnClick", function(self)
+		if not ns.db.tooltip then ns.db.tooltip, ns.db.tooltipScope = true, "all"
+		elseif ns.db.tooltipScope ~= "group" then ns.db.tooltipScope = "group"
+		else ns.db.tooltip = false end
+		self.label:SetText(ttLabel())
+	end)
+	tip(ttBtn, "Upgrades on item tooltips", "Everyone: every player's upgrade from the sims. My group: only players in your current group, so when several teams raid you see just yours. Off: none.")
 	local mmBtn = button(info, "", "normal", 220); mmBtn:SetPoint("TOPLEFT", modeBtn, "BOTTOMLEFT", 0, -6)
 
 	-- upcoming raids into the in-game calendar (one click each: the game needs a click to add an event)
@@ -632,6 +640,14 @@ function ns.BuildImport(parent)
 		st.warn = not (st.warn ~= false); v:Refresh(); if ns.ResetLogWarning then ns.ResetLogWarning() end
 	end)
 	tip(warnBtn, "Combat log warning", "Shows a small warning you can drag anywhere while you're in a raid group and the combat log is off. Turning this on again also puts the warning back in its first place.")
+	local lpBtn = button(info, "", "normal", 220); lpBtn:SetPoint("LEFT", warnBtn, "RIGHT", 6, 0)
+	local ORDER = { 4, 5, 0, 2, 3 }
+	lpBtn:SetScript("OnClick", function()
+		local cur = ns.LootPanelThreshold(); local nxt = ORDER[1]
+		for k, q in ipairs(ORDER) do if q == cur then nxt = ORDER[k % #ORDER + 1] end end
+		ns.db.lootPanel = nxt; v:Refresh()
+	end)
+	tip(lpBtn, "Loot panel", "When you hand out loot and open a boss, items of this rarity and better are listed with a Hand out button. Only shows for whoever can hand out loot.")
 	local cal = text(info, "GameFontNormal"); cal:SetPoint("TOPLEFT", warnBtn, "BOTTOMLEFT", 0, -14); cal:SetText("In-game calendar"); cal:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
 	v.calNote = text(info, "GameFontDisableSmall"); v.calNote:SetPoint("TOPLEFT", cal, "BOTTOMLEFT", 0, -4); v.calNote:SetPoint("RIGHT", -10, 0); v.calNote:SetWordWrap(true)
 	-- a scrolling list, so a short window doesn't push it out of the card
@@ -654,11 +670,13 @@ function ns.BuildImport(parent)
 		self.cur:SetText(d and string.format("%s · %s\n%s · %d players · %d items with upgrades · exported %s",
 			d.title, d.instance, date("%A %d %B, %H:%M", d.starts), #d.players, #d.items, ns.Ago(d.exported)) or "Nothing imported yet.")
 		modeBtn.label:SetText(MODE_TEXT[ns.db.inviteAs] or MODE_TEXT.auto)
-		ttBtn.label:SetText(ns.db.tooltip and "Item tooltips: on" or "Item tooltips: off")
+		ttBtn.label:SetText(ttLabel())
 		mmBtn.label:SetText(ns.db.minimap.hide and "Minimap button: hidden" or "Minimap button: shown")
 		local cl = ns.db.combatLog or {}
 		logBtn.label:SetText(cl.auto and "Combat log in raids: auto" or "Combat log in raids: manual")
 		warnBtn.label:SetText(cl.warn ~= false and "Warn if combat log off: on" or "Warn if combat log off: off")
+		local q = ns.LootPanelThreshold()
+		lpBtn.label:SetText(q == 0 and "Loot panel: off" or ("Loot panel: " .. ns.QUALITY_NAMES[q] .. (q < 5 and "+" or "")))
 		-- calendar list
 		for _, r in ipairs(self.calRows) do r:Hide() end
 		local list = d and d.upcoming or {}

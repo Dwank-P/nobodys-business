@@ -11,6 +11,8 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
   - **Rolls**: the addon reads `/roll` (main spec) and `/roll 99` (off spec) from chat; the highest main-spec roll wins.
   - **Soft reserve**: a reserved item goes to whoever reserved it, and only they roll if several did. Anything else is rolled for.
   - **Loot council**: raiders press Need, Greed or Pass, or whisper it. Council members get a window with each candidate's sim upgrade and vote, and the loot master gives it out.
+  - **Loot panel**: when the raid leader, master looter or a site raid leader opens a boss, the items of the chosen rarity or better (Epic by default; Import → Options) are listed with a Hand out button each, then marked with who got them. No shift-clicking needed.
+  - Item tooltips can show everyone's upgrades, or only those of players in your current group (handy when several teams raid).
   - Everyone's loot window shows what the item is worth to them. Wins go into the upload for the site's loot history and each member's history.
 - **Member history and officer notes**: raid leaders and up can open any member from Members to see their attendance, DKP and a timeline of raids attended, lates, no-shows, bench, loot won, points and rank changes, and keep private dated notes about them (the member can't see these).
 - **Calendars**: each member can turn on a private calendar link on their profile (raids they're signed up for, or every raid) to subscribe to in Google, Apple or Outlook. Only a hash of the link is stored, and making a new link or turning it off stops the old one. The addon's Import tab lists the next four weeks of raids with an Add button for the in-game calendar (the game needs a click for each event).
