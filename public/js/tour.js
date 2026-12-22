@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 14;
+export const TOUR_VERSION = 15;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -67,6 +67,8 @@ const STEPS = [
     body: "Each raid shows its loot rules: rolls (main spec over off spec), soft reserve then rolls, loot council, or DKP. For soft reserve raids, choose your reserves on the raid page or with the <b>Soft reserve</b> button on the Discord post. In game, the addon gives you a loot window to roll, or to say need or greed for the council." },
   { v: 14, role: 'raid_leader', target: nav('/members'), title: "Members' characters",
     body: "Click a member's name to see their characters (class, spec, level and item level, with armory links) beside their attendance, points and notes. If server nicknames are on (Admin → Discord), the bot now renames people whenever their main changes and when someone already on the site joins, and <b>Rename everyone now</b> brings everyone in line." },
+  { v: 15, target: nav('/raids'), title: 'Soft reserve shirts',
+    body: "On soft reserve raids, a shirt after each name shows who has picked their reserves: <b style=\"color:var(--green)\">green</b> all done, <b style=\"color:var(--amber)\">yellow</b> part way, <b style=\"color:var(--red)\">red</b> none yet. The raid page lists who still needs to pick, and the bot can DM them a reminder before the raid (Admin → Discord, or each raid's settings)." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

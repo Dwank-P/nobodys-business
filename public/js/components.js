@@ -164,7 +164,7 @@ export function characterModal({ char = null, onSaved, forUserId, users } = {}) 
     }).catch(() => {});
   }
 
-  el.querySelector('#lootmode')?.addEventListener('change', (e) => { el.querySelector('#srbox').hidden = !(e.target.value === 'softres' || (!e.target.value && state.meta.settings.loot_default === 'softres')); });
+  el.querySelector('#lootmode')?.addEventListener('change', (e) => { const on = e.target.value === 'softres' || (!e.target.value && state.meta.settings.loot_default === 'softres'); el.querySelector('#srbox').hidden = !on; const rb = el.querySelector('#srrbox'); if (rb) rb.hidden = !on; });
   el.querySelector('#save').addEventListener('click', async (e) => {
     if (!f.reportValidity()) return;
     const d = formData(f);
@@ -253,6 +253,10 @@ export { readPostWhen };
 
 // ---------- Raid create / edit modal ----------
 // series: a repeating raid's parent (from GET /raid-series/:id). Editing it changes every upcoming date.
+// soft reserve reminders: DMs to anyone signed up who hasn't picked all their reserves
+export const SR_REMIND = [[0, 'No reminder'], [120, '2 hours before'], [360, '6 hours before'], [720, '12 hours before'], [1440, '1 day before'], [2880, '2 days before'], [4320, '3 days before']];
+export const srWhen = (m) => (Number(m) ? (SR_REMIND.find(([x]) => x === Number(m))?.[1] || `${m} min before`) : 'none');
+
 export async function raidModal({ raid = null, onSaved, series = null, start = null } = {}) {
   const channels = await loadChannels();
   const nowIso = new Date().toISOString();
@@ -289,7 +293,9 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
       ${(() => { const LOOT = { dkp: 'DKP bidding', roll: 'Rolls: main spec over off spec', softres: 'Soft reserve, then rolls', council: 'Loot council' };
         const def = LOOT[state.meta.settings.loot_default || 'roll'];
         return html`<label class="field">Loot rules<select name="loot_mode" id="lootmode"><option value="">Guild default (${def})</option>${Object.entries(LOOT).map(([k, l]) => html`<option value="${k}" ${r.loot_mode === k ? 'selected' : ''}>${l}</option>`)}</select></label>
-        <label class="field" id="srbox" ${r.loot_mode === 'softres' || (!r.loot_mode && state.meta.settings.loot_default === 'softres') ? '' : 'hidden'}>Soft reserves each<select name="sr_count"><option value="">Guild default (${state.meta.settings.sr_default || 1})</option>${[1, 2, 3].map((n) => html`<option value="${n}" ${r.sr_count === n ? 'selected' : ''}>${n}</option>`)}</select></label>`; })()}
+        <label class="field" id="srbox" ${r.loot_mode === 'softres' || (!r.loot_mode && state.meta.settings.loot_default === 'softres') ? '' : 'hidden'}>Soft reserves each<select name="sr_count"><option value="">Guild default (${state.meta.settings.sr_default || 1})</option>${[1, 2, 3].map((n) => html`<option value="${n}" ${r.sr_count === n ? 'selected' : ''}>${n}</option>`)}</select></label>
+        ${state.meta.bot_enabled ? html`<label class="field" id="srrbox" ${r.loot_mode === 'softres' || (!r.loot_mode && state.meta.settings.loot_default === 'softres') ? '' : 'hidden'}>Soft reserve reminder<select name="sr_remind_min"><option value="">Guild default (${srWhen(state.meta.settings.sr_remind_default_min || 0)})</option>
+          ${SR_REMIND.map(([m, l]) => html`<option value="${m}" ${r.sr_remind_min === m ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}`; })()}
       ${state.meta.bot_enabled ? html`<label class="field">Discord reminder<select name="remind_min"><option value="">Guild default (${(() => { const m = state.meta.settings.remind_default_min ?? 60; return m ? (m >= 60 ? `${m / 60} h` : `${m} min`) + ' before' : 'none'; })()})</option>
         ${[[0, 'No reminder'], [15, '15 min before'], [30, '30 min before'], [60, '1 hour before'], [120, '2 hours before'], [360, '6 hours before'], [1440, '1 day before']].map(([m, l]) => html`<option value="${m}" ${r.remind_min === m ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}
       ${state.meta.bot_enabled ? html`

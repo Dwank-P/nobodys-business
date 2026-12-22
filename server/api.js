@@ -222,7 +222,7 @@ router.get('/meta', (req, res) => {
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
     settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
-      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(), remind_default_min: require('./reminders').defaultMinutes(), loot_default: require('./loot').defaults().mode, sr_default: require('./loot').defaults().sr_count,
+      raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(), remind_default_min: require('./reminders').defaultMinutes(), sr_remind_default_min: require('./reminders').srDefaultMinutes(), loot_default: require('./loot').defaults().mode, sr_default: require('./loot').defaults().sr_count,
       ...(hasRole(req.user, 'admin') ? { sims_view_role: s.sims_view_role || 'raid_leader', sims_approved: JSON.parse(s.sims_approved || '[]'), loot_council: JSON.parse(s.loot_council || '[]') } : {}) },
     armory_enabled: armory.enabled(),
     bot_enabled: discord.configured(),
@@ -1022,6 +1022,8 @@ function raidFields(b, raid = {}) {
     remind_min: b.remind_min !== undefined ? (b.remind_min === '' || b.remind_min === null ? null : Math.min(Math.max(int(b.remind_min) ?? 0, 0), 7 * 1440)) : raid.remind_min ?? null,
     loot_mode: b.loot_mode !== undefined ? (['dkp', 'roll', 'softres', 'council'].includes(b.loot_mode) ? b.loot_mode : null) : raid.loot_mode ?? null,
     sr_count: b.sr_count !== undefined ? (b.sr_count === '' || b.sr_count === null ? null : Math.min(Math.max(int(b.sr_count) ?? 1, 1), 5)) : raid.sr_count ?? null,
+    // soft reserve nudge minutes before the start (empty = site default, 0 = none)
+    sr_remind_min: b.sr_remind_min !== undefined ? (b.sr_remind_min === '' || b.sr_remind_min === null ? null : Math.min(Math.max(int(b.sr_remind_min) ?? 0, 0), 7 * 1440)) : raid.sr_remind_min ?? null,
   };
   if (f.target_dps == null) f.target_dps = Math.max(0, f.size - f.target_tanks - f.target_healers);
   if (!f.title) throw new HttpError(400, 'Give the raid a title.');
@@ -1081,6 +1083,7 @@ router.patch('/raids/:id', (req, res) => {
   if (raid.series_id) run('UPDATE raids SET series_custom = ? WHERE id = ?', custom, raid.id);
   require('./series').setExtras(raid.id, f);
   if (f.starts_at !== raid.starts_at || f.remind_min !== raid.remind_min) run('UPDATE raids SET remind_sent = 0 WHERE id = ?', raid.id); // remind again for the new time
+  if (f.starts_at !== raid.starts_at || f.sr_remind_min !== raid.sr_remind_min || f.loot_mode !== raid.loot_mode) run('UPDATE raids SET sr_remind_sent = 0 WHERE id = ?', raid.id);
   bumpRaid(raid.id);
   if (raid.series_id && req.body.apply_to_series) require('./series').updateTemplate(raid.series_id, f);
   audit(req.user.id, status !== raid.status ? `raid.${status}` : 'raid.update', f.title, raid.id);
@@ -1412,7 +1415,7 @@ router.put('/settings', requireRole('admin'), (req, res) => {
     'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
     'backup_enabled', 'backup_hour', 'backup_keep',
     'attendance_late_min', 'attendance_left_min', 'attendance_weeks', 'sims_view_role',
-    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers', 'remind_default_min', 'loot_default', 'sr_default'];
+    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers', 'remind_default_min', 'sr_remind_default_min', 'loot_default', 'sr_default'];
   if (req.body.loot_default !== undefined && !['dkp', 'roll', 'softres', 'council'].includes(req.body.loot_default)) throw new HttpError(400, 'Pick a loot rule.');
   // member lists (JSON arrays of user ids): approved to see everyone's upgrades, and the loot council
   for (const k of ['sims_approved', 'loot_council']) if (req.body[k] !== undefined) {

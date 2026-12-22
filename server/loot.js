@@ -96,6 +96,8 @@ function forRaid(raid) {
     mode, label: LABEL[mode], rules: rulesText(mode, raid), own: !!raid.loot_mode,
     sr_count: mode === 'softres' ? srCountFor(raid) : null, sr_open: mode === 'softres' ? srOpen(raid) : null,
     reserves: mode === 'softres' ? reserves(raid.id) : [],
+    // character id -> how many they've reserved, for the shirt icons
+    sr_done: mode === 'softres' ? Object.fromEntries(all('SELECT character_id, COUNT(*) AS n FROM soft_reserves WHERE raid_id = ? GROUP BY character_id', raid.id).map((x) => [x.character_id, x.n])) : null,
   };
 }
 

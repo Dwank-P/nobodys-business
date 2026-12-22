@@ -352,6 +352,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS member_notes (
 )`);
 addColumn('raids', 'remind_min', 'INTEGER'); // reminder this many minutes before the start (NULL = the site default, 0 = none)
 addColumn('raids', 'remind_sent', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('raids', 'sr_remind_min', 'INTEGER'); // soft reserve nudge this many minutes before the start (NULL = the site default, 0 = none)
+addColumn('raids', 'sr_remind_sent', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('raids', 'loot_mode', 'TEXT'); // 'dkp' | 'roll' | 'softres' | 'council' (NULL = the site default)
 addColumn('raids', 'sr_count', 'INTEGER'); // soft reserves per player (NULL = the site default)
 addColumn('characters', 'is_pug', 'INTEGER NOT NULL DEFAULT 0'); // added to a raid from the armory by a leader, not in the guild / on the site

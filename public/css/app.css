@@ -721,3 +721,10 @@ input[type=color] { padding: 2px; height: 38px; }
 .sr-pick { max-height: 420px; overflow: auto; columns: 2 260px; }
 .sr-boss { break-inside: avoid; }
 .q3 { color: #4a9eff; } .q4 { color: #b06eff; } .q5 { color: #ff9a3c; }
+/* soft reserve shirts: all picked, part way, none */
+.sr-shirt { display: inline-flex; vertical-align: -3px; margin-left: 5px; }
+.sr-shirt svg { width: 16px; height: 16px; stroke: none; }
+.sr-full { color: var(--green, #4ed56b); }
+.sr-part { color: var(--amber, #f0be3c); }
+.sr-none { color: var(--red, #eb5555); }
+.sr-who .sr-shirt { margin-left: 0; }

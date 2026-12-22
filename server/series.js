@@ -6,9 +6,9 @@ const AHEAD = 4;          // how many upcoming raids an ongoing series keeps on 
 const MAX_COUNT = 52;     // cap for "after N raids"
 
 // per-raid settings stored outside the main columns list: reminder and loot rules
-const EXTRAS = ['remind_min', 'loot_mode', 'sr_count'];
+const EXTRAS = ['remind_min', 'loot_mode', 'sr_count', 'sr_remind_min'];
 function setExtras(id, t) {
-  run('UPDATE raids SET remind_min = ?, loot_mode = ?, sr_count = ? WHERE id = ?', t.remind_min ?? null, t.loot_mode ?? null, t.sr_count ?? null, id);
+  run('UPDATE raids SET remind_min = ?, loot_mode = ?, sr_count = ?, sr_remind_min = ? WHERE id = ?', t.remind_min ?? null, t.loot_mode ?? null, t.sr_count ?? null, t.sr_remind_min ?? null, id);
 }
 function insertRaid(t, startIso, seriesId, userId) {
   const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, discord_post, created_by, series_id, post_before_hours)

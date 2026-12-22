@@ -102,7 +102,14 @@ function raidMessage(r) {
 
   const targets = { tank: r.target_tanks, healer: r.target_healers };
   // the spec icon already says the spec, so the name is only spelled out when there's no icon for it
-  const line = (s, withGroup) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${withGroup && s.group_no ? ` · G${((s.group_no - 1) % G) + 1}` : ''}`;
+  // soft reserve raids: a shirt after each name, green when all reserves are picked, yellow part way, red none yet
+  const sr = r.loot?.mode === 'softres' ? r.loot : null;
+  const srIc = (s) => {
+    if (!sr) return '';
+    const n = sr.sr_done?.[s.character_id] || 0;
+    return n >= sr.sr_count ? ` ${ic('sr_full', '🟢')}` : n ? ` ${ic('sr_part', '🟡')}` : ` ${ic('sr_none', '🔴')}`;
+  };
+  const line = (s) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${srIc(s)}`;
   // one inline field per role; custom emojis don't show in field titles, so the role heading sits at the top of the field
   // titled: the role name is the field's title (plain text, as Discord can't show custom emojis there), so the
   // columns sit right under a team header instead of below an empty title line
@@ -111,7 +118,7 @@ function raidMessage(r) {
       const l = list.filter((x) => x.role === role).sort((a, b) => (a.group_no || 99) - (b.group_no || 99) || (a.position ?? 0) - (b.position ?? 0));
       if (skipEmpty && !l.length) continue;
       const count = showTargets && targets[role] != null ? `${l.length}/${targets[role]}` : `${l.length}`;
-      const lines = l.length ? l.map((x) => line(x, withGroup)) : ['—'];
+      const lines = l.length ? l.map((x) => line(x)) : ['—'];
       embed.addFields(titled
         ? { name: `${ROLE_NAME[role]} (${count})`, value: trimList(lines), inline: true }
         : { name: '\u200b', value: trimList([`${roleIc(role)} **${ROLE_NAME[role]}** (${count})`, ...lines]), inline: true });
@@ -141,10 +148,12 @@ function raidMessage(r) {
   // loot rules, and for soft reserve raids what's been reserved
   if (r.loot) {
     const lines = r.loot.rules.map((x) => `• ${x}`);
-    if (r.loot.mode === 'softres' && r.loot.reserves.length) {
-      const byItem = new Map();
-      for (const x of r.loot.reserves) { const k = x.item_name || `Item ${x.item_id}`; byItem.set(k, [...(byItem.get(k) || []), x.name]); }
-      lines.push('', `**Reserved (${r.loot.reserves.length})**`, ...[...byItem].slice(0, 12).map(([item, who]) => `${item}: ${who.join(', ')}`), ...(byItem.size > 12 ? [`…and ${byItem.size - 12} more items on the site`] : []));
+    if (sr) {
+      // just who's done; the reserved items themselves are on the site
+      const going = r.signups.filter((s) => s.status !== 'absent');
+      const full = going.filter((s) => (sr.sr_done?.[s.character_id] || 0) >= sr.sr_count).length;
+      const part = going.filter((s) => { const n = sr.sr_done?.[s.character_id] || 0; return n && n < sr.sr_count; }).length;
+      lines.push(`${ic('sr_full', '🟢')} ${full} done${part ? ` · ${ic('sr_part', '🟡')} ${part} part way` : ''} · ${ic('sr_none', '🔴')} ${going.length - full - part} not yet`);
     }
     embed.addFields({ name: `Loot: ${r.loot.label}`, value: lines.join('\n').slice(0, 1020), inline: false });
   }
@@ -221,7 +230,7 @@ async function ensureEmojis(client) {
   }
   // tidy away older versions of our own icons
   for (const e of existing.values ? existing.values() : []) {
-    if (/^nb_(role|st|lead|ui)_[a-z]+_v\d+$/.test(e.name) && !wanted.has(e.name)) await e.delete().catch(() => {});
+    if (/^nb_(role|st|lead|ui|sr)_[a-z]+_v\d+$/.test(e.name) && !wanted.has(e.name)) await e.delete().catch(() => {});
   }
   for (const [key, icon] of Object.entries(SPEC_ICONS)) {
     const name = emojiName(key);

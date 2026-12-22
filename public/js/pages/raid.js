@@ -144,6 +144,19 @@ export async function raidPage(view, id) {
 
   // ---------------- Loot rules and soft reserves ----------------
   let lootItems = null;
+  // soft reserve raids: green shirt when someone has picked all their reserves, yellow part way, red none
+  const srState = (s) => {
+    const L = raid.loot;
+    if (L?.mode !== 'softres' || s.status === 'absent') return null;
+    const n = L.sr_done?.[s.character_id] || 0;
+    return n >= L.sr_count ? 'full' : n ? 'part' : 'none';
+  };
+  const srShirt = (s) => {
+    const st = srState(s);
+    if (!st) return '';
+    const n = raid.loot.sr_done?.[s.character_id] || 0;
+    return html`<span class="sr-shirt sr-${st}" title="Soft reserves: ${n} of ${raid.loot.sr_count}">${icon('shirt')}</span>`;
+  };
   function lootCard(r, mine) {
     const L = r.loot;
     if (!L) return '';
@@ -160,6 +173,18 @@ export async function raidPage(view, id) {
                 <div class="sr-mine">${mineRes.length ? mineRes.map((id) => html`<span class="badge">${(byItem.get(id) || {}).name || id}</span>`) : html`<span class="small dim">None yet.</span>`}</div></div>
               ${L.sr_open ? html`<button class="btn sm primary" id="sr-pick">${icon('edit')}Choose reserves</button>` : ''}</div>`
             : html`<div class="small dim">Sign up to soft reserve.</div>`}
+          ${(() => {
+            const going = r.signups.filter((s) => s.status !== 'absent');
+            const by = { full: [], part: [], none: [] };
+            for (const s of going) by[srState(s)].push(s);
+            if (!going.length) return '';
+            return html`<div class="sr-who small">
+              <span class="sr-shirt sr-full">${icon('shirt')}</span> ${by.full.length} done
+              ${by.part.length ? html` · <span class="sr-shirt sr-part">${icon('shirt')}</span> ${by.part.length} part way` : ''}
+              · <span class="sr-shirt sr-none">${icon('shirt')}</span> ${by.none.length} not yet
+              ${by.part.length + by.none.length ? html`<div class="dim" style="margin-top:4px">Still to pick: ${[...by.none, ...by.part].map((s) => html`<span class="sr-name" style="color:${classColor(s)}">${s.full_name}</span>`).reduce((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</div>` : ''}
+            </div>`;
+          })()}
           ${byItem.size ? html`<details><summary class="small">Everyone's reserves</summary><div class="sr-list">${[...byItem.values()].map((it) => html`<div class="small"><b class="q${it.quality ?? 4}">${it.name}</b> <span class="dim">· ${it.who.map((w) => w.full_name).join(', ')}</span></div>`)}</div></details>` : ''}` : ''}
       </div></div>`;
   }
@@ -417,7 +442,7 @@ export async function raidPage(view, id) {
   const chip = (s, { draggable = false, tools = false } = {}) => html`
     <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.is_pug ? `pug${s.guild ? ` <${s.guild}>` : ''}` : s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
       ${roleIcon(s.role)}
-      <div class="info"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${s.full_name}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
+      <div class="info"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${s.full_name}${srShirt(s)}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
       <span class="st st-${s.status}" title="${STATUS_META[s.status].label}"></span>
       ${tools ? html`<div class="tools">
         ${s.roster_state !== 'bench' ? html`<button data-act="bench" title="Move to bench">${icon('bench')}</button>` : ''}
@@ -827,7 +852,7 @@ export async function raidPage(view, id) {
     if (absent.length) sections.push({ title: 'Absent', sub: `${absent.length}`, list: absent, dim: true });
 
     const row = (s, sec) => html`<tr class="${sec.dim ? 'dimmed-row' : ''}">
-        <td><span class="row" style="gap:8px"><span class="cls-dot" style="background:${classColor(s)}"></span><span class="cname" style="color:${classColor(s)}">${s.full_name}</span>${s.lead_role === 'leader' ? html`<span class="badge gold" title="Raid leader">${icon('crown')}</span>` : s.lead_role === 'assist' ? html`<span class="badge" title="Assist">Assist</span>` : ''}</span></td>
+        <td><span class="row" style="gap:8px"><span class="cls-dot" style="background:${classColor(s)}"></span><span class="cname" style="color:${classColor(s)}">${s.full_name}</span>${srShirt(s)}${s.lead_role === 'leader' ? html`<span class="badge gold" title="Raid leader">${icon('crown')}</span>` : s.lead_role === 'assist' ? html`<span class="badge" title="Assist">Assist</span>` : ''}</span></td>
         <td><span class="row" style="gap:6px">${roleIcon(s.role)}${s.spec_name || '—'}</span></td>
         <td><span class="badge ${STATUS_META[s.status].badge}"><span class="dot"></span>${STATUS_META[s.status].label}</span></td>
         <td>${s.roster_state === 'roster' ? html`<span class="badge gold">${sec.team ? `Group ${((s.group_no - 1) % G) + 1}` : groupLabel(s.group_no)}</span>` : s.roster_state === 'bench' ? html`<span class="badge">Bench</span>` : html`<span class="dim">—</span>`}</td>
