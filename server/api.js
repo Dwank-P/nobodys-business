@@ -278,7 +278,7 @@ router.get('/dashboard', (req, res) => {
   const seriesInfo = {};
   for (const r of upcoming) if (r.series_id) r.series = seriesInfo[r.series_id] ??= require('./series').info(r.series_id);
   const stats = {
-    members: get("SELECT COUNT(*) c FROM users WHERE role != 'pending'").c,
+    members: get("SELECT COUNT(*) c FROM users WHERE role NOT IN ('pending', 'pug')").c,
     characters: get('SELECT COUNT(*) c FROM characters').c,
     upcoming: upcoming.length,
     raids_total: get('SELECT COUNT(*) c FROM raids').c,
@@ -496,9 +496,9 @@ router.post('/dkp/import', requireRole('member'), (req, res) => {
   res.json({ ...r, recorder: parsed.recorder, attendance, raid_id: raidId });
 });
 // ---- loot: soft reserves and history ----
-router.get('/raids/:id/loot-items', requireRole('member'), (req, res) => res.json(require('./loot').raidLoot(loadRaid(req))));
+router.get('/raids/:id/loot-items', requireRole('pug'), (req, res) => res.json(require('./loot').raidLoot(loadRaid(req))));
 router.get('/raids/:id/loot-history', requireRole('member'), (req, res) => res.json(require('./loot').history(loadRaid(req).id)));
-router.put('/raids/:id/softres', requireRole('member'), (req, res) => {
+router.put('/raids/:id/softres', requireRole('pug'), (req, res) => {
   const raid = loadRaid(req);
   const c = get('SELECT * FROM characters WHERE id = ?', int(req.body.character_id));
   if (!c) throw new HttpError(404, 'Character not found.');
@@ -815,6 +815,8 @@ router.get('/armory/lookup', wrap(async (req, res) => {
 // ================= Characters =================
 router.get('/characters', (req, res) => {
   const scope = req.query.scope === 'all' ? 'all' : 'mine';
+  // pugs see their own characters and the unclaimed pug characters (to claim the one a raid leader added for them)
+  if (req.user.role === 'pug' && scope === 'all') return res.json(svc.listCharacters().filter((c) => c.user_id === req.user.id || (!c.user_id && c.is_pug)));
   res.json(scope === 'all' ? svc.listCharacters() : svc.listCharacters({ userId: req.user.id }));
 });
 
@@ -842,7 +844,9 @@ router.post('/characters/:id/claim', requireRole('pending'), (req, res) => {
   if (c.user_id === req.user.id) return res.json(svc.getCharacter(c.id));
   if (c.user_id) throw new HttpError(409, `${c.name} ${c.surname || ''} already belongs to someone. Ask an admin if it's yours.`.replace(' .', '.'));
   const hasMain = get('SELECT 1 FROM characters WHERE user_id = ? AND is_main = 1', req.user.id);
-  run('UPDATE characters SET user_id = ?, is_pug = 0, is_main = ? WHERE id = ? AND user_id IS NULL', req.user.id, hasMain ? 0 : 1, c.id);
+  run('UPDATE characters SET user_id = ?, is_pug = ?, is_main = ? WHERE id = ? AND user_id IS NULL', req.user.id, req.user.role === 'pug' ? 1 : 0, hasMain ? 0 : 1, c.id);
+  // raids the character was already added to become theirs too
+  run('UPDATE signups SET user_id = ? WHERE character_id = ? AND user_id IS NULL', req.user.id, c.id);
   audit(req.user.id, 'character.claim', `${c.name}${c.surname ? ` ${c.surname}` : ''}`);
   require('./nicknames').soon(req.user.id);
   res.json(svc.getCharacter(c.id));
@@ -1003,7 +1007,8 @@ router.delete('/invites/:id', requireRole('admin'), (req, res) => {
 // ================= Raids =================
 router.get('/raids', (req, res) => {
   const when = ['upcoming', 'past', 'all'].includes(req.query.when) ? req.query.when : 'upcoming';
-  const raids = svc.listRaids({ when, limit: 200 });
+  let raids = svc.listRaids({ when, limit: 200 });
+  if (req.user.role === 'pug') { const ids = require('./pugs').raidIds(req.user.id); raids = raids.filter((r) => ids.has(r.id)); }
   const mine = Object.fromEntries(all('SELECT raid_id, status, roster_state FROM signups WHERE user_id = ?', req.user.id).map((m) => [m.raid_id, m]));
   raids.forEach((r) => { r.my_signup = mine[r.id] || null; });
   const series = require('./series');
@@ -1182,7 +1187,7 @@ router.delete('/raids/:id/managers/:userId', (req, res) => {
 });
 
 // Signups
-router.post('/raids/:id/signup', requireRole('member'), (req, res) => {
+router.post('/raids/:id/signup', requireRole('pug'), (req, res) => {
   const raid = loadRaid(req);
   const out = svc.signUp({
     raidId: raid.id, user: req.user, characterId: int(req.body.character_id), specId: int(req.body.spec_id),

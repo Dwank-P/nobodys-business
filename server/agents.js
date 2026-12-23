@@ -20,7 +20,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS ai_agents (
   revoked_at TEXT
 )`);
 
-const ROLES = ['pending', 'member', 'raid_leader', 'admin', 'owner'];
+const ROLES = ['pending', 'pug', 'member', 'raid_leader', 'admin', 'owner']; // pug: outside the guild, sees only their raids (server/pugs.js)
 const RANK = Object.fromEntries(ROLES.map((r, i) => [r, i]));
 const hash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 const context = new AsyncLocalStorage(); // { agent } while handling a request made by an agent
@@ -40,7 +40,7 @@ const context = new AsyncLocalStorage(); // { agent } while handling a request m
 
 // Which site roles may add agents: 'off' (default), or the lowest role allowed
 const minRole = () => { const r = getSettings().ai_min_role; return RANK[r] !== undefined ? r : 'off'; };
-const mayUse = (user) => !!user && minRole() !== 'off' && user.role !== 'pending' && RANK[user.role] >= RANK[minRole()];
+const mayUse = (user) => !!user && minRole() !== 'off' && user.role !== 'pending' && user.role !== 'pug' && RANK[user.role] >= RANK[minRole()];
 
 function create(user, name, level) {
   if (!mayUse(user)) { const e = new Error('AI agents are not turned on for your role.'); e.status = 403; throw e; }

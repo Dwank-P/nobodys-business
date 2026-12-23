@@ -90,6 +90,7 @@ export const USER_ROLES = {
   admin: { label: 'Admin', badge: 'red', icon: 'shield' },
   raid_leader: { label: 'Raid Leader', badge: 'blue', icon: 'sword' },
   member: { label: 'Member', badge: '', icon: 'user' },
+  pug: { label: 'Pug', badge: 'purple', icon: 'user' },
   pending: { label: 'Pending', badge: 'amber', icon: 'clock' },
 };
 

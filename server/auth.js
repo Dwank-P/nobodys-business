@@ -2,7 +2,7 @@
 const crypto = require('node:crypto');
 const { get, run, all } = require('./db');
 
-const ROLES = ['pending', 'member', 'raid_leader', 'admin', 'owner'];
+const ROLES = ['pending', 'pug', 'member', 'raid_leader', 'admin', 'owner']; // pug: outside the guild, sees only their raids (server/pugs.js)
 const RANK = Object.fromEntries(ROLES.map((r, i) => [r, i]));
 const SESSION_DAYS = 30;
 const COOKIE = 'rf_session';

@@ -241,6 +241,8 @@ router.post('/signup', (req, res) => {
   const u = svc.userForDiscord(String(req.body.discord_id), req.body.discord_name);
   if (!u) throw new HttpError(400, 'Add a character first with /character add, or link your website account with /link.');
   if (u.role === 'pending') throw new HttpError(403, 'Your account is awaiting approval from an officer.');
+  // pugs only change their status on raids a raid leader added them to
+  if (u.role === 'pug' && !require('./pugs').inRaid(u.id, int(req.body.raid_id))) throw new HttpError(403, 'Pugs are added to raids by a raid leader. Ask one to add you.');
   const raid = svc.signUp({
     raidId: int(req.body.raid_id), user: u, characterId: int(req.body.character_id), specId: int(req.body.spec_id),
     status: req.body.status || 'signed', note: req.body.note || null, source: 'discord',

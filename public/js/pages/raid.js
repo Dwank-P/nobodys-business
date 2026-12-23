@@ -91,7 +91,7 @@ export async function raidPage(view, id) {
       ${lootCard(r, mine)}
 
       <div class="tabs">
-        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ['addon', 'Addon']] : []), ...(mgr && new Date(r.starts_at) > Date.now() - 6 * 3600e3 ? [['ready', 'Readiness']] : []), ...(mgr && new Date(r.starts_at) - Date.now() < 2 * 3600e3 ? [['attendance', 'Attendance']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
+        ${[['roster', 'Roster'], ['signups', `Signups (${r.signups.length})`], ['comp', 'Composition'], ...(r.instance_id ? [['night', 'Raid night'], ...(state.me.role === 'pug' ? [] : [['addon', 'Addon']])] : []), ...(mgr && new Date(r.starts_at) > Date.now() - 6 * 3600e3 ? [['ready', 'Readiness']] : []), ...(mgr && new Date(r.starts_at) - Date.now() < 2 * 3600e3 ? [['attendance', 'Attendance']] : []), ...(mgr ? [['managers', 'Managers']] : [])].map(([k, l]) =>
           html`<a href="?tab=${k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`)}
       </div>
       <div id="tab"></div>`);
@@ -982,7 +982,7 @@ export async function raidPage(view, id) {
   async function drawManagers(t) {
     const users = await api('/users');
     const ids = new Set(raid.managers.map((m) => m.id));
-    const eligible = users.filter((u) => !ids.has(u.id) && u.role !== 'pending' && !['raid_leader', 'admin', 'owner'].includes(u.role) && u.id !== raid.created_by);
+    const eligible = users.filter((u) => !ids.has(u.id) && u.role !== 'pending' && u.role !== 'pug' && !['raid_leader', 'admin', 'owner'].includes(u.role) && u.id !== raid.created_by);
     const activity = (await api('/activity?limit=200')).filter((a) => a.raid_id === raid.id).slice(0, 15);
     render(t, html`<div class="grid g-2">
       <div class="card"><div class="card-h"><h3 class="grow">Raid managers</h3></div>

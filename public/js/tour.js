@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 20;
+export const TOUR_VERSION = 21;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -67,6 +67,8 @@ const STEPS = [
     body: "Each raid shows its loot rules: rolls (main spec over off spec), soft reserve then rolls, loot council, or DKP. For soft reserve raids, choose your reserves on the raid page or with the <b>Soft reserve</b> button on the Discord post. In game, the addon gives you a loot window to roll, or to say need or greed for the council." },
   { v: 17, target: nav('/raids'), title: 'Tier tokens and soft reserves',
     body: "Tier drops as a Corrupted token shared by three classes. When soft reserving, pick either the token or your class's piece, not both; either way you're in the roll when the token drops. Update the addon to 0.4.0 or later to import raids: it shows tokens' reservers and upgrades." },
+  { v: 21, role: 'admin', target: nav('/members'), title: 'Pug accounts',
+    body: "Give people from outside the guild the <b>Pug</b> role (on the Members page, <b>As pug</b> when approving, or from a Discord role in Admin → Discord). Pugs only see the raids their character is in, where they can set their status and soft reserve, plus boss pages and strategy boards. They claim the character a raid leader added for them from My characters." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',
@@ -90,7 +92,7 @@ function stepsFor(mode, seen, hasChars) {
 // Called after each page render: starts the tour once per page load for members who haven't seen the latest one
 export function maybeStartTour() {
   const me = state.me;
-  if (checked || active || !me || me.role === 'pending') return;
+  if (checked || active || !me || me.role === 'pending' || me.role === 'pug') return; // pugs have a short menu the tour doesn't fit
   if ((me.tour_seen ?? 0) >= TOUR_VERSION) { checked = true; return; }
   if (/^\/(setup|live\/)/.test(location.pathname)) return; // let the owner's setup guide / live boards be; ask again on the next page
   checked = true;

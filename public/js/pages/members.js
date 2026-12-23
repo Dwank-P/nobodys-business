@@ -7,6 +7,7 @@ const ROLE_HELP = {
   admin: 'Manages members, roles, settings, classes, specs and every raid.',
   raid_leader: 'Creates and manages all raids, rosters and Discord posts.',
   member: 'Adds characters and signs up for raids.',
+  pug: "From outside the guild: sees only the raids their character is in (and can soft reserve there), boss pages and strategy boards.",
   pending: 'Awaiting approval. Can look around but not sign up.',
 };
 
@@ -24,7 +25,7 @@ export async function membersPage(view) {
     if (!can('admin') || target.id === state.me.id) return [];
     const isOwner = state.me.role === 'owner';
     if (!isOwner && ['admin', 'owner'].includes(target.role)) return [];
-    return isOwner ? ['pending', 'member', 'raid_leader', 'admin', 'owner'] : ['pending', 'member', 'raid_leader'];
+    return isOwner ? ['pending', 'pug', 'member', 'raid_leader', 'admin', 'owner'] : ['pending', 'pug', 'member', 'raid_leader'];
   }
 
   function draw() {
@@ -37,7 +38,7 @@ export async function membersPage(view) {
       ${can('admin') && pending.length ? html`<div class="card" style="margin-bottom:18px;border-color:rgba(240,173,78,.35)">
         <div class="card-h"><h3 class="grow">Waiting for approval</h3><span class="badge amber">${pending.length}</span></div>
         <div class="card-b stack">${pending.map((u) => html`<div class="row">${userAvatar(u)}<div style="flex:1"><b>${u.display_name}</b> <span class="dim small">@${u.username} · joined ${relTime(u.created_at)}</span></div>
-          <button class="btn sm primary" data-approve="${u.id}">${icon('check')}Approve</button><button class="btn sm danger" data-del="${u.id}">Reject</button></div>`)}</div></div>` : ''}
+          <button class="btn sm primary" data-approve="${u.id}">${icon('check')}Approve</button><button class="btn sm" data-approve="${u.id}" data-as="pug" title="Let them in as a pug: only the raids they're added to, bosses and boards">As pug</button><button class="btn sm danger" data-del="${u.id}">Reject</button></div>`)}</div></div>` : ''}
 
       ${can('admin') ? html`<div class="card" style="margin-bottom:18px">
         <div class="card-h"><h3 class="grow">Invite links</h3><span class="small dim">People who join with a link skip approval</span></div>
@@ -120,7 +121,7 @@ export async function membersPage(view) {
       try { await api(`/users/${a.dataset.unlock}`, { method: 'PATCH', body: { role_from_discord: true } }); toast('Now following Discord roles'); users = await api('/users'); draw(); }
       catch (err) { toast(err.message, 'err'); }
     });
-    view.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => setRole(users.find((x) => x.id === Number(b.dataset.approve)), 'member'));
+    view.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => setRole(users.find((x) => x.id === Number(b.dataset.approve)), b.dataset.as || 'member'));
     view.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
       const u = users.find((x) => x.id === Number(b.dataset.del));
       if (!(await confirmDialog(`Remove ${u.display_name}?`, 'Their account is deleted. Their characters are released: they stay on the Characters page as unclaimed, so they (or a new account) can claim them again.', { ok: 'Remove' }))) return;

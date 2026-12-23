@@ -119,7 +119,7 @@ function settingsSection(view, head, channels) {
     </div>`);
   // member pickers: search, then tick
   (async () => {
-    const users = (await api('/users').catch(() => [])).filter((u) => u.role !== 'pending');
+    const users = (await api('/users').catch(() => [])).filter((u) => u.role !== 'pending' && u.role !== 'pug');
     const picker = (el, chosen) => {
       const sel = new Set(chosen.map(Number));
       const draw = (q = '') => {
@@ -470,7 +470,7 @@ async function discordSection(view, head) {
 }
 
 // ---------------- Discord: who can sign in ----------------
-const SITE_ROLE_ROWS = [['admin', 'Admin', 'red'], ['raid_leader', 'Raid Leader', 'blue'], ['member', 'Member', '']];
+const SITE_ROLE_ROWS = [['admin', 'Admin', 'red'], ['raid_leader', 'Raid Leader', 'blue'], ['member', 'Member', ''], ['pug', 'Pug', 'purple']];
 
 function accessCard(d) {
   const a = d.access;

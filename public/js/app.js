@@ -48,6 +48,7 @@ export function navigate(path, { replace = false } = {}) {
 }
 
 function shell() {
+  const isPug = state.me?.role === 'pug'; // pugs get a short menu: their raids, bosses, boards, their characters
   syncFavicon();
   const me = state.me;
   const r = USER_ROLES[me.role] || USER_ROLES.member;
@@ -57,6 +58,7 @@ function shell() {
       <aside class="sidebar">
         <div class="brand"><img src="${state.meta.settings.logo_url || '/img/logo.svg'}" alt="" /><div><div class="name">${state.meta.settings.guild_name}</div><div class="guild">${state.meta.settings.site_tagline ?? 'WoW Forever raids'}</div></div></div>
         <nav class="nav">
+          ${isPug ? html`${link('/raids', 'calendar', 'My raids')}${link('/bosses', 'crown', 'Bosses & loot')}${link('/strategies', 'map', 'Strategy boards')}${link('/characters', 'sword', 'My characters')}` : html`
           ${link('/', 'home', 'Dashboard')}
           ${link('/raids', 'calendar', 'Raids')}
           ${link('/bosses', 'crown', 'Bosses & loot')}
@@ -66,6 +68,7 @@ function shell() {
           ${link('/dkp', 'crown', 'DKP')}
           ${state.meta.sims_mode !== 'off' ? link('/sims', 'activity', 'Sims') : ''}
           ${state.meta.pending_count ? html`<a href="/members" data-link>${icon('users')}<span>Members</span><span class="badge amber" style="margin-left:auto">${state.meta.pending_count} waiting</span></a>` : link('/members', 'users', 'Members')}
+          `}
           ${can('admin') ? html`<div class="section">Guild Admin</div>${state.me.role === 'owner' && state.meta.settings.setup_open ? html`<a href="/setup" data-link>${icon('bolt')}<span>Setup guide</span><span class="badge amber" style="margin-left:auto">to do</span></a>` : ''}${link('/admin', 'settings', 'Settings')}${link('/admin/discord', 'discord', 'Discord')}${link('/admin/specs', 'shield', 'Classes & Specs')}${link('/admin/activity', 'activity', 'Activity log')}` : ''}
         </nav>
         <a class="me" href="/profile" data-link style="text-decoration:none;color:inherit">
@@ -79,7 +82,7 @@ function shell() {
           <div class="crumbs" id="crumbs"></div>
           <div class="spacer"></div>
           ${me.role === 'pending' ? html`<span class="badge amber"><span class="dot"></span>Awaiting approval</span>` : ''}
-          ${me.role !== 'pending' ? html`<div class="bell-slot" id="bell-slot"></div>` : ''}
+          ${me.role !== 'pending' && me.role !== 'pug' ? html`<div class="bell-slot" id="bell-slot"></div>` : ''}
           <button class="btn ghost sm" id="logout">${icon('logout')}<span>Sign out</span></button>
         </header>
         <main class="view" id="view"></main>
@@ -126,6 +129,8 @@ async function route() {
     if (!seen) return navigate('/setup', { replace: true });
   }
   if (path === '/login' || path === '/register') return navigate('/', { replace: true });
+  // pugs: only their raids, bosses, boards, their characters and profile
+  if (state.me.role === 'pug' && !/^\/(raids(\/\d+)?|bosses(\/\d+)?|strategies(\/bosses)?|live\/\w+|characters|profile)$/.test(path)) return navigate('/raids', { replace: true });
   if (!document.querySelector('.shell')) shell();
   document.querySelector('.shell').classList.remove('nav-open');
 

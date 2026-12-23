@@ -79,7 +79,7 @@ function start(p) {
 }
 
 // ---------------- Access: server membership and role mapping ----------------
-const SITE_ROLES = ['admin', 'raid_leader', 'member']; // highest first
+const SITE_ROLES = ['admin', 'raid_leader', 'member', 'pug']; // highest first
 function accessSettings() {
   const st = s();
   let map = {};
