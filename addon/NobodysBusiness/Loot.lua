@@ -49,12 +49,16 @@ function ns.IsCouncil(name)
 	return c[norm(site)] or c[norm(name)] or c[(first(name) or ""):lower()] or false
 end
 -- who reserved an item, by in-game first name
+-- (shown: the same names for chat, with the piece each reserved when the item is a tier token)
 local function reservedBy(itemID)
-	local out, list = {}, {}
-	for _, p in ipairs((ns.data and ns.data.reserves and ns.data.reserves[itemID]) or {}) do
+	local out, list, shown = {}, {}, {}
+	for _, r in ipairs(ns.ReservesFor and ns.ReservesFor(itemID) or {}) do
+		local p = r.player
 		out[norm(p.name)] = p.name; list[#list + 1] = p.name
+		local piece = r.via and GetItemInfo(r.via)
+		shown[#shown + 1] = piece and (p.name .. " (" .. piece .. ")") or p.name
 	end
-	return out, list
+	return out, list, shown
 end
 
 -- ---------- the loot master ----------
@@ -67,22 +71,22 @@ function ns.LootStart(link, seconds)
 	local id = tonumber(tostring(link or ""):match("item:(%d+)") or link)
 	if not id then return ns.Print("Shift-click an item into the box first.") end
 	seconds = seconds or (mode == "council" and 60 or 30)
-	local reserved, names = {}, {}
-	if mode == "softres" then reserved, names = reservedBy(id) end
+	local reserved, names, shown = {}, {}, {}
+	if mode == "softres" then reserved, names, shown = reservedBy(id) end
 	cur = { id = string.format("%x", time() % 1048576) .. math.random(10, 99), item = id, mode = mode, ends = GetTime() + seconds, total = seconds,
 		master = true, from = UnitName("player"), reserved = reserved, reservedList = names, rolls = {}, answers = {}, votes = {} }
 	local il = itemLink(id)
 	if mode == "softres" and #names == 1 then
 		-- one reservation: it's theirs
 		cur.restricted = true
-		chat(string.format("[Loot] %s is soft-reserved by %s: it's theirs.", il, names[1]), true)
+		chat(string.format("[Loot] %s is soft-reserved by %s: it's theirs.", il, shown[1]), true)
 		send(string.format("O|%s|%d|%s|%d|%s", cur.id, id, mode, 0, table.concat(names, ",")))
 		ns.LootAward(names[1], "SR")
 		return
 	end
 	if mode == "softres" and #names > 1 then
 		cur.restricted = true
-		chat(string.format("[Loot] %s is soft-reserved by %s: only they roll (/roll). %ds.", il, table.concat(names, ", "), seconds), true)
+		chat(string.format("[Loot] %s is soft-reserved by %s: only they roll (/roll). %ds.", il, table.concat(shown, ", "), seconds), true)
 	elseif mode == "council" then
 		chat(string.format("[Loot] %s: Need, Greed or Pass in the loot window (or whisper me need / greed / pass). The council decides. %ds.", il, seconds), true)
 	else

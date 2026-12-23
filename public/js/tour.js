@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 19;
+export const TOUR_VERSION = 20;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -77,6 +77,8 @@ const STEPS = [
     body: "On boss pages and the Raid night tab, My notes and Officer notes now fold away: click a heading to open or close it, and it stays how you left it. Choosing soft reserves starts from your class's BiS items, with icons; tick <b>Show all items</b> or search to see the rest." },
   { v: 19, target: nav('/raids'), title: 'Item tooltips everywhere',
     body: "Hover any item name, in soft reserves, the reserve picker, DKP and raid night, to see Wowhead's tooltip. In the reserve picker, clicking a name still ticks it." },
+  { v: 20, target: nav('/raids'), title: 'Addon: tier tokens',
+    body: "Update the addon (0.4.0 or later) to import raids from now on. When a tier token drops it lists everyone who reserved it or one of its pieces, names the piece in the roll announcement, and its tooltip shows the upgrades from the pieces it turns into. Item tooltips also show who soft reserved an item." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

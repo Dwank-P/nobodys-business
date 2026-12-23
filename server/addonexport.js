@@ -298,8 +298,14 @@ function buildPayload(raidId, user = null) {
   body.uint(res.length); for (const x of res) { body.uint(pIndex.get(x.character_id)); body.uint(x.item_id); }
   const council = L.councilNames();
   body.uint(council.length); for (const n of council) body.uint(w.ref(n));
+  // version 5: tier tokens in this raid and the pieces each turns into, so the addon can show the pieces' upgrades and
+  // reserves on a token when it drops
+  const tokens = new Map();
+  for (const [piece, t] of L.piecesFor(raid)) { if (!tokens.has(t.id)) tokens.set(t.id, []); tokens.get(t.id).push(piece); }
+  body.uint(tokens.size);
+  for (const [id, pieces] of tokens) { body.uint(id); body.uint(pieces.length); for (const p of pieces) body.uint(p); }
   // string table first, then the body
-  w.byte(4); // payload version
+  w.byte(5); // payload version (5: tier tokens)
   w.uint(w.table.length); for (const s of w.table) w.str(s);
   w.parts.push(body.buffer());
   const payload = w.buffer();

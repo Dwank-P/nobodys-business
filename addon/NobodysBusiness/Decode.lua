@@ -91,7 +91,7 @@ local function bit(flags, b) return floor(flags / b) % 2 == 1 end
 local function parse(payload)
 	local r = reader(payload)
 	local version = r.byte()
-	if version ~= 1 and version ~= 3 and version ~= 4 then error("This export is from a different version of the site. Update the addon and the site.", 0) end
+	if version ~= 1 and version ~= 3 and version ~= 4 and version ~= 5 then error("This export is from a different version of the site. Update the addon and the site.", 0) end
 	local strings = {}
 	for i = 1, r.uint() do strings[i] = r.str() end
 	local function ref() return strings[r.uint() + 1] or "" end
@@ -196,11 +196,59 @@ local function parse(payload)
 		end
 		d.council = {}
 		for _ = 1, r.uint() do addName(d.council, ref()) end
+		-- version 5: tier tokens (what actually drops) and the class pieces each turns into
+		d.tokens, d.pieceToken = {}, {}
+		if version >= 5 then
+			for _ = 1, r.uint() do
+				local id, pieces = r.uint(), {}
+				for k = 1, r.uint() do pieces[k] = r.uint(); d.pieceToken[pieces[k]] = id end
+				d.tokens[id] = pieces
+			end
+		end
 	else
 		d.simsOpen, d.simsAll = true, true -- older strings carried everyone's results
 	end
 	if r.left() ~= 0 then error("Unexpected data at the end of the string.", 0) end
+	ns.BuildTokens(d)
 	return d
+end
+
+-- A token gets the upgrade results of the pieces it turns into (each marked with its piece), so tooltips, the loot panel
+-- and bidding work on what actually drops. Rebuilt whenever results change.
+function ns.BuildTokens(d)
+	if not d or not d.tokens then return end
+	for id, pieces in pairs(d.tokens) do
+		local results = {}
+		for _, p in ipairs(pieces) do
+			local it = d.byItem[p]
+			if it then for _, row in ipairs(it.results) do
+				local copy = {}
+				for k, v in pairs(row) do copy[k] = v end
+				copy.via = p
+				results[#results + 1] = copy
+			end end
+		end
+		table.sort(results, function(a, b)
+			local pa, pb = a.pct or -1e9, b.pct or -1e9
+			if pa ~= pb then return pa > pb end
+			return (a.rank or 99) < (b.rank or 99)
+		end)
+		d.byItem[id] = { id = id, token = true, pieces = pieces, results = results }
+	end
+end
+-- who soft reserved an item: { { player, via = piece id or nil } }. A token counts its pieces' reserves.
+function ns.ReservesFor(itemID, d)
+	d = d or ns.data
+	local out, seen = {}, {}
+	if not d or not d.reserves then return out end
+	for _, p in ipairs(d.reserves[itemID] or {}) do
+		local via
+		if d.tokens and d.tokens[itemID] then
+			for _, r in ipairs(p.reserves or {}) do if d.pieceToken[r] == itemID then via = r end end
+		end
+		if not seen[p] then seen[p] = true; out[#out + 1] = { player = p, via = via } end
+	end
+	return out
 end
 
 -- ---------- the sims part: upgrade results by player ----------
@@ -255,6 +303,7 @@ function ns.ApplySims(d, sims)
 			return (a.rank or 99) < (b.rank or 99)
 		end)
 	end
+	ns.BuildTokens(d)
 	return n
 end
 -- my (or one player's) upgrade for an item, if the data has it

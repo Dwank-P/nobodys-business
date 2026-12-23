@@ -1,5 +1,6 @@
 -- Nobody's Business: imported raid data, group management and item tooltips
 local ADDON, ns = ...
+local GetItemInfo = GetItemInfo or (C_Item and C_Item.GetItemInfo)
 ns.name = "Nobody's Business"
 ns.GOLD = { 0.886, 0.722, 0.4 }  -- the site's accent colour
 ns.GOLD_HEX = "ffe2b866"
@@ -342,11 +343,28 @@ function ns.PassLead(p)
 end
 
 -- ---------- item tooltips ----------
+-- an item's name if the game has it to hand (tier token rows name the piece)
+local function pieceName(id)
+	local name = id and GetItemInfo(id)
+	return name
+end
 local function addTooltip(tt, itemID)
 	if not ns.db or not ns.db.tooltip or not ns.data or not itemID then return end
-	local it = ns.data.byItem[itemID]
-	if not it or #it.results == 0 then return end
 	if tt.nbItem == itemID and tt.nbShown then return end
+	-- soft reserve raids: who reserved it (a tier token counts its pieces), shown even without upgrade results
+	local res = ns.data.lootMode == "softres" and ns.ReservesFor and ns.ReservesFor(itemID) or {}
+	local it = ns.data.byItem[itemID]
+	if (not it or #it.results == 0) and #res == 0 then return end
+	if not it or #it.results == 0 then
+		tt.nbItem, tt.nbShown = itemID, true
+		tt:AddLine(" ")
+		tt:AddLine(ns.name .. " · " .. ns.data.title, ns.GOLD[1], ns.GOLD[2], ns.GOLD[3])
+		local names = {}
+		for _, r in ipairs(res) do names[#names + 1] = ns.ColorName(r.player) .. (r.via and pieceName(r.via) and ("|cff999999 (" .. pieceName(r.via) .. ")|r") or "") end
+		tt:AddLine("  Soft reserved: " .. table.concat(names, ", "), 1, 1, 1, true)
+		tt:Show()
+		return
+	end
 	-- only players in my current group, if set (and I'm in one)
 	local results = it.results
 	if ns.db.tooltipScope == "group" and IsInGroup() then
@@ -364,9 +382,14 @@ local function addTooltip(tt, itemID)
 	tt.nbItem, tt.nbShown = itemID, true
 	tt:AddLine(" ")
 	tt:AddLine(ns.name .. " · " .. ns.data.title .. (results ~= it.results and " · your group" or ""), ns.GOLD[1], ns.GOLD[2], ns.GOLD[3])
+	if #res > 0 then
+		local names = {}
+		for _, r in ipairs(res) do names[#names + 1] = ns.ColorName(r.player) .. (r.via and pieceName(r.via) and ("|cff999999 (" .. pieceName(r.via) .. ")|r") or "") end
+		tt:AddLine("  Soft reserved: " .. table.concat(names, ", "), 1, 1, 1, true)
+	end
 	for i, r in ipairs(results) do
 		if i > 8 then tt:AddLine(string.format("  …and %d more", #results - 8), 0.6, 0.6, 0.6); break end
-		local left = "  " .. ns.ColorName(r.player) .. (r.rank and ("  |cff999999BiS #" .. r.rank .. "|r") or "")
+		local left = "  " .. ns.ColorName(r.player) .. (r.rank and ("  |cff999999BiS #" .. r.rank .. "|r") or "") .. (r.via and pieceName(r.via) and ("|cff999999 · " .. pieceName(r.via) .. "|r") or "")
 		local right, cr, cg, cb
 		if r.already then right, cr, cg, cb = "has it", 0.6, 0.6, 0.6
 		elseif r.pct then
