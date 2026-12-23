@@ -16,6 +16,8 @@ const API = 'https://wow.curseforge.com/api';
 const [, , cmd, rawVersion] = process.argv;
 const version = String(rawVersion || '').replace(/^addon-v/, '').replace(/^v/, '');
 if (!cmd || !/^\d+\.\d+\.\d+([-.][\w.]+)?$/.test(version)) {
+  // say what was wrong with the version, since this usually comes from the Run workflow box
+  if (cmd && version) console.error(`"${version}" isn't a full version number: use three numbers, like ${/^\d+\.\d+$/.test(version) ? `${version}.0 or ${version}.1` : '1.0.0'}.`);
   console.error('Usage: addon-release.js build|curseforge <version, e.g. 1.0.0 or addon-v1.0.0>');
   process.exit(1);
 }
