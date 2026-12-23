@@ -1,6 +1,6 @@
 // Boss overview and boss pages: map, officer notes, personal notes, loot with BiS ranks per spec.
 import { state, api, can, classById } from '../store.js';
-import { html, raw, render, icon, esc, toast, confirmDialog, busy, relTime, roleIcon, modal } from '../ui.js';
+import { html, raw, render, icon, esc, toast, confirmDialog, busy, relTime, roleIcon, modal, itemLink } from '../ui.js';
 import { newBoardModal } from './strategies.js';
 
 // Classic spec icons (Wowhead's image host). Falls back to a class-coloured initial if an icon fails to load.
@@ -86,7 +86,7 @@ export async function bossPage(view, id, opts = {}) {
     const who = reservedFor(it);
     if (!srList) return '';
     if (!who.length) return '';
-    return html`<div class="sr-under"><span class="sr-tag">SR</span>${who.map((w) => html`<span class="sr-who-name" style="color:${classById(w.class_id)?.color || 'inherit'}">${w.full_name}</span>${w.item_id !== it.id ? html`<span class="dim"> (${w.item_name})</span>` : ''}`).reduce((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</div>`;
+    return html`<div class="sr-under"><span class="sr-tag">SR</span>${who.map((w) => html`<span class="sr-who-name" style="color:${classById(w.class_id)?.color || 'inherit'}">${w.full_name}</span>${w.item_id !== it.id ? html`<span class="dim"> (${itemLink(w.item_id, w.item_name, w.quality)})</span>` : ''}`).reduce((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</div>`;
   };
 
   function lootRows() {

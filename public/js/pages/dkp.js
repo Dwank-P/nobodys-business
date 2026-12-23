@@ -1,6 +1,6 @@
 // DKP: standings, history, officer tools (give points, decay, import from the addon) and the rules the addon uses
 import { api, state, can, loadMeta } from '../store.js';
-import { html, render, icon, toast, busy, modal, confirmDialog, relTime, esc } from '../ui.js';
+import { html, render, icon, toast, busy, modal, confirmDialog, relTime, esc, itemLink } from '../ui.js';
 
 const ROLE_NAMES = { member: 'Members', raid_leader: 'Raid leaders', admin: 'Admins', owner: 'Owner only' };
 const REASON = { on_time: 'On time', boss: 'Boss kill', raid_end: 'Raid end', interval: 'Time in raid', standby: 'Standby', zero_sum: 'Zero-sum share', item: 'Item', manual: 'Manual', decay: 'Decay', start: 'Starting points', reversal: 'Undo' };
@@ -94,7 +94,7 @@ export async function dkpPage(view) {
     });
   }
   const eventLabel = (e) => {
-    if (e.reason === 'item' && e.item_id) return html`<a href="https://www.wowhead.com/classic/item=${e.item_id}" target="_blank" rel="noopener" data-wowhead="item=${e.item_id}" class="q${e.item_quality ?? 4}">${e.item_name || `Item ${e.item_id}`}</a>${e.note ? html` <span class="small dim">${e.note}</span>` : ''}`;
+    if (e.reason === 'item' && e.item_id) return html`${itemLink(e.item_id, e.item_name, e.item_quality)}${e.note ? html` <span class="small dim">${e.note}</span>` : ''}`;
     const base = REASON[e.reason] || e.reason;
     return html`${e.boss ? `${e.boss}` : base}${e.reason === 'standby' ? html` <span class="small dim">(standby${e.note ? `: ${e.note}` : ''})</span>` : e.note && e.reason !== 'item' ? html` <span class="small dim">${e.note}</span>` : ''}`;
   };
@@ -245,7 +245,7 @@ export async function dkpPage(view) {
       <div class="card"><div class="card-h"><h3 class="grow">Find an item</h3></div><div class="card-b stack" style="gap:8px">
         <input id="iq" placeholder="Item name" /><div id="ir" class="stack" style="gap:6px"></div></div></div>
       <div class="card"><div class="card-h"><h3 class="grow">Custom prices</h3><span class="small dim">${own.length}</span></div>
-        <div class="card-b stack" style="gap:6px">${own.length ? own.map((p) => html`<div class="row" style="gap:8px"><span class="grow q${p.quality ?? 4}">${p.name}</span>
+        <div class="card-b stack" style="gap:6px">${own.length ? own.map((p) => html`<div class="row" style="gap:8px"><span class="grow">${itemLink(p.item_id, p.name, p.quality)}</span>
           <span class="small">${p.price != null ? `price ${pts(p.price)}` : ''}${p.min_bid != null ? ` · min ${pts(p.min_bid)}` : ''}</span><button class="btn sm ghost" data-rm="${p.item_id}">Remove</button></div>`)
           : html`<div class="small dim">None. Items use the slot prices and the minimum bid from Rules.</div>`}</div></div></div>`);
     let timer;
@@ -254,7 +254,7 @@ export async function dkpPage(view) {
       timer = setTimeout(async () => {
         const items = await api(`/dkp/items?q=${encodeURIComponent(e.target.value)}`);
         const box = t.querySelector('#ir');
-        box.innerHTML = items.map((i) => html`<div class="row" style="gap:6px"><span class="grow q${i.quality}">${i.name}</span>
+        box.innerHTML = items.map((i) => html`<div class="row" style="gap:6px"><span class="grow">${itemLink(i.id, i.name, i.quality)}</span>
           <input type="number" step="0.5" style="width:80px" placeholder="${pts(i.price)}" data-price="${i.id}" value="${i.custom ? i.price : ''}" title="Price" />
           <input type="number" step="0.5" style="width:80px" placeholder="min ${pts(d.config.bidding.min_bid)}" data-min="${i.id}" value="${i.min_bid ?? ''}" title="Minimum bid" />
           <button class="btn sm" data-set="${i.id}">Save</button></div>`.s).join('') || '<div class="small dim">No items.</div>';

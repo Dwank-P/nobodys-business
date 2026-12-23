@@ -219,3 +219,18 @@ export async function shrinkSquare(file, box = 128) {
   if (!out || !out.startsWith('data:image/webp')) out = await toUrl('image/png');
   return out;
 }
+
+// an item name that opens its Wowhead page and shows Wowhead's tooltip on hover (the same as boss pages and raid night;
+// tooltips.js is loaded in index.html)
+export const WOWHEAD_ITEM = (id) => `https://www.wowhead.com/forever/item=${id}`;
+export function itemLink(id, name, quality = 4, cls = '') {
+  return html`<a class="item-name q${quality ?? 4} ${cls}" href="${WOWHEAD_ITEM(id)}" target="_blank" rel="noopener">${name || `Item ${id}`}</a>`;
+}
+// Wowhead only adds tooltips to links that exist when it scans, so scan again whenever the page or a dialog changes
+(() => {
+  if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+  let t;
+  const again = () => { clearTimeout(t); t = setTimeout(() => { try { window.$WowheadPower?.refreshLinks(); } catch { /* tooltips are optional */ } }, 150); };
+  const watch = () => ['root', 'modal-root'].forEach((id) => { const el = document.getElementById(id); if (el) new MutationObserver(again).observe(el, { childList: true, subtree: true }); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
+})();

@@ -746,3 +746,6 @@ details.acc > summary .acc-chev svg { width: 16px; height: 16px; }
 details.acc[open] > summary .acc-chev { transform: rotate(90deg); }
 details.acc:not([open]) > summary { border-bottom: 0; }
 details.acc > summary:hover h3 { color: var(--text); }
+/* Wowhead-linked item names keep their quality colour */
+a.item-name { text-decoration: none; }
+a.item-name:hover { text-decoration: underline; text-underline-offset: 2px; }
