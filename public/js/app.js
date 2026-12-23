@@ -49,6 +49,7 @@ export function navigate(path, { replace = false } = {}) {
 
 function shell() {
   const isPug = state.me?.role === 'pug'; // pugs get a short menu: their raids, bosses, boards, their characters
+  const isPending = state.me?.role === 'pending'; // waiting for approval: home and their characters
   syncFavicon();
   const me = state.me;
   const r = USER_ROLES[me.role] || USER_ROLES.member;
@@ -58,7 +59,7 @@ function shell() {
       <aside class="sidebar">
         <div class="brand"><img src="${state.meta.settings.logo_url || '/img/logo.svg'}" alt="" /><div><div class="name">${state.meta.settings.guild_name}</div><div class="guild">${state.meta.settings.site_tagline ?? 'WoW Forever raids'}</div></div></div>
         <nav class="nav">
-          ${isPug ? html`${link('/raids', 'calendar', 'My raids')}${link('/bosses', 'crown', 'Bosses & loot')}${link('/strategies', 'map', 'Strategy boards')}${link('/characters', 'sword', 'My characters')}` : html`
+          ${isPending ? html`${link('/', 'home', 'Home')}${link('/characters', 'sword', 'My characters')}` : isPug ? html`${link('/raids', 'calendar', 'My raids')}${link('/bosses', 'crown', 'Bosses & loot')}${link('/strategies', 'map', 'Strategy boards')}${link('/characters', 'sword', 'My characters')}` : html`
           ${link('/', 'home', 'Dashboard')}
           ${link('/raids', 'calendar', 'Raids')}
           ${link('/bosses', 'crown', 'Bosses & loot')}
@@ -130,6 +131,7 @@ async function route() {
   }
   if (path === '/login' || path === '/register') return navigate('/', { replace: true });
   // pugs: only their raids, bosses, boards, their characters and profile
+  if (state.me.role === 'pending' && !/^\/(characters|profile)?$/.test(path)) return navigate('/', { replace: true });
   if (state.me.role === 'pug' && !/^\/(raids(\/\d+)?|bosses(\/\d+)?|strategies(\/bosses)?|live\/\w+|characters|profile)$/.test(path)) return navigate('/raids', { replace: true });
   if (!document.querySelector('.shell')) shell();
   document.querySelector('.shell').classList.remove('nav-open');

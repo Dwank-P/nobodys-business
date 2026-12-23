@@ -8,7 +8,7 @@ const ROLE_HELP = {
   raid_leader: 'Creates and manages all raids, rosters and Discord posts.',
   member: 'Adds characters and signs up for raids.',
   pug: "From outside the guild: sees only the raids their character is in (and can soft reserve there), boss pages and strategy boards.",
-  pending: 'Awaiting approval. Can look around but not sign up.',
+  pending: 'Awaiting approval. Can only add or claim their characters until approved.',
 };
 
 export async function membersPage(view) {

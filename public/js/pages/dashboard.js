@@ -5,6 +5,17 @@ import { navigate } from '../app.js';
 import { liveCards, newBoardModal } from './strategies.js';
 
 export async function dashboardPage(view) {
+  // waiting for approval: nothing of the guild's yet, just what to do meanwhile
+  if (state.me.role === 'pending') {
+    render(view, html`<div class="page-head"><div><h1>Welcome, ${state.me.display_name}</h1><div class="sub">Your account is waiting for an officer to approve it.</div></div>
+      <div class="actions"><button class="btn primary" id="addchar">${icon('plus')}Add character</button></div></div>
+      <div class="card card-b stack" style="gap:10px;max-width:640px">
+        <div>While you wait, add your characters (or claim them from the guild roster on <a href="/characters" data-link>My characters</a>) so the officers can see who you are.</div>
+        <div class="muted small">Once you're approved you'll see the guild's raids, bosses, strategy boards and everything else.</div>
+      </div>`);
+    view.querySelector('#addchar').onclick = () => characterModal({ onSaved: () => navigate('/characters') });
+    return;
+  }
   const [d, activity, live] = await Promise.all([api('/dashboard'), api('/activity?limit=12'), api('/live')]);
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';

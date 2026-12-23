@@ -20,6 +20,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - **Soft reserve picker**: shows item icons and starts from what's on a BiS list for the player's class, with a box to show everything; searching looks through all items.
 - **Locking soft reserves**: raid managers can change anyone's reserves from the raid page, and lock reserves so only they can change them (members, the site and Discord then see them as locked).
 - **Pug accounts**: a Pug role for people outside the guild. Pugs see only the raids their character is in (status and soft reserves there), boss pages and strategy boards; everything else is closed to them on the server. Set it on the Members page, when approving, or from a Discord role.
+- **Pending accounts**: until an officer approves them, new accounts only see a welcome page and their own characters (to add or claim them); the server refuses everything else.
 - **Item tooltips**: item names across the site (boss loot, soft reserves, DKP) show Wowhead's WoW: Forever tooltip on hover.
 - **Armory links on rosters**: click a character's name in a raid's roster or signups list to open their armory page.
 - **Calendars**: each member can turn on a private calendar link on their profile (raids they're signed up for, or every raid) to subscribe to in Google, Apple or Outlook. Only a hash of the link is stored, and making a new link or turning it off stops the old one. The addon's Import tab lists the next four weeks of raids with an Add button for the in-game calendar (the game needs a click for each event).

@@ -43,7 +43,7 @@ app.use(require('./mcp').router());
 app.use('/api/bot', require('./bot-api'));
 const live = require('./live');
 app.use('/api', auth.sessionMiddleware);
-app.use('/api', require('./pugs').gate); // pug accounts: only their raids, bosses and boards
+app.use('/api', require('./pugs').gate); // pending and pug accounts: only what server/pugs.js lists
 app.use('/api', live.router);
 app.use('/api', require('./api'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
