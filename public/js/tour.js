@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 15;
+export const TOUR_VERSION = 16;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -69,6 +69,8 @@ const STEPS = [
     body: "Click a member's name to see their characters (class, spec, level and item level, with armory links) beside their attendance, points and notes. If server nicknames are on (Admin → Discord), the bot now renames people whenever their main changes and when someone already on the site joins, and <b>Rename everyone now</b> brings everyone in line." },
   { v: 15, target: nav('/raids'), title: 'Soft reserve shirts',
     body: "On soft reserve raids, a shirt after each name shows who has picked their reserves: <b style=\"color:var(--green)\">green</b> all done, <b style=\"color:var(--amber)\">yellow</b> part way, <b style=\"color:var(--red)\">red</b> none yet. The raid page lists who still needs to pick, and the bot can DM them a reminder before the raid (Admin → Discord, or each raid's settings)." },
+  { v: 16, target: nav('/raids'), title: 'Names open the armory',
+    body: "In a raid's roster and signups list, click a character's name to open their armory page in a new tab. Dragging cards around works as before." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

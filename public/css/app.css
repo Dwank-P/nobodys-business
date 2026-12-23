@@ -728,3 +728,6 @@ input[type=color] { padding: 2px; height: 38px; }
 .sr-part { color: var(--amber, #f0be3c); }
 .sr-none { color: var(--red, #eb5555); }
 .sr-who .sr-shirt { margin-left: 0; }
+/* character names that open the armory */
+.armory-link { color: inherit; text-decoration: none; cursor: pointer; }
+.armory-link:hover { text-decoration: underline; text-underline-offset: 2px; }
