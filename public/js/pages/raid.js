@@ -635,8 +635,13 @@ export async function raidPage(view, id) {
     }
     // Re-index the group we left
     if (from.state === 'roster' && from.group && !swapped) groupList(from.group).forEach((s, i) => { if (s.roster_state === 'roster' && s.group_no === from.group) s.position = i; });
-    const total = S.filter((s) => s.roster_state === 'roster').length;
-    if (total > raid.size) toast(`Roster is over the ${raid.size}-man limit`, 'err');
+    // each team is its own ${raid.size}-man raid, so only the team they went into is checked
+    if (me.roster_state === 'roster' && me.group_no) {
+      const G = perTeam(), team = Math.ceil(me.group_no / G);
+      const inTeam = S.filter((s) => s.roster_state === 'roster' && s.group_no && Math.ceil(s.group_no / G) === team).length;
+      const teams = raid.team_count || 1;
+      if (inTeam > raid.size) toast(`${teams > 1 ? `Team ${team}` : 'The roster'} is over the ${raid.size}-man limit`, 'err');
+    }
     if (me.status === 'absent' && zone === 'roster') toast(`${me.full_name} marked themselves absent`, 'err');
 
     // optimistic update
