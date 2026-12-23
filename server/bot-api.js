@@ -257,13 +257,18 @@ router.get('/softres/:raidId', (req, res) => {
   const L = require('./loot');
   if (L.modeFor(raid) !== 'softres') throw new HttpError(400, "This raid doesn't use soft reserves.");
   const u = svc.userForDiscord(String(req.query.discord_id || ''));
-  const s = u && get("SELECT s.character_id, c.name, c.surname FROM signups s JOIN characters c ON c.id = s.character_id WHERE s.raid_id = ? AND s.user_id = ? AND s.status != 'absent'", raid.id, u.id);
+  const s = u && get("SELECT s.character_id, c.name, c.surname, c.class_id FROM signups s JOIN characters c ON c.id = s.character_id WHERE s.raid_id = ? AND s.user_id = ? AND s.status != 'absent'", raid.id, u.id);
   const mine = s ? all('SELECT item_id FROM soft_reserves WHERE raid_id = ? AND character_id = ?', raid.id, s.character_id).map((r) => r.item_id) : [];
+  const tt = require('./tiertokens');
+  // tier tokens only for their token group and pieces only for their class (a mage has no use for a warrior's token or a druid's helm), tokens first
+  const usable = (it) => !s || !s.class_id || mine.includes(it.id)
+    || (it.token ? tt.token(it.id).classes.includes(s.class_id) : !it.token_id || it.piece_classes.includes(s.class_id));
   const bosses = [];
-  for (const it of L.raidLoot(raid)) {
+  for (const it of L.raidLoot(raid).filter(usable)) {
     let b = bosses.find((x) => x.name === (it.boss || 'Other'));
     if (!b) { b = { name: it.boss || 'Other', items: [] }; bosses.push(b); }
-    b.items.push({ id: it.id, name: it.name });
+    const item = { id: it.id, name: it.name, ...(it.token ? { note: `Tier token: reserve this or your piece, not both` } : it.token_id ? { note: `Drops as ${it.token_name}` } : {}) };
+    if (it.token) b.items.splice(b.items.filter((x) => x.token).length, 0, { ...item, token: true }); else b.items.push(item);
   }
   // Discord menus hold 25 options: bosses with more loot come in parts
   const parts = [];

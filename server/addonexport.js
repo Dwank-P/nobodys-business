@@ -290,6 +290,11 @@ function buildPayload(raidId, user = null) {
   body.byte(L.MODES.indexOf(mode));
   body.uint(L.srCountFor(raid));
   const res = mode === 'softres' ? all('SELECT character_id, item_id FROM soft_reserves WHERE raid_id = ? ORDER BY item_id', raid.id).filter((x) => pIndex.has(x.character_id)) : [];
+  // a tier piece reserve also counts for the token it comes from, so the addon names them when the token drops
+  if (res.length) {
+    const pm = L.piecesFor(raid);
+    for (const x of [...res]) { const t = pm.get(x.item_id); if (t) res.push({ character_id: x.character_id, item_id: t.id }); }
+  }
   body.uint(res.length); for (const x of res) { body.uint(pIndex.get(x.character_id)); body.uint(x.item_id); }
   const council = L.councilNames();
   body.uint(council.length); for (const n of council) body.uint(w.ref(n));

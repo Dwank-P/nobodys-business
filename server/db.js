@@ -318,6 +318,8 @@ addColumn('users', 'avatar_file', 'TEXT'); // uploaded profile picture (in the u
 addColumn('users', 'discord_avatar', 'TEXT'); // their Discord picture (server picture if set), used when they haven't uploaded one
 addColumn('bosses', 'npc_id', 'INTEGER'); // WoWSims/Blizzard NPC id, links the boss to its loot
 addColumn('bosses', 'extra_npcs', 'TEXT'); // JSON ids of other NPCs in the same encounter (e.g. Ravus and Darlissa): their loot is the boss's too
+addColumn('wow_items', 'classes', 'TEXT'); // class ids that can use it, comma separated (tier pieces have one)
+addColumn('wow_items', 'set_name', 'TEXT');
 addColumn('instances', 'zone_id', 'INTEGER'); // WoWSims/Blizzard zone id
 addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer
 addColumn('users', 'role_locked', 'INTEGER NOT NULL DEFAULT 0'); // 1 = role set by hand, not synced from Discord

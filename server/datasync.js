@@ -31,6 +31,7 @@ async function syncGameData({ force = false } = {}) {
     if (res.status === 304) {
       state.game = { ...state.game, state: 'ok', checked_at: new Date().toISOString(), note: 'No changes since last time' };
       linkBosses();
+      require('./tiertokens').ensureItems();
       await syncWowtbcLoot();
       saveState();
       return state.game;
@@ -44,11 +45,12 @@ async function syncGameData({ force = false } = {}) {
 
     tx(() => {
       run('DELETE FROM wow_items'); run('DELETE FROM wow_npcs'); run('DELETE FROM item_drops');
-      const ii = db.prepare('INSERT OR REPLACE INTO wow_items (id, name, quality, icon, type, hand_type, weapon_type, armor_type, phase) VALUES (?,?,?,?,?,?,?,?,?)');
+      const ii = db.prepare('INSERT OR REPLACE INTO wow_items (id, name, quality, icon, type, hand_type, weapon_type, armor_type, phase, classes, set_name) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
       const id = db.prepare('INSERT OR IGNORE INTO item_drops (item_id, npc_id, zone_id) VALUES (?,?,?)');
       for (const it of data.items) {
         if (!it || !it.id || !it.name) continue;
-        ii.run(it.id, it.name, it.quality ?? null, it.icon ?? null, it.type ?? null, it.handType ?? null, it.weaponType ?? null, it.armorType ?? null, it.phase ?? null);
+        ii.run(it.id, it.name, it.quality ?? null, it.icon ?? null, it.type ?? null, it.handType ?? null, it.weaponType ?? null, it.armorType ?? null, it.phase ?? null,
+          Array.isArray(it.classAllowlist) && it.classAllowlist.length ? it.classAllowlist.join(',') : null, it.setName || null);
         for (const src of it.sources || []) {
           const d = src && src.drop;
           if (d && d.zoneId) id.run(it.id, d.npcId || 0, d.zoneId);
@@ -89,6 +91,16 @@ const KNOWN_BOSSES = {
 };
 
 // Link our bosses to game NPCs by name, and add bosses that are new in the data
+// items stored before classes and sets were kept: fill them in from the saved WoWSims file instead of waiting for a sync
+function backfillItemInfo() {
+  if (!get('SELECT 1 FROM wow_items LIMIT 1') || get('SELECT 1 FROM wow_items WHERE classes IS NOT NULL OR set_name IS NOT NULL LIMIT 1')) return;
+  const file = require('node:path').join(DATA_DIR, 'wowsims-db.json');
+  if (!require('node:fs').existsSync(file)) return;
+  const data = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+  const up = db.prepare('UPDATE wow_items SET classes = ?, set_name = ? WHERE id = ?');
+  tx(() => { for (const it of data.items || []) if (it && it.id && (it.classAllowlist?.length || it.setName)) up.run(it.classAllowlist?.length ? it.classAllowlist.join(',') : null, it.setName || null, it.id); });
+}
+
 function linkBosses() {
   const ignored = new Set(JSON.parse(getSettings().boss_ignored_npcs || '[]'));
   const ignoredNames = new Set(JSON.parse(getSettings().boss_ignored_names || '[]'));
@@ -363,6 +375,7 @@ function start() {
     if (due('bis', 24) || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
   }, 20e3).unref();
   try { linkBosses(); } catch (e) { console.warn('[data] bosses:', e.message); }
+  try { backfillItemInfo(); require('./tiertokens').ensureItems(); } catch (e) { console.warn('[data] items:', e.message); }
   // check hourly rather than wait a fixed 12 hours from start, so redeploys don't keep putting the next sync off
   setInterval(() => {
     if (process.env.DATA_SYNC === 'off') return;

@@ -1,5 +1,5 @@
 import { state, api, can, classById } from '../store.js';
-import { html, render, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, toast, modal, confirmDialog, busy, copyText, relTime } from '../ui.js';
+import { html, render, icon, esc, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, toast, modal, confirmDialog, busy, copyText, relTime, raw } from '../ui.js';
 import { bossPage } from './boss.js';
 import { raidModal, characterModal, classColor, compBar, deleteRaidFlow, seriesModal, portrait } from '../components.js';
 import { navigate } from '../app.js';
@@ -165,7 +165,12 @@ export async function raidPage(view, id) {
     const L = r.loot;
     if (!L) return '';
     const byItem = new Map();
-    for (const x of L.reserves) { const k = x.item_id; if (!byItem.has(k)) byItem.set(k, { name: x.item_name || `Item ${k}`, quality: x.quality, who: [] }); byItem.get(k).who.push(x); }
+    // tier piece reserves are listed under the token they drop as, with the piece named
+    for (const x of L.reserves) {
+      const k = x.token_id || x.item_id;
+      if (!byItem.has(k)) byItem.set(k, { name: x.token_id ? x.token_name : x.item_name || `Item ${k}`, quality: x.token_id ? 4 : x.quality, token: !!(x.token || x.token_id), who: [] });
+      byItem.get(k).who.push(x.token_id ? { ...x, via: x.item_name } : x);
+    }
     const mineRes = mine ? L.reserves.filter((x) => x.character_id === mine.character_id).map((x) => x.item_id) : [];
     return html`<div class="card" style="margin-bottom:18px" id="lootcard">
       <div class="card-h"><h3 class="grow">Loot: ${L.label}</h3>${L.mode === 'softres' ? html`<span class="small dim">${L.reserves.length} reserved${L.sr_open ? '' : ' · closed'}</span>` : ''}</div>
@@ -174,7 +179,7 @@ export async function raidPage(view, id) {
         ${L.mode === 'softres' ? html`
           ${mine && mine.status !== 'absent' ? html`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start">
               <div class="grow" style="min-width:220px"><b class="small">Your reserves (${mineRes.length}/${L.sr_count})</b>
-                <div class="sr-mine">${mineRes.length ? mineRes.map((id) => html`<span class="badge">${(byItem.get(id) || {}).name || id}</span>`) : html`<span class="small dim">None yet.</span>`}</div></div>
+                <div class="sr-mine">${mineRes.length ? mineRes.map((id) => { const x = L.reserves.find((r) => r.character_id === mine.character_id && r.item_id === id) || {}; return html`<span class="badge" title="${x.token_id ? `Drops as ${x.token_name}` : ''}">${x.item_name || id}</span>`; }) : html`<span class="small dim">None yet.</span>`}</div></div>
               ${L.sr_open ? html`<button class="btn sm primary" id="sr-pick">${icon('edit')}Choose reserves</button>` : ''}</div>`
             : html`<div class="small dim">Sign up to soft reserve.</div>`}
           ${(() => {
@@ -189,7 +194,7 @@ export async function raidPage(view, id) {
               ${by.part.length + by.none.length ? html`<div class="dim" style="margin-top:4px">Still to pick: ${[...by.none, ...by.part].map((s) => html`<span class="sr-name" style="color:${classColor(s)}">${s.full_name}</span>`).reduce((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</div>` : ''}
             </div>`;
           })()}
-          ${byItem.size ? html`<details><summary class="small">Everyone's reserves</summary><div class="sr-list">${[...byItem.values()].map((it) => html`<div class="small"><b class="q${it.quality ?? 4}">${it.name}</b> <span class="dim">· ${it.who.map((w) => w.full_name).join(', ')}</span></div>`)}</div></details>` : ''}` : ''}
+          ${byItem.size ? html`<details><summary class="small">Everyone's reserves</summary><div class="sr-list">${[...byItem.values()].map((it) => html`<div class="small"><b class="q${it.quality ?? 4}">${it.name}</b>${it.token ? html` <span class="badge">Tier token</span>` : ''} <span class="dim">· ${it.who.map((w) => (w.via ? `${w.full_name} (${w.via})` : w.full_name)).join(', ')}</span></div>`)}</div></details>` : ''}` : ''}
       </div></div>`;
   }
   function bindLoot(mine) {
@@ -201,14 +206,31 @@ export async function raidPage(view, id) {
       busy(btn, false);
       const L = raid.loot;
       const chosen = new Set(L.reserves.filter((x) => x.character_id === mine.character_id).map((x) => x.item_id));
-      const bosses = [...new Set(lootItems.map((i) => i.boss))];
+      // tier tokens and pieces only for their class, tokens first under each boss
+      const cls = mine.class_id;
+      const usable = (i) => chosen.has(i.id) || !cls || (i.token ? i.classes.includes(cls) : !i.token_id || i.piece_classes.includes(cls));
+      const pickable = lootItems.filter(usable);
+      const bosses = [...new Set(pickable.map((i) => i.boss))];
+      const ofBoss = (b) => { const l = pickable.filter((i) => i.boss === b); return [...l.filter((i) => i.token), ...l.filter((i) => !i.token)]; };
       const { el, close } = modal({
         title: `Soft reserves (up to ${L.sr_count})`, wide: true,
         body: html`<div class="stack" style="gap:10px"><input id="sr-q" placeholder="Search items" />
-          <div class="sr-pick">${bosses.map((b) => html`<div class="sr-boss" data-boss="${b}"><div class="small dim" style="margin:6px 0 2px">${b}</div>${lootItems.filter((i) => i.boss === b).map((i) => html`<label class="row sr-item" style="gap:6px" data-name="${i.name.toLowerCase()}"><input type="checkbox" value="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} /><span class="q${i.quality ?? 4}">${i.name}</span></label>`)}</div>`)}</div>
+          <div class="sr-pick">${bosses.map((b) => html`<div class="sr-boss" data-boss="${b}"><div class="small dim" style="margin:6px 0 2px">${b}</div>${ofBoss(b).map((i) => html`<label class="row sr-item" style="gap:6px" data-name="${i.name.toLowerCase()}" ${i.token ? raw(`data-token="${i.id}"`) : i.token_id ? raw(`data-of="${i.token_id}"`) : ''}><input type="checkbox" value="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} /><span class="q${i.quality ?? 4}">${i.name}</span>${i.token ? html`<span class="badge" title="Turns into your class's tier piece">Tier token</span>` : i.token_id ? html`<span class="small dim">drops as ${i.token_name}</span>` : ''}</label>`)}</div>`)}</div>
           <div class="small" id="sr-count"></div></div>`,
         footer: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="sr-save">Save</button>`,
       });
+      // a token and a piece it turns into can't both be picked
+      const tokenRule = () => {
+        el.querySelectorAll('.sr-item[data-token]').forEach((t) => {
+          const tid = t.dataset.token, tOn = t.querySelector('input').checked;
+          const pieces = [...el.querySelectorAll(`.sr-item[data-of="${tid}"]`)];
+          const pOn = pieces.some((p) => p.querySelector('input').checked);
+          t.querySelector('input').disabled = pOn && !tOn;
+          t.title = pOn && !tOn ? 'You picked a piece this token turns into: reserve one or the other' : '';
+          for (const p of pieces) { const c = p.querySelector('input'); c.disabled = tOn && !c.checked; p.title = c.disabled ? 'You picked the token this piece drops as: reserve one or the other' : ''; }
+        });
+      };
+      el.querySelectorAll('.sr-item input').forEach((c) => c.addEventListener('change', tokenRule)); tokenRule();
       const count = () => { const n = el.querySelectorAll('.sr-item input:checked').length; el.querySelector('#sr-count').innerHTML = `${n} of ${L.sr_count} chosen${n > L.sr_count ? ' <span class="red-t">(too many)</span>' : ''}`; };
       el.querySelectorAll('.sr-item input').forEach((c) => c.onchange = count); count();
       el.querySelector('#sr-q').oninput = (e) => { const q = e.target.value.toLowerCase(); el.querySelectorAll('.sr-item').forEach((x) => { x.hidden = q && !x.dataset.name.includes(q); }); };

@@ -472,6 +472,16 @@ router.get('/bosses/:id/detail', (req, res) => {
       FROM bis_ranks bs JOIN specs s ON s.id = bs.spec_id JOIN classes c ON c.id = s.class_id WHERE bs.source = ? AND bs.item_id IN (${loot.map(() => '?').join(',')})
       ORDER BY bs.tier, c.sort, s.name`, bisSource, ...loot.map((i) => i.id)) : [];
     for (const it of loot) it.bis = bis.filter((x) => x.item_id === it.id);
+    // tier: what actually drops is a token; mark the pieces, and list the tokens first with the pieces they turn into
+    const tt = require('./tiertokens');
+    tt.ensureItems();
+    const pieces = tt.piecesIn(loot);
+    for (const it of loot) { const t = pieces.get(it.id); if (t) Object.assign(it, { token_id: t.id, token_name: t.name }); }
+    const tokens = tt.tokensFor(pieces).map((t) => ({ ...get('SELECT * FROM wow_items WHERE id = ?', t.id), token: true, classes: t.classes, slot_type: t.type,
+      pieces: t.pieces.map((p) => ({ id: p, name: loot.find((i) => i.id === p)?.name })),
+      // on a BiS list for a spec when any of its pieces is
+      bis: loot.filter((i) => i.token_id === t.id).flatMap((i) => i.bis) }));
+    loot = [...tokens, ...loot];
   }
   const bosses = all('SELECT id, name FROM bosses WHERE instance_id = ? ORDER BY sort, id', b.instance_id);
   res.json({ ...bossOut(b), notes, my_note: mine || null, loot, can_edit_notes: leader, siblings: bosses,

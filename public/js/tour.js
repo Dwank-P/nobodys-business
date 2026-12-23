@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 16;
+export const TOUR_VERSION = 17;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -71,6 +71,8 @@ const STEPS = [
     body: "On soft reserve raids, a shirt after each name shows who has picked their reserves: <b style=\"color:var(--green)\">green</b> all done, <b style=\"color:var(--amber)\">yellow</b> part way, <b style=\"color:var(--red)\">red</b> none yet. The raid page lists who still needs to pick, and the bot can DM them a reminder before the raid (Admin → Discord, or each raid's settings)." },
   { v: 16, target: nav('/raids'), title: 'Names open the armory',
     body: "In a raid's roster and signups list, click a character's name to open their armory page in a new tab. Dragging cards around works as before." },
+  { v: 17, target: nav('/raids'), title: 'Tier tokens and soft reserves',
+    body: "Tier drops as a Corrupted token shared by three classes. When soft reserving, pick either the token or your class's piece, not both; either way you're in the roll when the token drops. The pickers only show tier for your class. On the raid night tab, each item lists who soft reserved it under its name, and tokens list everyone who reserved them or one of their pieces." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

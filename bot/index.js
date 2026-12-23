@@ -905,7 +905,7 @@ async function onSoftRes(i) {
       if (room <= 0) return i.update(view(d.mine));
       const select = new StringSelectMenuBuilder().setCustomId(`sri:${raidId}:${i.values[0]}`).setPlaceholder(`Reserve from ${b.name}`.slice(0, 150))
         .setMinValues(0).setMaxValues(Math.min(room, b.items.length, 25))
-        .addOptions(b.items.slice(0, 25).map((it) => ({ label: it.name.slice(0, 100), value: String(it.id), default: d.mine.includes(it.id) })));
+        .addOptions(b.items.slice(0, 25).map((it) => ({ label: it.name.slice(0, 100), value: String(it.id), default: d.mine.includes(it.id), ...(it.note ? { description: it.note.slice(0, 100) } : {}), ...(it.token ? { emoji: '🪙' } : {}) })));
       return i.update({ content: `📌 Pick up to ${room} from **${b.name}**${others ? (others === 1 ? ' (your other reserve stays)' : ` (your other ${others} reserves stay)`) : ''}:`, components: [new ActionRowBuilder().addComponents(select)] });
     }
     if (kind === 'sri') {

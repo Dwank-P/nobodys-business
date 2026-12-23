@@ -54,7 +54,9 @@ function rulesText(mode, raid) {
   }
   if (mode === 'softres') {
     const n = srCountFor(raid);
-    return [`Soft reserve ${n} item${n === 1 ? '' : 's'} before the raid (on the site, or the Soft reserve button in Discord).`, 'A reserved item is rolled for only by the players who reserved it; if just one did, it\'s theirs.', 'Everything else: `/roll` for main spec, `/roll 99` for off spec.'];
+    return [`Soft reserve ${n} item${n === 1 ? '' : 's'} before the raid (on the site, or the Soft reserve button in Discord).`, 'A reserved item is rolled for only by the players who reserved it; if just one did, it\'s theirs.',
+      ...(raid && piecesFor(raid).size ? ['Tier: reserve the token or your piece, not both. Either way you\'re in the roll when the token drops.'] : []),
+      'Everything else: `/roll` for main spec, `/roll 99` for off spec.'];
   }
   if (mode === 'council') return ['In the addon\'s loot window, say Need (main spec), Greed (off spec) or Pass.', 'The loot council decides, looking at upgrades, attendance and recent loot.'];
   return ['`/roll` for main spec, `/roll 99` for off spec.', 'The highest main-spec roll wins; off-spec rolls count only if nobody needs it.'];
@@ -67,12 +69,50 @@ function reserves(raidId) {
     JOIN characters c ON c.id = r.character_id LEFT JOIN wow_items i ON i.id = r.item_id WHERE r.raid_id = ? ORDER BY i.name, c.name`, raidId)
     .map((x) => ({ ...x, full_name: `${x.name}${x.surname ? ` ${x.surname}` : ''}` }));
 }
-// the loot a raid's soft reserves can pick from: its instance's drops
+// the same, with each tier piece reserve marked with its token (token_id, token_name), and token reserves marked token: true
+function reservesFull(raid) {
+  const tt = require('./tiertokens');
+  const pm = piecesFor(raid);
+  return reserves(raid.id).map((x) => {
+    const t = pm.get(x.item_id);
+    return t ? { ...x, token_id: t.id, token_name: t.name } : tt.isToken(x.item_id) ? { ...x, token: true, item_name: x.item_name || tt.token(x.item_id).name } : x;
+  });
+}
+// who has an item reserved, counting tier pieces towards their token: [{ character_id, full_name, via }] (via = the piece's name)
+function reservedFor(raid, itemId, list = reservesFull(raid)) {
+  const id = Number(itemId);
+  return list.filter((x) => x.item_id === id || x.token_id === id).map((x) => ({ character_id: x.character_id, full_name: x.full_name, class_id: x.class_id, via: x.item_id === id ? null : x.item_name }));
+}
+// the loot a raid's soft reserves can pick from: its instance's drops, plus the tier tokens its bosses drop.
+// Tier pieces carry token_id/token_name (the token they come from); tokens carry the pieces they turn into.
 function raidLoot(raid) {
   if (!raid.instance_id) return [];
-  return all(`SELECT DISTINCT d.item_id AS id, i.name, i.quality, b.name AS boss FROM bosses b JOIN item_drops d ON d.npc_id = b.npc_id JOIN wow_items i ON i.id = d.item_id
+  const tt = require('./tiertokens');
+  tt.ensureItems();
+  const rows = all(`SELECT DISTINCT d.item_id AS id, i.name, i.quality, i.classes, b.name AS boss, b.npc_id FROM bosses b JOIN item_drops d ON d.npc_id = b.npc_id JOIN wow_items i ON i.id = d.item_id
     WHERE b.instance_id = ? AND COALESCE(i.quality, 0) >= 3 ORDER BY b.sort, b.id, i.name`, raid.instance_id);
+  const out = []; const seen = new Set();
+  for (const npc of [...new Set(rows.map((r) => r.npc_id))]) {
+    const items = rows.filter((r) => r.npc_id === npc);
+    const pieces = tt.forNpc(npc);
+    for (const r of items) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      const t = pieces.get(r.id);
+      const { npc_id, classes, ...it } = r;
+      // a tier piece is for one class; its class is in piece_classes
+      out.push(t ? { ...it, token_id: t.id, token_name: t.name, piece_classes: String(classes || '').split(',').map(Number).filter(Boolean) } : it);
+    }
+    for (const t of tt.tokensFor(pieces)) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      out.push({ id: t.id, name: t.name, quality: 4, boss: items[0].boss, token: true, classes: t.classes, pieces: t.pieces.map((p) => ({ id: p, name: (rows.find((r) => r.id === p) || {}).name })) });
+    }
+  }
+  return out;
 }
+// piece id -> its token, for a raid's instance
+const piecesFor = (raid) => (raid.instance_id ? require('./tiertokens').forInstance(raid.instance_id) : new Map());
 // sets one character's reserves for a raid (replacing theirs); the character must be signed up
 function setReserves(raid, characterId, itemIds, { force = false } = {}) {
   if (modeFor(raid) !== 'softres') throw Object.assign(new Error("This raid doesn't use soft reserves."), { status: 400 });
@@ -82,6 +122,8 @@ function setReserves(raid, characterId, itemIds, { force = false } = {}) {
   const allowed = new Set(raidLoot(raid).map((i) => i.id));
   const ids = [...new Set((itemIds || []).map(Number).filter((id) => allowed.has(id)))];
   if (ids.length > n) throw Object.assign(new Error(`You can reserve ${n} item${n === 1 ? '' : 's'}.`), { status: 400 });
+  const c = require('./tiertokens').clash(ids, piecesFor(raid));
+  if (c) throw Object.assign(new Error(`${c.piece?.name || 'That piece'} comes from ${c.token.name}: reserve one or the other, not both.`), { status: 400 });
   tx(() => {
     run('DELETE FROM soft_reserves WHERE raid_id = ? AND character_id = ?', raid.id, characterId);
     for (const id of ids) run('INSERT INTO soft_reserves (raid_id, character_id, item_id) VALUES (?,?,?)', raid.id, characterId, id);
@@ -95,7 +137,7 @@ function forRaid(raid) {
   return {
     mode, label: LABEL[mode], rules: rulesText(mode, raid), own: !!raid.loot_mode,
     sr_count: mode === 'softres' ? srCountFor(raid) : null, sr_open: mode === 'softres' ? srOpen(raid) : null,
-    reserves: mode === 'softres' ? reserves(raid.id) : [],
+    reserves: mode === 'softres' ? reservesFull(raid) : [],
     // character id -> how many they've reserved, for the shirt icons
     sr_done: mode === 'softres' ? Object.fromEntries(all('SELECT character_id, COUNT(*) AS n FROM soft_reserves WHERE raid_id = ? GROUP BY character_id', raid.id).map((x) => [x.character_id, x.n])) : null,
   };
@@ -118,4 +160,4 @@ function history(raidId) {
   return all(`SELECT h.*, i.name AS item_name, i.quality FROM loot_history h LEFT JOIN wow_items i ON i.id = h.item_id WHERE h.raid_id = ? ORDER BY h.at`, raidId);
 }
 
-module.exports = { MODES, LABEL, councilIds, isCouncil, councilNames, defaults, modeFor, srCountFor, rulesText, srOpen, reserves, raidLoot, setReserves, forRaid, importLoot, history };
+module.exports = { MODES, LABEL, councilIds, isCouncil, councilNames, defaults, modeFor, srCountFor, rulesText, srOpen, reserves, reservesFull, reservedFor, piecesFor, raidLoot, setReserves, forRaid, importLoot, history };
