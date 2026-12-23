@@ -132,7 +132,7 @@ function raidMessage(r) {
     for (let t = 1; t <= T; t++) {
       const team = active.filter((x) => inTeam(x, t));
       if (!team.length && T > 1) continue;
-      embed.addFields({ name: '\u200b', value: `**${T > 1 ? `Team ${t}` : 'Roster'} · ${team.length}/${r.size}**`, inline: false });
+      embed.addFields({ name: '\u200b', value: `**${T > 1 ? (r.team_labels?.[t - 1] || `Team ${t}`) : 'Roster'} · ${team.length}/${r.size}**`, inline: false });
       roleFields(team, { withGroup: true, skipEmpty: true, titled: true });
     }
     const pool = active.filter((x) => !x.roster_state || x.roster_state === 'pending');
@@ -265,7 +265,7 @@ function rosterMessage(r) {
     if (T > 1 && !inTeam.length) continue;
     const embed = new EmbedBuilder()
       .setColor([0x4fd46b, 0x5aa7ff, 0xc77dff, 0xffa040, 0xe5636a, 0x46d9c9, 0xe2b866, 0x9d9d9d][(t - 1) % 8])
-      .setTitle(T > 1 ? `Team ${t}: ${r.title}` : `Final team: ${r.title}`)
+      .setTitle(T > 1 ? `${r.team_labels?.[t - 1] || `Team ${t}`}: ${r.title}` : `Final team: ${r.title}`)
       .setDescription(`${ic('ui_calendar', '📅')} ${ts(r.starts_at, 'F')} (${ts(r.starts_at, 'R')})  ${ic('ui_users', '👥')} ${inTeam.length}/${r.size} players`);
     if (SITE_URL) embed.setURL(`${SITE_URL}/raids/${r.id}${T > 1 ? `#team-${t}` : ''}`);
     for (let g = 1; g <= G; g++) {

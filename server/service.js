@@ -141,9 +141,16 @@ function summarize(raid, signups) {
   return { counts, roles, rosterRoles };
 }
 
+// each team's name: the one a raid leader gave it, or "Team n"
+function teamLabels(raid) {
+  let names = [];
+  try { names = JSON.parse(raid.team_names || '[]') || []; } catch { /* */ }
+  return Array.from({ length: Math.max(raid.team_count || 1, 1) }, (_, i) => (names[i] && String(names[i]).trim()) || `Team ${i + 1}`);
+}
 function getRaid(id, { withSignups = true } = {}) {
   const raid = get(`${RAID_SELECT} WHERE r.id = ?`, id);
   if (!raid) return null;
+  raid.team_labels = teamLabels(raid);
   raid.managers = all(`SELECT u.id, u.display_name, u.username FROM raid_managers m JOIN users u ON u.id = m.user_id WHERE m.raid_id = ?`, id);
   if (withSignups) {
     raid.signups = raidSignups(id);
@@ -271,7 +278,7 @@ function userForDiscord(discordId, discordName, { create = false } = {}) {
   return u;
 }
 
-module.exports = {
+module.exports = { teamLabels,
   HttpError, ROLE_ORDER, getCharacter, listCharacters, createCharacter, syncCharacter, validSpec,
   getRaid, listRaids, signUp, withdraw, autofill, signupsOpen, linkDiscord, userForDiscord, raidSignups, STATUSES,
 };

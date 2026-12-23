@@ -515,10 +515,12 @@ export async function raidPage(view, id) {
   }
 
   // ---------------- Roster ----------------
+  // a team's name: the one a raid leader gave it, or "Team n"
+  const teamName = (t) => raid.team_labels?.[t - 1] || `Team ${t}`;
   // Teams: groups are numbered across teams, team t owns groups (t-1)*G+1 … t*G
   const perTeam = () => Math.ceil(raid.size / 5);
   const teamCount = () => Math.max(1, raid.team_count || 1);
-  const groupLabel = (g) => (teamCount() > 1 ? `Team ${Math.ceil(g / perTeam())} · Group ${((g - 1) % perTeam()) + 1}` : `Group ${g}`);
+  const groupLabel = (g) => (teamCount() > 1 ? `${teamName(Math.ceil(g / perTeam()))} · Group ${((g - 1) % perTeam()) + 1}` : `Group ${g}`);
   const chip = (s, { draggable = false, tools = false } = {}) => html`
     <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.is_pug ? `pug${s.guild ? ` <${s.guild}>` : ''}` : s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
       ${roleIcon(s.role)}
@@ -554,7 +556,7 @@ export async function raidPage(view, id) {
         const tg = groups.slice(t * G, (t + 1) * G); const all = tg.flat();
         const roles = ROLES.map((ro) => all.filter((s) => s.role === ro).length);
         const lead = all.find((s) => s.lead_role === 'leader');
-        return html`<div class="team" id="team-${t + 1}"><div class="team-h"><h3>Team ${t + 1}${lead ? html` <span class="small muted" style="font-family:var(--font);font-weight:500">· 👑 ${lead.full_name}</span>` : ''}</h3>
+        return html`<div class="team" id="team-${t + 1}"><div class="team-h"><h3>${teamName(t + 1)}${mgr ? html` <button class="btn sm icon ghost" data-team-rename="${t + 1}" title="Rename this team">${icon('edit')}</button>` : ''}${lead ? html` <span class="small muted" style="font-family:var(--font);font-weight:500">· 👑 ${lead.full_name}</span>` : ''}</h3>
             <span class="row small" style="gap:8px">${ROLES.map((ro, k) => html`<span class="row" style="gap:2px">${roleIcon(ro)}${roles[k]}</span>`)}<span class="dim">${all.length}/${r.size}</span></span></div>
           <div class="groups">${tg.map((g, i) => groupHtml(g, t * G + i))}</div></div>`;
       })}`;
@@ -597,10 +599,29 @@ export async function raidPage(view, id) {
     // Buttons
     const setTeams = async (n) => {
       const losing = r.signups.filter((x) => x.roster_state === 'roster' && x.group_no > n * G).length;
-      if (losing && !(await confirmDialog(`Remove team ${T}?`, `${losing} player${losing === 1 ? '' : 's'} in team ${T} go back to the signups list.`, { danger: false, ok: 'Remove team' }))) return;
+      if (losing && !(await confirmDialog(`Remove ${teamName(T)}?`, `${losing} player${losing === 1 ? '' : 's'} in ${teamName(T)} go back to the signups list.`, { danger: false, ok: 'Remove team' }))) return;
       try { raid = { ...(await api(`/raids/${id}/teams`, { method: 'PUT', body: { count: n } })), can_manage: true, signups_open: raid.signups_open }; toast(`${n} team${n === 1 ? '' : 's'}`); draw(); }
       catch (e) { toast(e.message, 'err'); }
     };
+    // rename a team (blank goes back to "Team n")
+    t.querySelectorAll('[data-team-rename]').forEach((b) => b.onclick = () => {
+      const k = Number(b.dataset.teamRename);
+      const { el, close } = modal({
+        title: `Rename ${teamName(k)}`,
+        body: html`<label class="field">Team name<input id="tn" maxlength="40" value="${raid.team_labels?.[k - 1] === `Team ${k}` ? '' : raid.team_labels?.[k - 1] || ''}" placeholder="Team ${k}" /><span class="hint">Shown on the roster, the signups list and the Discord posts. Leave it empty for "Team ${k}".</span></label>`,
+        footer: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="tn-save">Save</button>`,
+      });
+      const inp = el.querySelector('#tn'); inp.focus(); inp.select();
+      el.querySelector('[data-close]').onclick = close;
+      const save = async () => {
+        const names = Array.from({ length: T }, (_, i) => { const cur = raid.team_labels?.[i]; return cur && cur !== `Team ${i + 1}` ? cur : ''; });
+        names[k - 1] = inp.value.trim();
+        try { raid = { ...(await api(`/raids/${id}/teams`, { method: 'PUT', body: { names } })), can_manage: true, signups_open: raid.signups_open }; toast('Team renamed'); close(); draw(); }
+        catch (e) { toast(e.message, 'err'); }
+      };
+      el.querySelector('#tn-save').onclick = save;
+      inp.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+    });
     t.querySelector('#teamless').onclick = () => setTeams(T - 1);
     t.querySelector('#teammore').onclick = () => setTeams(T + 1);
     t.querySelector('#autofill').onclick = async (e) => {
@@ -614,7 +635,7 @@ export async function raidPage(view, id) {
         body: html`<div class="stack" style="gap:14px">
           <div class="small muted">Signed up first, then running late, then tentative. Within that: attendance${p.attendance_tracked ? '' : ' (none tracked yet)'}, people benched recently move up so the bench rotates, and no-shows move down. Each team gets your composition targets, and a benched player is swapped in to cover a missing class buff where possible.${r.summary.counts.roster ? html` <b>This replaces the current roster.</b>` : ''}</div>
           ${p.teams.map((tm) => html`<div>
-            ${p.teams.length > 1 ? html`<h4 style="margin:0 0 6px">Team ${tm.team}</h4>` : ''}
+            ${p.teams.length > 1 ? html`<h4 style="margin:0 0 6px">${teamName(tm.team)}</h4>` : ''}
             ${tm.missing_buffs.length ? html`<div class="small amber-t" style="margin-bottom:6px">No one for: ${tm.missing_buffs.join(', ')}</div>` : ''}
             <div class="sg-groups">${tm.groups.map((g, gi) => html`<div class="sg-group"><div class="small dim">Group ${gi + 1}</div>${g.map(who)}</div>`)}</div></div>`)}
           ${p.bench.length ? html`<div><h4 style="margin:0 0 6px">Bench</h4><div class="stack" style="gap:3px">${p.bench.map((b) => html`<div class="small"><span style="color:${b.class_color || '#9aa0b0'}">${b.name}</span> <span class="dim">· ${b.reason}</span></div>`)}</div></div>` : ''}
@@ -716,7 +737,7 @@ export async function raidPage(view, id) {
       const G = perTeam(), team = Math.ceil(me.group_no / G);
       const inTeam = S.filter((s) => s.roster_state === 'roster' && s.group_no && Math.ceil(s.group_no / G) === team).length;
       const teams = raid.team_count || 1;
-      if (inTeam > raid.size) toast(`${teams > 1 ? `Team ${team}` : 'The roster'} is over the ${raid.size}-man limit`, 'err');
+      if (inTeam > raid.size) toast(`${teams > 1 ? teamName(team) : 'The roster'} is over the ${raid.size}-man limit`, 'err');
     }
     if (me.status === 'absent' && zone === 'roster') toast(`${me.full_name} marked themselves absent`, 'err');
 
@@ -924,7 +945,7 @@ export async function raidPage(view, id) {
     if (r.summary.counts.roster) {
       for (let tm = 1; tm <= T; tm++) {
         const list = active.filter((s) => s.roster_state === 'roster' && Math.ceil(s.group_no / G) === tm).sort(byGroup);
-        if (list.length || T === 1) sections.push({ title: T > 1 ? `Team ${tm}` : 'Roster', sub: `${list.length}/${r.size} rostered`, list, team: true });
+        if (list.length || T === 1) sections.push({ title: T > 1 ? teamName(tm) : 'Roster', sub: `${list.length}/${r.size} rostered`, list, team: true });
       }
       const pool = active.filter((s) => s.roster_state !== 'roster' && s.roster_state !== 'bench').sort(byStatusRole);
       if (pool.length) sections.push({ title: 'Not assigned yet', sub: `${pool.length}`, list: pool, dim: false });

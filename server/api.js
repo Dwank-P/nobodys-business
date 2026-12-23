@@ -1363,11 +1363,18 @@ router.get('/gearsim/:job', requireRole('member'), (req, res) => {
   res.json(job);
 });
 
-// How many teams to split the signups into (each team is a full raid of `size`)
+// How many teams to split the signups into (each team is a full raid of `size`), and optionally their names
 router.put('/raids/:id/teams', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);
-  const n = Math.min(Math.max(int(req.body.count) || 1, 1), 8);
+  if (Array.isArray(req.body.names)) {
+    const names = req.body.names.slice(0, 8).map((x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 40));
+    run('UPDATE raids SET team_names = ? WHERE id = ?', names.some(Boolean) ? JSON.stringify(names) : null, raid.id);
+    bumpRaid(raid.id);
+    audit(req.user.id, 'raid.update', `${raid.title}: team names ${names.filter(Boolean).join(', ') || 'reset'}`, raid.id);
+    if (req.body.count === undefined) return res.json(svc.getRaid(raid.id));
+  }
+  const n = Math.min(Math.max(int(req.body.count) || raid.team_count || 1, 1), 8);
   const G = Math.ceil(raid.size / 5);
   tx(() => {
     run('UPDATE raids SET team_count = ? WHERE id = ?', n, raid.id);
