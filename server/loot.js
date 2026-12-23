@@ -55,7 +55,7 @@ function rulesText(mode, raid) {
   if (mode === 'softres') {
     const n = srCountFor(raid);
     return [`Soft reserve ${n} item${n === 1 ? '' : 's'} before the raid (on the site, or the Soft reserve button in Discord).`, 'A reserved item is rolled for only by the players who reserved it; if just one did, it\'s theirs.',
-      ...(raid && piecesFor(raid).size ? ['Tier: reserve the token or your piece, not both. Either way you\'re in the roll when the token drops.'] : []),
+      ...(raid?.sr_locked ? ['Soft reserves are locked: ask a raid leader to change one.'] : []),
       'Everything else: `/roll` for main spec, `/roll 99` for off spec.'];
   }
   if (mode === 'council') return ['In the addon\'s loot window, say Need (main spec), Greed (off spec) or Pass.', 'The loot council decides, looking at upgrades, attendance and recent loot.'];
@@ -63,7 +63,8 @@ function rulesText(mode, raid) {
 }
 
 // soft reserves are open until the raid starts (or is locked)
-const srOpen = (raid) => raid.status === 'open' && Date.parse(raid.starts_at) > Date.now();
+// members can change their own reserves until the raid starts, unless a raid manager has locked them
+const srOpen = (raid) => raid.status === 'open' && Date.parse(raid.starts_at) > Date.now() && !raid.sr_locked;
 function reserves(raidId) {
   return all(`SELECT r.character_id, r.item_id, c.name, c.surname, c.class_id, c.user_id, i.name AS item_name, i.quality FROM soft_reserves r
     JOIN characters c ON c.id = r.character_id LEFT JOIN wow_items i ON i.id = r.item_id WHERE r.raid_id = ? ORDER BY i.name, c.name`, raidId)
@@ -148,7 +149,7 @@ function forRaid(raid) {
   const mode = modeFor(raid);
   return {
     mode, label: LABEL[mode], rules: rulesText(mode, raid), own: !!raid.loot_mode,
-    sr_count: mode === 'softres' ? srCountFor(raid) : null, sr_open: mode === 'softres' ? srOpen(raid) : null,
+    sr_count: mode === 'softres' ? srCountFor(raid) : null, sr_open: mode === 'softres' ? srOpen(raid) : null, sr_locked: mode === 'softres' ? !!raid.sr_locked : null,
     reserves: mode === 'softres' ? reservesFull(raid) : [],
     // character id -> how many they've reserved, for the shirt icons
     sr_done: mode === 'softres' ? Object.fromEntries(all('SELECT character_id, COUNT(*) AS n FROM soft_reserves WHERE raid_id = ? GROUP BY character_id', raid.id).map((x) => [x.character_id, x.n])) : null,

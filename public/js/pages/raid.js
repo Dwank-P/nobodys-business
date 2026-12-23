@@ -173,14 +173,16 @@ export async function raidPage(view, id) {
     }
     const mineRes = mine ? L.reserves.filter((x) => x.character_id === mine.character_id).map((x) => x.item_id) : [];
     return html`<div class="card" style="margin-bottom:18px" id="lootcard">
-      <div class="card-h"><h3 class="grow">Loot: ${L.label}</h3>${L.mode === 'softres' ? html`<span class="small dim">${L.reserves.length} reserved${L.sr_open ? '' : ' · closed'}</span>` : ''}</div>
+      <div class="card-h"><h3 class="grow">Loot: ${L.label}</h3>${L.mode === 'softres' ? html`<span class="small dim">${L.reserves.length} reserved${L.sr_locked ? '' : L.sr_open ? '' : ' · closed'}</span>
+        ${L.sr_locked ? html`<span class="badge amber">${icon('lock', 'role-ic')}Locked</span>` : ''}
+        ${r.can_manage ? html`<button class="btn sm" id="sr-lock" title="${L.sr_locked ? 'Let members change their own reserves again' : 'Stop members changing their reserves; raid managers still can'}">${icon(L.sr_locked ? 'unlock' : 'lock')}${L.sr_locked ? 'Unlock' : 'Lock'} reserves</button>` : ''}` : ''}</div>
       <div class="card-b stack" style="gap:10px">
         <ul class="small muted" style="margin:0;padding-left:18px">${L.rules.map((x) => html`<li>${x.replace(/`/g, '')}</li>`)}</ul>
         ${L.mode === 'softres' ? html`
           ${mine && mine.status !== 'absent' ? html`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start">
               <div class="grow" style="min-width:220px"><b class="small">Your reserves (${mineRes.length}/${L.sr_count})</b>
                 <div class="sr-mine">${mineRes.length ? mineRes.map((id) => { const x = L.reserves.find((r) => r.character_id === mine.character_id && r.item_id === id) || {}; return html`<span class="badge">${itemLink(id, x.item_name, x.quality)}${x.token_id ? html`<span class="dim"> · ${x.token_name}</span>` : ''}</span>`; }) : html`<span class="small dim">None yet.</span>`}</div></div>
-              ${L.sr_open ? html`<button class="btn sm primary" id="sr-pick">${icon('edit')}Choose reserves</button>` : ''}</div>`
+              ${L.sr_open || r.can_manage ? html`<button class="btn sm primary" id="sr-pick">${icon('edit')}Choose reserves</button>` : L.sr_locked ? html`<span class="small dim">${icon('lock', 'role-ic')}Locked: ask a raid leader to change them.</span>` : ''}</div>`
             : html`<div class="small dim">Sign up to soft reserve.</div>`}
           ${(() => {
             const going = r.signups.filter((s) => s.status !== 'absent');
@@ -194,13 +196,36 @@ export async function raidPage(view, id) {
               ${by.part.length + by.none.length ? html`<div class="dim" style="margin-top:4px">Still to pick: ${[...by.none, ...by.part].map((s) => html`<span class="sr-name" style="color:${classColor(s)}">${s.full_name}</span>`).reduce((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</div>` : ''}
             </div>`;
           })()}
+          ${r.can_manage ? (() => {
+            // raid managers: each player's reserves, with a button to change them
+            const going = r.signups.filter((s) => s.status !== 'absent').sort((a, b) => a.full_name.localeCompare(b.full_name));
+            if (!going.length) return '';
+            return html`<details class="sr-players"><summary class="small">Change a player's reserves</summary><div class="stack" style="gap:4px;margin-top:6px">${going.map((s) => {
+              const theirs = L.reserves.filter((x) => x.character_id === s.character_id);
+              return html`<div class="row small" style="gap:8px"><span style="color:${classColor(s)};min-width:140px"><b>${s.full_name}</b>${srShirt(s)}</span>
+                <span class="grow dim">${theirs.length ? theirs.map((x) => itemLink(x.item_id, x.item_name, x.quality)).reduce((acc, x, i) => (i ? [...acc, ', ', x] : [x]), []) : 'none'}</span>
+                <button class="btn sm ghost" data-sr-edit="${s.character_id}">${icon('edit')}Edit</button></div>`;
+            })}</div></details>`;
+          })() : ''}
           ${byItem.size ? html`<details><summary class="small">Everyone's reserves</summary><div class="sr-list">${[...byItem.values()].map((it) => html`<div class="small"><b>${itemLink(it.id, it.name, it.quality)}</b>${it.token ? html` <span class="badge">Tier token</span>` : ''} <span class="dim">· ${it.who.map((w) => (w.via ? `${w.full_name} (${w.via})` : w.full_name)).join(', ')}</span></div>`)}</div></details>` : ''}` : ''}
       </div></div>`;
   }
   function bindLoot(mine) {
-    const btn = view.querySelector('#sr-pick');
-    if (!btn) return;
-    btn.onclick = async () => {
+    view.querySelector('#sr-pick')?.addEventListener('click', (e) => openPicker(mine, e.currentTarget));
+    // raid managers: change anyone's reserves, and lock them so only managers can
+    view.querySelectorAll('[data-sr-edit]').forEach((b) => b.onclick = () => openPicker(raid.signups.find((s) => s.character_id === Number(b.dataset.srEdit)), b));
+    view.querySelector('#sr-lock')?.addEventListener('click', async (e) => {
+      const lock = !raid.loot.sr_locked;
+      busy(e.currentTarget);
+      try { raid.loot = await api(`/raids/${raid.id}/softres/lock`, { method: 'POST', body: { locked: lock } }); toast(lock ? 'Soft reserves locked' : 'Soft reserves unlocked'); draw(); }
+      catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    });
+  }
+  // mine: the signup whose reserves to change (a manager may pick someone else's)
+  async function openPicker(mine, btn) {
+    if (!mine) return;
+    const forOther = mine.user_id !== state.me.id;
+    {
       busy(btn);
       try { lootItems = lootItems || await api(`/raids/${raid.id}/loot-items`); } catch (e) { toast(e.message, 'err'); busy(btn, false); return; }
       busy(btn, false);
@@ -217,7 +242,7 @@ export async function raidPage(view, id) {
       const hasBis = !!cls && pickable.some((i) => (i.bis_classes || []).includes(cls));
       const cname = classById(cls)?.name || 'your class';
       const { el, close } = modal({
-        title: `Soft reserves (up to ${L.sr_count})`, wide: true,
+        title: forOther ? `${mine.full_name}'s soft reserves (up to ${L.sr_count})` : `Soft reserves (up to ${L.sr_count})`, wide: true,
         body: html`<div class="stack" style="gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><input id="sr-q" class="grow" placeholder="Search items" style="min-width:200px" />
           ${hasBis ? html`<label class="row small" style="gap:6px;white-space:nowrap"><input type="checkbox" id="sr-all" />Show all items <span class="dim">(not just ${cname} BiS)</span></label>` : ''}</div>
           <div class="sr-pick">${bosses.map((b) => html`<div class="sr-boss" data-boss="${b}"><div class="small dim" style="margin:6px 0 2px">${b}</div>${ofBoss(b).map((i) => html`<label class="row sr-item" style="gap:6px" data-name="${i.name.toLowerCase()}" data-bis="${bisFor(i) ? 1 : 0}" ${i.token ? raw(`data-token="${i.id}"`) : i.token_id ? raw(`data-of="${i.token_id}"`) : ''}><input type="checkbox" value="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} /><span class="item-ic sm"><img src="${i.icon ? `https://wow.zamimg.com/images/wow/icons/small/${i.icon}.jpg` : `/api/item-icon/${i.id}`}" alt="" loading="lazy" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='/api/item-icon/${i.id}'}else{this.remove()}" /></span>${itemLink(i.id, i.name, i.quality, 'sr-name-link')}${i.token ? html`<span class="badge" title="Turns into your class's tier piece">Tier token</span>` : i.token_id ? html`<span class="small dim">drops as ${i.token_name}</span>` : ''}</label>`)}</div>`)}</div>
@@ -269,10 +294,10 @@ export async function raidPage(view, id) {
         try {
           const items = [...el.querySelectorAll('.sr-item input:checked')].map((c) => Number(c.value));
           raid.loot = await api(`/raids/${raid.id}/softres`, { method: 'PUT', body: { character_id: mine.character_id, items } });
-          toast('Reserves saved'); close(); draw();
+          toast(forOther ? `Saved ${mine.full_name}'s reserves` : 'Reserves saved'); close(); draw();
         } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
       };
-    };
+    }
   }
 
   // ---------------- My signup ----------------

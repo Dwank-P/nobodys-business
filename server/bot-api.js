@@ -276,7 +276,7 @@ router.get('/softres/:raidId', (req, res) => {
     const n = Math.ceil(b.items.length / 25);
     for (let k = 0; k < n; k++) parts.push({ name: n > 1 ? `${b.name} (${k + 1}/${n})` : b.name, items: b.items.slice(k * 25, (k + 1) * 25) });
   }
-  res.json({ raid_title: raid.title, open: L.srOpen(raid), count: L.srCountFor(raid), signed_up: !!s, character: s ? `${s.name}${s.surname ? ` ${s.surname}` : ''}` : null, mine, bosses: parts.slice(0, 25) });
+  res.json({ raid_title: raid.title, open: L.srOpen(raid), locked: !!raid.sr_locked, count: L.srCountFor(raid), signed_up: !!s, character: s ? `${s.name}${s.surname ? ` ${s.surname}` : ''}` : null, mine, bosses: parts.slice(0, 25) });
 });
 router.put('/softres', (req, res) => {
   const raid = get('SELECT * FROM raids WHERE id = ?', int(req.body.raid_id));

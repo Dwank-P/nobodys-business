@@ -169,7 +169,7 @@ function raidMessage(r) {
   );
   const rows = [row];
   if (r.loot?.mode === 'softres') {
-    rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`sr:${r.id}`).setLabel(r.loot.sr_open ? 'Soft reserve' : 'Soft reserves closed').setEmoji('📌').setStyle(ButtonStyle.Primary).setDisabled(!r.loot.sr_open)));
+    rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`sr:${r.id}`).setLabel(r.loot.sr_open ? 'Soft reserve' : r.loot.sr_locked ? 'Soft reserves locked' : 'Soft reserves closed').setEmoji(r.loot.sr_locked ? '🔒' : '📌').setStyle(ButtonStyle.Primary).setDisabled(!r.loot.sr_open)));
   }
   if (SITE_URL) {
     rows.push(new ActionRowBuilder().addComponents(
@@ -872,7 +872,7 @@ async function onSoftRes(i) {
   let d;
   try { d = await api('GET', `/softres/${raidId}?discord_id=${i.user.id}`); } catch (e) { return i.reply(eph(`⚠️ ${e.message}`)); }
   if (!d.signed_up) return i.reply(eph('Sign up for the raid first, then pick your soft reserves.'));
-  if (!d.open) return i.reply(eph('Soft reserves are closed for this raid.'));
+  if (!d.open) return i.reply(eph(d.locked ? 'Soft reserves are locked for this raid: ask a raid leader to change yours.' : 'Soft reserves are closed for this raid.'));
   const nameOf = new Map(d.bosses.flatMap((b) => b.items.map((it) => [it.id, it.name])));
   const view = (mine, note = '') => {
     const full = mine.length >= d.count;

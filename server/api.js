@@ -504,8 +504,19 @@ router.put('/raids/:id/softres', requireRole('member'), (req, res) => {
   if (!c) throw new HttpError(404, 'Character not found.');
   const mgr = isRaidManager(req.user, raid);
   if (c.user_id !== req.user.id && !mgr) throw new HttpError(403, "That character isn't yours.");
-  const ids = require('./loot').setReserves(raid, c.id, req.body.items, { force: mgr && c.user_id !== req.user.id });
-  audit(req.user.id, 'softres.set', `${c.name}: ${ids.length} item${ids.length === 1 ? '' : 's'}`, raid.id);
+  // raid managers can change anyone's reserves, their own included, even once they're locked or the raid has started
+  const ids = require('./loot').setReserves(raid, c.id, req.body.items, { force: mgr });
+  audit(req.user.id, 'softres.set', `${c.name}: ${ids.length} item${ids.length === 1 ? '' : 's'}${c.user_id !== req.user.id ? ' (for them)' : ''}`, raid.id);
+  bumpRaid(raid.id);
+  res.json(svc.getRaid(raid.id).loot);
+});
+// lock or unlock soft reserves: once locked, only raid managers can change them
+router.post('/raids/:id/softres/lock', requireRole('member'), (req, res) => {
+  const raid = loadRaid(req);
+  if (!isRaidManager(req.user, raid)) throw new HttpError(403, 'Only raid managers can lock soft reserves.');
+  const locked = req.body.locked ? 1 : 0;
+  run('UPDATE raids SET sr_locked = ? WHERE id = ?', locked, raid.id);
+  audit(req.user.id, locked ? 'softres.lock' : 'softres.unlock', raid.title, raid.id);
   bumpRaid(raid.id);
   res.json(svc.getRaid(raid.id).loot);
 });
