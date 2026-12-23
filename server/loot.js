@@ -89,8 +89,16 @@ function raidLoot(raid) {
   if (!raid.instance_id) return [];
   const tt = require('./tiertokens');
   tt.ensureItems();
-  const rows = all(`SELECT DISTINCT d.item_id AS id, i.name, i.quality, i.classes, b.name AS boss, b.npc_id FROM bosses b JOIN item_drops d ON d.npc_id = b.npc_id JOIN wow_items i ON i.id = d.item_id
+  const rows = all(`SELECT DISTINCT d.item_id AS id, i.name, i.quality, i.icon, i.classes, b.name AS boss, b.npc_id FROM bosses b JOIN item_drops d ON d.npc_id = b.npc_id JOIN wow_items i ON i.id = d.item_id
     WHERE b.instance_id = ? AND COALESCE(i.quality, 0) >= 3 ORDER BY b.sort, b.id, i.name`, raid.instance_id);
+  // classes each item is on a BiS list for (either source), so pickers can start from what's worth reserving
+  const bisOf = new Map();
+  if (rows.length) {
+    for (const x of all(`SELECT DISTINCT r.item_id, s.class_id FROM bis_ranks r JOIN specs s ON s.id = r.spec_id WHERE r.item_id IN (${rows.map(() => '?').join(',')})`, ...rows.map((r) => r.id))) {
+      if (!bisOf.has(x.item_id)) bisOf.set(x.item_id, []);
+      bisOf.get(x.item_id).push(x.class_id);
+    }
+  }
   const out = []; const seen = new Set();
   for (const npc of [...new Set(rows.map((r) => r.npc_id))]) {
     const items = rows.filter((r) => r.npc_id === npc);
@@ -101,12 +109,16 @@ function raidLoot(raid) {
       const t = pieces.get(r.id);
       const { npc_id, classes, ...it } = r;
       // a tier piece is for one class; its class is in piece_classes
-      out.push(t ? { ...it, token_id: t.id, token_name: t.name, piece_classes: String(classes || '').split(',').map(Number).filter(Boolean) } : it);
+      const bis_classes = bisOf.get(r.id) || [];
+      out.push(t ? { ...it, bis_classes, token_id: t.id, token_name: t.name, piece_classes: String(classes || '').split(',').map(Number).map(tt.siteClass).filter(Boolean) } : { ...it, bis_classes });
     }
     for (const t of tt.tokensFor(pieces)) {
       if (seen.has(t.id)) continue;
       seen.add(t.id);
-      out.push({ id: t.id, name: t.name, quality: 4, boss: items[0].boss, token: true, classes: t.classes, pieces: t.pieces.map((p) => ({ id: p, name: (rows.find((r) => r.id === p) || {}).name })) });
+      // a token is BiS for a class when the piece it turns into for that class is
+      const bis_classes = [...new Set(t.pieces.flatMap((p) => (bisOf.get(p) || []).filter((c) => t.classes.includes(c)
+        && String(rows.find((r) => r.id === p)?.classes || '').split(',').map(Number).map(tt.siteClass).includes(c))))];
+      out.push({ id: t.id, name: t.name, quality: 4, icon: t.icon, bis_classes, boss: items[0].boss, token: true, classes: t.classes, pieces: t.pieces.map((p) => ({ id: p, name: (rows.find((r) => r.id === p) || {}).name })) });
     }
   }
   return out;

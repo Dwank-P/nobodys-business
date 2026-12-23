@@ -15,6 +15,8 @@ const SPEC_ICONS = {
   'Warlock|Affliction': 'spell_shadow_deathcoil', 'Warlock|Demonology': 'spell_shadow_metamorphosis', 'Warlock|Destruction': 'spell_shadow_rainoffire',
   'Druid|Balance': 'spell_nature_starfall', 'Druid|Feral (Bear)': 'ability_racial_bearform', 'Druid|Feral (Cat)': 'ability_druid_catform', 'Druid|Restoration': 'spell_nature_healingtouch',
 };
+// the note sections fold away; each remembers whether it was left open
+const accOpen = (k) => { try { return localStorage.getItem(`rf-acc-${k}`) === '1'; } catch { return false; } };
 const ICON_URL = (name, size = 'medium') => `https://wow.zamimg.com/images/wow/icons/${size}/${name}.jpg`;
 const QUALITY = ['#9d9d9d', '#ffffff', '#1eff00', '#0070dd', '#a335ee', '#ff8000', '#e6cc80', '#00ccff'];
 const ITEM_TYPE = ['', 'Head', 'Neck', 'Shoulder', 'Back', 'Chest', 'Wrist', 'Hands', 'Waist', 'Legs', 'Feet', 'Finger', 'Trinket', 'Weapon', 'Ranged'];
@@ -116,20 +118,10 @@ export async function bossPage(view, id, opts = {}) {
 
       <div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);align-items:start" id="bossgrid">
         <div class="stack" style="gap:18px">
-          <div class="card">
-            <div class="card-h"><h3 class="grow">Officer notes</h3>${d.can_edit_notes ? html`<button class="btn sm" id="addnote">${icon('plus')}Add note</button>` : ''}</div>
-            <div class="card-b stack" style="gap:14px" id="notes">
-              ${d.notes.length ? d.notes.map((n) => html`<div class="note ${n.private ? 'private' : ''}" data-note="${n.id}">
-                <div class="row" style="gap:8px">${n.title ? html`<b>${n.title}</b>` : ''}
-                  ${n.private ? html`<span class="badge amber">${icon('lock', 'role-ic')}Leaders only</span>` : ''}
-                  <span class="small dim right">${n.author || ''} · ${relTime(n.updated_at)}</span>
-                  ${d.can_edit_notes ? html`<button class="btn sm icon ghost" data-editnote="${n.id}" title="Edit">${icon('edit')}</button><button class="btn sm icon ghost" data-delnote="${n.id}" title="Delete">${icon('trash')}</button>` : ''}
-                </div>
-                <div class="note-body">${n.body}</div></div>`)
-              : html`<div class="small muted">${d.can_edit_notes ? 'No notes yet. Add tactics, positions, assignments or anything the raid should know.' : 'No notes from the raid leaders yet.'}</div>`}
-            </div>
-          </div>
-
+          <details class="card acc" data-acc="mine" ${accOpen('mine') ? 'open' : ''}>
+            <summary class="card-h"><span class="acc-chev">${icon('chevron')}</span><h3 class="grow">My notes</h3><span class="small dim" id="mynote-status">${d.my_note ? `Saved ${relTime(d.my_note.updated_at)}` : 'Only you can see these'}</span></summary>
+            <div class="card-b"><textarea id="mynote" style="min-height:180px" placeholder="Your own reminders for this fight: where to stand, what to watch for, what you want from the loot…" maxlength="8000">${d.my_note?.body || ''}</textarea></div>
+          </details>
           <div class="card">
             <div class="card-h"><h3 class="grow">Loot</h3>
               <div class="btn-group" title="Which BiS list to rank by">${[['wowtbc', 'wowtbc.gg'], ['wowhead', 'Wowhead']].map(([k, l]) => html`<button class="btn sm ${d.bis_source === k ? 'on' : ''}" data-source="${k}">${l}</button>`)}</div>
@@ -153,10 +145,19 @@ export async function bossPage(view, id, opts = {}) {
         </div>
 
         <div class="stack" style="gap:18px">
-          <div class="card">
-            <div class="card-h"><h3 class="grow">My notes</h3><span class="small dim" id="mynote-status">${d.my_note ? `Saved ${relTime(d.my_note.updated_at)}` : 'Only you can see these'}</span></div>
-            <div class="card-b"><textarea id="mynote" style="min-height:180px" placeholder="Your own reminders for this fight: where to stand, what to watch for, what you want from the loot…" maxlength="8000">${d.my_note?.body || ''}</textarea></div>
-          </div>
+          <details class="card acc" data-acc="officer" ${accOpen('officer') ? 'open' : ''}>
+            <summary class="card-h"><span class="acc-chev">${icon('chevron')}</span><h3 class="grow">Officer notes <span class="dim small">${d.notes.length || ''}</span></h3>${d.can_edit_notes ? html`<button class="btn sm" id="addnote">${icon('plus')}Add note</button>` : ''}</summary>
+            <div class="card-b stack" style="gap:14px" id="notes">
+              ${d.notes.length ? d.notes.map((n) => html`<div class="note ${n.private ? 'private' : ''}" data-note="${n.id}">
+                <div class="row" style="gap:8px">${n.title ? html`<b>${n.title}</b>` : ''}
+                  ${n.private ? html`<span class="badge amber">${icon('lock', 'role-ic')}Leaders only</span>` : ''}
+                  <span class="small dim right">${n.author || ''} · ${relTime(n.updated_at)}</span>
+                  ${d.can_edit_notes ? html`<button class="btn sm icon ghost" data-editnote="${n.id}" title="Edit">${icon('edit')}</button><button class="btn sm icon ghost" data-delnote="${n.id}" title="Delete">${icon('trash')}</button>` : ''}
+                </div>
+                <div class="note-body">${n.body}</div></div>`)
+              : html`<div class="small muted">${d.can_edit_notes ? 'No notes yet. Add tactics, positions, assignments or anything the raid should know.' : 'No notes from the raid leaders yet.'}</div>`}
+            </div>
+          </details>
           ${d.backdrop_url ? html`<div class="card" style="padding:8px"><img src="${d.backdrop_url}" alt="" style="width:100%;border-radius:10px;display:block" /></div>` : ''}
         </div>
       </div>`);
@@ -170,7 +171,8 @@ export async function bossPage(view, id, opts = {}) {
     view.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; localStorage.setItem(inRaid ? 'rf-loot-filter-raid' : 'rf-loot-filter', filter); draw(); });
     view.querySelectorAll('[data-boss]').forEach((b) => b.onclick = () => opts.onBoss?.(Number(b.dataset.boss)));
     view.querySelectorAll('[data-sim]').forEach((b) => b.onclick = () => raidSimModal(inRaid, d.loot.find((i) => i.id === Number(b.dataset.sim))));
-    view.querySelector('#addnote')?.addEventListener('click', () => noteEditor());
+    view.querySelectorAll('details.acc').forEach((dt) => dt.addEventListener('toggle', () => { try { localStorage.setItem(`rf-acc-${dt.dataset.acc}`, dt.open ? '1' : '0'); } catch { /* fine */ } }));
+    view.querySelector('#addnote')?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); noteEditor(); });
     view.querySelectorAll('[data-editnote]').forEach((b) => b.onclick = () => noteEditor(d.notes.find((n) => n.id === Number(b.dataset.editnote))));
     view.querySelectorAll('[data-delnote]').forEach((b) => b.onclick = async () => {
       if (!(await confirmDialog('Delete this note?', 'It will be removed for everyone.', { ok: 'Delete' }))) return;

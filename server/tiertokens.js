@@ -8,11 +8,15 @@
 // reserved it or one of its pieces is in the roll.
 const { all, run, get } = require('./db');
 
+// class ids as the game (and the sim data's classAllowlist) number them; the site's classes table numbers them
+// differently, so anything handed to the site or Discord goes through siteClass()
 const GROUPS = [
   ['Warden', [3, 8, 11]], // Hunter, Mage, Druid
   ['Sentinel', [2, 4, 5]], // Paladin, Rogue, Priest
   ['Harbinger', [1, 7, 9]], // Warrior, Shaman, Warlock
 ];
+const SITE_CLASS = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 7: 6, 8: 7, 9: 8, 11: 9 }; // game class id -> site class id
+const siteClass = (id) => SITE_CLASS[id] || null;
 // item type (as in the sim data) -> token name, icon, and the item id of its Warden token (Sentinel +1, Harbinger +2)
 const SLOTS = {
   5: ['Chestguard', 279024, 'inv_chest_chain_03'],
@@ -23,7 +27,7 @@ const SLOTS = {
   10: ['Boots', 279040, 'inv_boots_plate_04'],
 };
 const TOKENS = Object.entries(SLOTS).flatMap(([type, [slot, base, icon]]) => GROUPS.map(([group, classes], k) => ({
-  id: base + k, name: `Corrupted ${slot} of the ${group}`, type: Number(type), group, classes, icon,
+  id: base + k, name: `Corrupted ${slot} of the ${group}`, type: Number(type), group, gameClasses: classes, classes: classes.map(siteClass), icon,
 })));
 const byId = new Map(TOKENS.map((t) => [t.id, t]));
 const isToken = (id) => byId.has(Number(id));
@@ -49,7 +53,7 @@ function piecesIn(drops) {
   for (const [type, list] of bySlot) {
     if (new Set(list.map((x) => x.cls)).size < 3) continue;
     for (const { it, cls } of list) {
-      const t = TOKENS.find((x) => x.type === type && x.classes.includes(cls));
+      const t = TOKENS.find((x) => x.type === type && x.gameClasses.includes(cls));
       if (t) out.set(it.id, t);
     }
   }
@@ -82,4 +86,4 @@ function clash(itemIds, pieceMap) {
   return null;
 }
 
-module.exports = { TOKENS, GROUPS, isToken, token, ensureItems, piecesIn, forNpc, tokensFor, forInstance, clash };
+module.exports = { TOKENS, GROUPS, siteClass, isToken, token, ensureItems, piecesIn, forNpc, tokensFor, forInstance, clash };

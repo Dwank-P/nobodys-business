@@ -735,3 +735,14 @@ input[type=color] { padding: 2px; height: 38px; }
 .sr-under { font-size: 12px; margin-top: 3px; line-height: 1.5; }
 .sr-tag { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 0 5px; margin-right: 6px; border-radius: 4px; background: rgba(240, 173, 78, .16); color: var(--amber); }
 .sr-who-name { font-weight: 600; }
+/* item icons in the soft reserve picker */
+.item-ic.sm { width: 20px; height: 20px; flex: none; }
+.item-ic.sm img { width: 20px; height: 20px; }
+/* fold-away cards (boss notes) */
+details.acc > summary { list-style: none; cursor: pointer; user-select: none; }
+details.acc > summary::-webkit-details-marker { display: none; }
+details.acc > summary .acc-chev { display: inline-flex; margin-right: 6px; color: var(--muted); transition: transform .15s; }
+details.acc > summary .acc-chev svg { width: 16px; height: 16px; }
+details.acc[open] > summary .acc-chev { transform: rotate(90deg); }
+details.acc:not([open]) > summary { border-bottom: 0; }
+details.acc > summary:hover h3 { color: var(--text); }

@@ -34,6 +34,7 @@ const P = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
   shirt: '<path d="M9 4c.6 1.4 1.7 2 3 2s2.4-.6 3-2l5 2.2-1.8 4.3-2.2-.9V20H8V9.6l-2.2.9L4 6.2z" fill="currentColor"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',

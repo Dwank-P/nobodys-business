@@ -212,10 +212,16 @@ export async function raidPage(view, id) {
       const pickable = lootItems.filter(usable);
       const bosses = [...new Set(pickable.map((i) => i.boss))];
       const ofBoss = (b) => { const l = pickable.filter((i) => i.boss === b); return [...l.filter((i) => i.token), ...l.filter((i) => !i.token)]; };
+      // start from what's on a BiS list for their class, when there's BiS data for it; a box shows everything
+      const bisFor = (i) => chosen.has(i.id) || (cls && (i.bis_classes || []).includes(cls));
+      const hasBis = !!cls && pickable.some((i) => (i.bis_classes || []).includes(cls));
+      const cname = classById(cls)?.name || 'your class';
       const { el, close } = modal({
         title: `Soft reserves (up to ${L.sr_count})`, wide: true,
-        body: html`<div class="stack" style="gap:10px"><input id="sr-q" placeholder="Search items" />
-          <div class="sr-pick">${bosses.map((b) => html`<div class="sr-boss" data-boss="${b}"><div class="small dim" style="margin:6px 0 2px">${b}</div>${ofBoss(b).map((i) => html`<label class="row sr-item" style="gap:6px" data-name="${i.name.toLowerCase()}" ${i.token ? raw(`data-token="${i.id}"`) : i.token_id ? raw(`data-of="${i.token_id}"`) : ''}><input type="checkbox" value="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} /><span class="q${i.quality ?? 4}">${i.name}</span>${i.token ? html`<span class="badge" title="Turns into your class's tier piece">Tier token</span>` : i.token_id ? html`<span class="small dim">drops as ${i.token_name}</span>` : ''}</label>`)}</div>`)}</div>
+        body: html`<div class="stack" style="gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><input id="sr-q" class="grow" placeholder="Search items" style="min-width:200px" />
+          ${hasBis ? html`<label class="row small" style="gap:6px;white-space:nowrap"><input type="checkbox" id="sr-all" />Show all items <span class="dim">(not just ${cname} BiS)</span></label>` : ''}</div>
+          <div class="sr-pick">${bosses.map((b) => html`<div class="sr-boss" data-boss="${b}"><div class="small dim" style="margin:6px 0 2px">${b}</div>${ofBoss(b).map((i) => html`<label class="row sr-item" style="gap:6px" data-name="${i.name.toLowerCase()}" data-bis="${bisFor(i) ? 1 : 0}" ${i.token ? raw(`data-token="${i.id}"`) : i.token_id ? raw(`data-of="${i.token_id}"`) : ''}><input type="checkbox" value="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} /><span class="item-ic sm"><img src="${i.icon ? `https://wow.zamimg.com/images/wow/icons/small/${i.icon}.jpg` : `/api/item-icon/${i.id}`}" alt="" loading="lazy" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='/api/item-icon/${i.id}'}else{this.remove()}" /></span><span class="q${i.quality ?? 4}">${i.name}</span>${i.token ? html`<span class="badge" title="Turns into your class's tier piece">Tier token</span>` : i.token_id ? html`<span class="small dim">drops as ${i.token_name}</span>` : ''}</label>`)}</div>`)}</div>
+          <div class="small dim" id="sr-empty" hidden>Nothing matches.</div>
           <div class="small" id="sr-count"></div></div>`,
         footer: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="sr-save">Save</button>`,
       });
@@ -233,7 +239,24 @@ export async function raidPage(view, id) {
       el.querySelectorAll('.sr-item input').forEach((c) => c.addEventListener('change', tokenRule)); tokenRule();
       const count = () => { const n = el.querySelectorAll('.sr-item input:checked').length; el.querySelector('#sr-count').innerHTML = `${n} of ${L.sr_count} chosen${n > L.sr_count ? ' <span class="red-t">(too many)</span>' : ''}`; };
       el.querySelectorAll('.sr-item input').forEach((c) => c.onchange = count); count();
-      el.querySelector('#sr-q').oninput = (e) => { const q = e.target.value.toLowerCase(); el.querySelectorAll('.sr-item').forEach((x) => { x.hidden = q && !x.dataset.name.includes(q); }); };
+      // search and the BiS filter (style.display, since the rows' flex layout overrides the hidden attribute)
+      const filterItems = () => {
+        const q = el.querySelector('#sr-q').value.trim().toLowerCase();
+        const all = !hasBis || el.querySelector('#sr-all')?.checked || !!q; // a search looks through everything
+        let shown = 0;
+        el.querySelectorAll('.sr-boss').forEach((b) => {
+          let n = 0;
+          b.querySelectorAll('.sr-item').forEach((x) => {
+            const on = (!q || x.dataset.name.includes(q)) && (all || x.dataset.bis === '1' || x.querySelector('input').checked);
+            x.style.display = on ? '' : 'none'; if (on) n++;
+          });
+          b.style.display = n ? '' : 'none'; shown += n;
+        });
+        el.querySelector('#sr-empty').hidden = !!shown;
+      };
+      el.querySelector('#sr-q').oninput = filterItems;
+      el.querySelector('#sr-all')?.addEventListener('change', filterItems);
+      filterItems();
       el.querySelector('[data-close]').onclick = close;
       el.querySelector('#sr-save').onclick = async (e) => {
         busy(e.currentTarget);
