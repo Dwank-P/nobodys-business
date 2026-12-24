@@ -750,3 +750,19 @@ details.acc > summary:hover h3 { color: var(--text); }
 /* Wowhead-linked item names keep their quality colour */
 a.item-name { text-decoration: none; }
 a.item-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+/* gear scores (raid leaders): coloured by score, red → green at 50 → blue → gold at 100 */
+.gs-slot { display: inline-flex; vertical-align: middle; margin-left: 6px; }
+.gs-badge { --gs: var(--muted); min-width: 28px; height: 18px; padding: 0 5px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--gs) 55%, transparent);
+  background: color-mix(in srgb, var(--gs) 16%, transparent); color: var(--gs); font: 700 11px/16px var(--font, inherit); cursor: pointer; }
+.gs-badge:hover { background: color-mix(in srgb, var(--gs) 28%, transparent); }
+.gs-badge.none { color: var(--muted); border-color: var(--line); background: transparent; }
+.gs-big { --gs: var(--muted); width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-size: 24px; font-weight: 800;
+  color: var(--gs); border: 3px solid var(--gs); background: color-mix(in srgb, var(--gs) 12%, transparent); flex: none; }
+.gs-big.none { color: var(--muted); border-color: var(--line); }
+.gs-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.gs-tag.bis { color: #f5c542; background: rgba(245, 197, 66, .12); }
+.gs-tag.alt { color: #8fc4ff; background: rgba(78, 161, 243, .12); }
+.gs-tag.off { color: var(--muted); background: rgba(255, 255, 255, .05); }
+.gs-bar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .07); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+.gs-bar span { display: block; height: 100%; border-radius: 3px; }
+.gs-table td { vertical-align: top; }

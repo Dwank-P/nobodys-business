@@ -882,6 +882,22 @@ router.patch('/characters/:id', wrap(async (req, res) => {
   res.json(svc.getCharacter(c.id));
 }));
 
+// Gear scores (raid leaders and above): 0-100 against each character's main spec BiS list, from their best gear seen
+router.get('/gear-scores', requireRole('raid_leader'), (req, res) => {
+  const ids = String(req.query.ids || '').split(',').map(Number).filter((n) => n > 0).slice(0, 300);
+  res.json(require('./gearscore').scores(ids));
+});
+// one character's score with the reasons, per slot; ?spec= another of their class's specs
+router.get('/characters/:id/gear-score', requireRole('raid_leader'), (req, res) => {
+  const c = get('SELECT ch.*, cl.name AS class_name FROM characters ch LEFT JOIN classes cl ON cl.id = ch.class_id WHERE ch.id = ?', int(req.params.id));
+  if (!c) throw new HttpError(404, 'Character not found.');
+  const specs = all('SELECT id, name FROM specs WHERE class_id = ? ORDER BY name', c.class_id);
+  const specId = int(req.query.spec) && specs.some((s) => s.id === int(req.query.spec)) ? int(req.query.spec) : c.main_spec_id;
+  const r = require('./gearscore').evaluate(c.id, specId) || { score: null, reason: 'No data.' };
+  res.json({ ...r, character: { id: c.id, full_name: `${c.name}${c.surname ? ` ${c.surname}` : ''}`, class_id: c.class_id, class_name: c.class_name },
+    spec_id: specId, specs, main_spec_id: c.main_spec_id });
+});
+
 // One-click: the character's armory gear as a WoWSims link (gear only)
 router.get('/characters/:id/sim-link', wrap(async (req, res) => {
   const c = get('SELECT * FROM characters WHERE id = ?', int(req.params.id));
@@ -889,7 +905,11 @@ router.get('/characters/:id/sim-link', wrap(async (req, res) => {
   const spec = String(req.query.spec || '');
   if (!/^[a-z]+\/[a-z]+$/.test(spec)) throw new HttpError(400, 'Unknown sim spec.');
   const { gearFromArmory, encodeGearLink, talentTrees, talentsString } = require('./simlink');
-  const items = gearFromArmory(await armory.equipment(c.name, c.surname, c.region));
+  // their best gear seen for their main spec (gearscore.js), so a PvP or other set doesn't end up in the sim
+  const gs = require('./gearscore');
+  const wearing = await gs.fetchEquipment(c);
+  const best = c.main_spec_id ? gs.bestEquipped(c.id, c.main_spec_id) : [];
+  const items = gearFromArmory(best.length ? best : wearing);
   const filled = items.filter((i) => i.id).length;
   if (!filled) throw new HttpError(404, `No gear found on the armory for ${c.name}. Log out in game so the armory updates, then try again.`);
   // talents too, when the armory and the sim's talent trees can both be read; gear still works without them

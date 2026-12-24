@@ -57,6 +57,7 @@ async function syncGameData({ force = false } = {}) {
           if (d && d.zoneId) id.run(it.id, d.npcId || 0, d.zoneId);
         }
       }
+      saveEnchants(data);
       const inp = db.prepare('INSERT OR REPLACE INTO wow_npcs (id, name, zone_id) VALUES (?,?,?)');
       for (const n of data.npcs) if (n && n.id && n.name) inp.run(n.id, n.name, n.zoneId ?? null);
       // Zones: remember which game zone each raid instance is
@@ -94,12 +95,22 @@ const KNOWN_BOSSES = {
 };
 
 // Link our bosses to game NPCs by name, and add bosses that are new in the data
+// enchants: the armory reports effect ids, BiS lists name an enchant's item or spell, so keep all three to match them
+function saveEnchants(data) {
+  const ie = db.prepare('INSERT OR REPLACE INTO wow_enchants (effect_id, item_id, spell_id, apply_spells, name) VALUES (?,?,?,?,?)');
+  run('DELETE FROM wow_enchants');
+  for (const e of data.enchants || []) if (e && e.effectId) ie.run(e.effectId, e.itemId || null, e.spellId || null, (e.applySpellIds || []).join(',') || null, e.name || null);
+}
 // items stored before classes and sets were kept: fill them in from the saved WoWSims file instead of waiting for a sync
 function backfillItemInfo() {
-  if (!get('SELECT 1 FROM wow_items LIMIT 1') || get('SELECT 1 FROM wow_items WHERE classes IS NOT NULL OR set_name IS NOT NULL LIMIT 1')) return;
+  const needItems = get('SELECT 1 FROM wow_items LIMIT 1') && !get('SELECT 1 FROM wow_items WHERE classes IS NOT NULL OR set_name IS NOT NULL LIMIT 1');
+  const needEnchants = !get('SELECT 1 FROM wow_enchants LIMIT 1');
+  if (!needItems && !needEnchants) return;
   const file = require('node:path').join(DATA_DIR, 'wowsims-db.json');
   if (!require('node:fs').existsSync(file)) return;
   const data = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+  if (needEnchants) tx(() => saveEnchants(data));
+  if (!needItems) return;
   const up = db.prepare('UPDATE wow_items SET classes = ?, set_name = ? WHERE id = ?');
   tx(() => { for (const it of data.items || []) if (it && it.id && (it.classAllowlist?.length || it.setName)) up.run(it.classAllowlist?.length ? it.classAllowlist.join(',') : null, it.setName || null, it.id); });
 }
@@ -345,16 +356,27 @@ function parseWowtbc(text) {
   const phase = bl[phases[phases.length - 1]] || bl['pre-raid'];
   if (!phase?.gear) return [];
   const out = new Map();
-  for (const list of Object.values(phase.gear)) {
-    (Array.isArray(list) ? list : []).forEach((it, i) => {
-      if (!it?.id) return;
-      const rank = i + 1;
-      const label = rank === 1 ? 'BiS' : `Rank ${rank}${typeof it.delta === 'number' && it.delta ? ` (${it.delta > 0 ? '+' : ''}${it.delta}%)` : ''}`;
-      const prev = out.get(it.id);
-      if (!prev || rank < prev.tier) out.set(it.id, { item_id: it.id, tier: rank, label });
-    });
+  // per slot, each listed item with its % behind the best: no delta (the top pick) or 0 is equal best, so ties are all
+  // BiS; others rank by how far behind they are. Enchants: one per slot.
+  const slots = [];
+  const lists = { ...phase.gear, ...(Array.isArray(phase.offHandOptions) && phase.offHandOptions.length ? { 'off hand': phase.offHandOptions } : {}) };
+  for (const [slot, list] of Object.entries(lists)) {
+    const rows = (Array.isArray(list) ? list : []).filter((it) => it?.id).map((it) => ({ id: Number(it.id), delta: typeof it.delta === 'number' && it.alternative ? it.delta : 0 }));
+    const steps = [...new Set(rows.map((r) => r.delta))].sort((a, b) => b - a); // 0 first, then -0.5, -1, ...
+    for (const r of rows) {
+      slots.push({ kind: 'gear', slot, item_id: r.id, delta: r.delta });
+      const rank = steps.indexOf(r.delta) + 1;
+      const label = rank === 1 ? 'BiS' : `Rank ${rank} (${r.delta > 0 ? '+' : ''}${r.delta}%)`;
+      const prev = out.get(r.id);
+      if (!prev || rank < prev.tier) out.set(r.id, { item_id: r.id, tier: rank, label });
+    }
   }
-  return [...out.values()];
+  for (const [slot, e] of Object.entries(phase.enchants || {})) {
+    for (const x of Array.isArray(e) ? e : [e]) if (x?.id) slots.push({ kind: 'enchant', slot, item_id: Number(x.id), delta: 0 });
+  }
+  const res = [...out.values()];
+  res.slots = slots;
+  return res;
 }
 const wowheadUrl = (slug) => (slug.startsWith('https://') ? slug : `https://www.wowhead.com/forever/guide/classes/${slug}/bis-gear`);
 
@@ -431,6 +453,10 @@ async function syncBis({ onlySpecId = null, onlySource = null } = {}) {
         if (entries.length) {
           run('DELETE FROM bis_ranks WHERE spec_id = ? AND source = ?', sp.id, source);
           for (const e of entries) run('INSERT OR REPLACE INTO bis_ranks (spec_id, item_id, source, tier, label) VALUES (?,?,?,?,?)', sp.id, e.item_id, source, e.tier, e.label);
+          if (entries.slots) {
+            run('DELETE FROM bis_slots WHERE spec_id = ? AND source = ?', sp.id, source);
+            for (const x of entries.slots) run('INSERT OR REPLACE INTO bis_slots (spec_id, source, kind, slot, item_id, delta) VALUES (?,?,?,?,?,?)', sp.id, source, x.kind, x.slot, x.item_id, x.delta);
+          }
         }
         run(`INSERT INTO bis_status (spec_id, source, url, url_locked, item_count, fetched_at, error) VALUES (?,?,?,?,?,?,?)
           ON CONFLICT(spec_id, source) DO UPDATE SET url = COALESCE(excluded.url, bis_status.url),
@@ -443,6 +469,7 @@ async function syncBis({ onlySpecId = null, onlySource = null } = {}) {
     }
   }
   const ok = counts.wowtbc + counts.wowhead;
+  require('./gearscore').clearLists();
   state.bis = { ...state.bis, state: failed && !ok ? 'error' : 'ok', checked_at: new Date().toISOString(), counts, failed, error: failed && !ok ? 'No BiS lists could be read. Check the addresses below.' : null };
   saveState();
   console.log(`[data] BiS lists: wowtbc.gg ${counts.wowtbc}, Wowhead ${counts.wowhead}, ${failed} failed`);

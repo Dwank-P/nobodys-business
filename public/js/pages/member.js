@@ -1,7 +1,7 @@
 // A member's page for officers: attendance, points, private notes, and a timeline of raids, loot, bench and rank changes.
 import { state, api, can } from '../store.js';
 import { html, render, icon, toast, busy, relTime, confirmDialog } from '../ui.js';
-import { classColor } from '../components.js';
+import { classColor, gearScoreSlot } from '../components.js';
 
 const KIND = {
   attendance: ['calendar', ''], noshow: ['x', 'red-t'], bench: ['bench', 'dim'], absent: ['x', 'dim'], loot: ['crown', 'gold-t'],
@@ -31,7 +31,7 @@ export async function memberPage(view, id) {
         ${d.characters.length ? html`<div class="table-wrap"><table class="table">
           <thead><tr><th>Character</th><th>Class</th><th>Spec</th><th>Level</th><th>Item level</th><th>Last checked</th><th></th></tr></thead>
           <tbody>${d.characters.map((c) => html`<tr>
-            <td><b style="color:${classColor(c)}">${c.full_name}</b>${c.is_main ? html` <span class="badge" title="Main character">Main</span>` : ''}${c.is_pug ? html` <span class="badge dim">pug</span>` : ''}</td>
+            <td><b style="color:${classColor(c)}">${c.full_name}</b>${gearScoreSlot(c.id)}${c.is_main ? html` <span class="badge" title="Main character">Main</span>` : ''}${c.is_pug ? html` <span class="badge dim">pug</span>` : ''}</td>
             <td>${c.class_name || '—'}</td>
             <td>${c.main_spec_name || '—'}${c.off_spec_name ? html`<span class="small dim"> / ${c.off_spec_name}</span>` : ''}</td>
             <td>${c.level || '—'}</td>

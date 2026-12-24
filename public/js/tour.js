@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 21;
+export const TOUR_VERSION = 22;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -69,6 +69,8 @@ const STEPS = [
     body: "Tier drops as a Corrupted token shared by three classes. When soft reserving, pick either the token or your class's piece, not both; either way you're in the roll when the token drops. Update the addon to 0.4.0 or later to import raids: it shows tokens' reservers and upgrades." },
   { v: 21, role: 'admin', target: nav('/members'), title: 'Pug accounts',
     body: "Give people from outside the guild the <b>Pug</b> role (on the Members page, <b>As pug</b> when approving, or from a Discord role in Admin → Discord). Pugs only see the raids their character is in, where they can set their status and soft reserve, plus boss pages and strategy boards. They claim the character a raid leader added for them from My characters." },
+  { v: 22, role: 'raid_leader', target: nav('/characters'), title: 'Gear scores',
+    body: "Characters now show a gear score from 0 (red) to 100 (gold) next to their name, for raid leaders and above. It rates the best gear seen on them on the armory against their spec's wowtbc.gg BiS list (equal-best items all count as BiS, each 1% behind costs 10 points) plus their enchants, so a PvP set they're wearing doesn't hide their raid gear. Click a score for the slot-by-slot breakdown, and pick another spec there. Upgrade sims use this best gear too." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',
     body: 'Sim your character\'s armory gear to see what upgrades are worth chasing.' },
   { v: 1, target: nav('/members'), title: 'Members',

@@ -1,5 +1,5 @@
 import { state, api, can, classById } from './store.js';
-import { html, raw, icon, esc, confirmDialog, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, modal, formData, busy, toast, toLocalInput, initials } from './ui.js';
+import { html, raw, icon, esc, confirmDialog, roleIcon, ROLE_META, STATUS_META, instanceBanner, fmtDate, modal, formData, busy, toast, toLocalInput, initials, itemLink, relTime } from './ui.js';
 
 // ---------- Raid card ----------
 // later: other upcoming dates of the same repeating raid, shown under the card instead of as separate cards
@@ -466,3 +466,79 @@ export function quickEditModal(r, { onSaved } = {}) {
 }
 
 export { can };
+
+// ---------- gear scores (raid leaders and above) ----------
+// 0-100 against the character's BiS list, from the best gear seen on them. Colour: red at 0, through orange to green at
+// 50, then blue, then gold at 100. Put gearScoreSlot(characterId) next to a name; the scores fill in by themselves.
+const GS_STOPS = [[0, [229, 72, 77]], [30, [240, 146, 58]], [50, [70, 196, 110]], [80, [78, 161, 243]], [92, [120, 140, 250]], [100, [245, 197, 66]]];
+export function gearScoreColor(n) {
+  const v = Math.max(0, Math.min(100, Number(n) || 0));
+  for (let i = 1; i < GS_STOPS.length; i++) {
+    const [a, ca] = GS_STOPS[i - 1]; const [b, cb] = GS_STOPS[i];
+    if (v <= b) { const t = (v - a) / (b - a || 1); return `rgb(${ca.map((x, k) => Math.round(x + (cb[k] - x) * t)).join(',')})`; }
+  }
+  return 'rgb(245,197,66)';
+}
+export const gearScoreSlot = (characterId) => (characterId && can('raid_leader') ? html`<span class="gs-slot" data-gs="${characterId}"></span>` : '');
+const gsCache = new Map(); // character id -> { score, at }
+let gsPending = null;
+async function fillGearScores() {
+  if (!can('raid_leader')) return;
+  const els = [...document.querySelectorAll('.gs-slot[data-gs]:not([data-done])')];
+  if (!els.length) return;
+  const ids = [...new Set(els.map((e) => Number(e.dataset.gs)))];
+  const need = ids.filter((id) => !gsCache.has(id) || Date.now() - gsCache.get(id).at > 120e3);
+  if (need.length) {
+    try { const r = await api(`/gear-scores?ids=${need.join(',')}`); for (const id of need) gsCache.set(id, { score: r[id]?.score ?? null, at: Date.now() }); }
+    catch { return; }
+  }
+  for (const e of els) {
+    if (!e.isConnected) continue;
+    e.dataset.done = '1';
+    const sc = gsCache.get(Number(e.dataset.gs))?.score;
+    e.innerHTML = sc === null || sc === undefined
+      ? '<button class="gs-badge none" title="Gear score: not available yet (click for why)">–</button>'
+      : `<button class="gs-badge" style="--gs:${gearScoreColor(sc)}" title="Gear score ${sc}/100 against their BiS list (click for the breakdown)">${sc}</button>`;
+    e.querySelector('button').onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); gearScoreModal(Number(e.dataset.gs)); };
+  }
+}
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+  const again = () => { clearTimeout(gsPending); gsPending = setTimeout(fillGearScores, 120); };
+  const watch = () => ['root', 'modal-root'].forEach((id) => { const el = document.getElementById(id); if (el) new MutationObserver(again).observe(el, { childList: true, subtree: true }); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
+}
+
+export async function gearScoreModal(characterId, specId) {
+  let d;
+  try { d = await api(`/characters/${characterId}/gear-score${specId ? `?spec=${specId}` : ''}`); } catch (e) { toast(e.message, 'err'); return; }
+  if (d.score !== null && d.score !== undefined && d.spec_id === d.main_spec_id) gsCache.set(characterId, { score: d.score, at: Date.now() });
+  const color = gearScoreColor(d.score ?? 0);
+  const pct = (x) => `${x > 0 ? '+' : ''}${Number(x).toFixed(Number.isInteger(x) ? 0 : 1)}%`;
+  const status = (s) => (s.status === 'bis' ? html`<span class="gs-tag bis">BiS</span>`
+    : s.status === 'alt' ? html`<span class="gs-tag alt">${pct(s.delta)}</span>`
+      : s.status === 'off-list' ? html`<span class="gs-tag off">Not on list</span>` : html`<span class="gs-tag off">Nothing seen</span>`);
+  const { el, close } = modal({
+    title: `Gear score: ${d.character.full_name}`, wide: true,
+    body: html`<div class="stack" style="gap:12px">
+      <div class="row" style="gap:16px;align-items:center;flex-wrap:wrap">
+        ${d.score === null || d.score === undefined ? html`<div class="gs-big none">–</div>` : html`<div class="gs-big" style="--gs:${color}">${d.score}</div>`}
+        <div class="grow stack" style="gap:4px">
+          ${d.score === null || d.score === undefined ? html`<div>${d.reason}</div>` : html`<div><b>${d.gear_score}</b> for gear${d.enchant_score === null ? '' : html` · <b>${d.enchant_score}</b> for enchants`} <span class="dim small">(${d.enchant_score === null ? 'gear only' : `gear counts ${Math.round(d.rules.gear_weight * 100)}%, enchants ${Math.round((1 - d.rules.gear_weight) * 100)}%`})</span></div>`}
+          <div class="small dim">Their best gear seen on the armory for this spec, against wowtbc.gg's list: an item equal to the best (ties included) scores 100 and each 1% behind costs ${d.rules?.penalty_per_pct ?? 10}; items not on the list score 0. ${d.checked_at ? `Gear last read ${relTime(d.checked_at)}.` : ''}</div>
+        </div>
+        <label class="field" style="margin:0">Spec<select id="gs-spec">${d.specs.map((s) => html`<option value="${s.id}" ${s.id === d.spec_id ? 'selected' : ''}>${s.name}${s.id === d.main_spec_id ? ' (main)' : ''}</option>`)}</select></label>
+      </div>
+      ${d.slots?.length ? html`<div class="table-wrap"><table class="table gs-table">
+        <thead><tr><th>Slot</th><th>Best seen</th><th></th><th style="width:110px">Score</th><th>BiS</th><th>Enchant</th></tr></thead>
+        <tbody>${d.slots.map((s) => html`<tr>
+          <td class="small">${s.label}${s.two_hand ? html`<div class="dim">two-hander, counts twice</div>` : ''}</td>
+          <td>${s.item ? html`${itemLink(s.item.id, s.item.name, s.item.quality)}${s.item.wearing ? '' : html`<div class="small dim">Not wearing it now</div>`}` : html`<span class="dim">–</span>`}</td>
+          <td>${status(s)}</td>
+          <td><div class="gs-bar"><span style="width:${s.score}%;background:${gearScoreColor(s.score)}"></span></div><span class="small">${s.score}</span></td>
+          <td class="small">${s.status === 'bis' ? html`<span class="dim">✓</span>` : s.bis.map((b) => itemLink(b.id, b.name, b.quality)).reduce((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</td>
+          <td class="small">${s.enchant ? (s.enchant.ok ? html`<span class="green-t">✓ ${s.enchant.want}</span>` : html`<span class="red-t">${s.enchant.have ? `${s.enchant.have}` : 'None'}</span><div class="dim">BiS: ${s.enchant.want}</div>`) : html`<span class="dim">–</span>`}</td>
+        </tr>`)}</tbody></table></div>` : ''}
+    </div>`,
+  });
+  el.querySelector('#gs-spec').onchange = (e) => { close(); gearScoreModal(characterId, Number(e.target.value)); };
+}

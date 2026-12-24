@@ -104,7 +104,7 @@ function prepare(raidId) {
         const base = gearsim.baseFor(s.class_name, s.spec_name);
         if (!base) return { skip: `No simulator for ${s.spec_name} ${s.class_name} (BiS rank only).` };
         const c = get('SELECT ch.*, cl.name AS class_name FROM characters ch LEFT JOIN classes cl ON cl.id = ch.class_id WHERE ch.id = ?', s.character_id);
-        const setup = await gearsim.playerSetup(c);
+        const setup = await gearsim.playerSetup(c, s.spec_id);
         const before = await gearsim.runSim(gearsim.buildRequest(base, setup, seed));
         return { base, setup, before };
       })());

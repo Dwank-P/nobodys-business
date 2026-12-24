@@ -75,7 +75,7 @@ async function checkRaid(raidId, { force = false } = {}) {
     const prev = get("SELECT checked_at FROM raid_readiness WHERE raid_id = ? AND character_id = ? AND checked_at > datetime('now', '-30 minutes')", raidId, c.character_id);
     if (prev && !force) continue;
     let issues = []; let error = null;
-    try { issues = auditGear(await armory.equipment(c.name, c.surname, c.region), c.level, cfg); }
+    try { issues = auditGear(await require('./gearscore').fetchEquipment(c), c.level, cfg); }
     catch (e) { error = e.status === 404 ? 'Not on the armory' : e.message; }
     run(`INSERT INTO raid_readiness (raid_id, character_id, issues, error, checked_at) VALUES (?,?,?,?,datetime('now'))
       ON CONFLICT(raid_id, character_id) DO UPDATE SET issues = excluded.issues, error = excluded.error, checked_at = excluded.checked_at,

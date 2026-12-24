@@ -1,6 +1,6 @@
 import { state, api, can } from '../store.js';
 import { html, render, icon, roleIcon, ROLE_META, toast, confirmDialog, busy, relTime } from '../ui.js';
-import { characterModal, classColor, portrait } from '../components.js';
+import { characterModal, classColor, portrait, gearScoreSlot } from '../components.js';
 import { simPathFor } from './sims.js';
 
 export async function charactersPage(view) {
@@ -57,7 +57,7 @@ export async function charactersPage(view) {
     const cc = classColor(c);
     return html`<div class="card char-card" style="--cc:${cc}">
       <div class="head">${portrait(c)}
-        <div style="flex:1;min-width:0"><div class="nm ellipsis">${c.full_name} ${c.is_main ? html`<span class="main-star" title="Main">★</span>` : ''}</div>
+        <div style="flex:1;min-width:0"><div class="nm ellipsis">${c.full_name} ${c.is_main ? html`<span class="main-star" title="Main">★</span>` : ''}${gearScoreSlot(c.id)}</div>
           <div class="small muted">${c.level ? `Level ${c.level} ` : ''}${c.race || ''} ${c.class_name || 'No class set'}</div></div></div>
       <div class="kv">
         <span>Main spec</span><span class="row" style="gap:6px">${c.main_role ? roleIcon(c.main_role) : ''}${c.main_spec_name || html`<span class="dim">Not set</span>`}</span>
@@ -83,7 +83,7 @@ export async function charactersPage(view) {
     return html`<div class="card table-wrap"><table class="table">
       <thead><tr><th>Character</th><th>Class</th><th>Main spec</th><th>Off spec</th><th>Level</th><th>Player</th><th></th></tr></thead>
       <tbody>${list.map((c) => html`<tr>
-        <td><span class="row" style="gap:10px">${portrait(c, 'width:32px;height:32px;font-size:12px;border-radius:8px')}<b style="color:${classColor(c)}">${c.full_name}</b>${c.is_main ? html`<span class="main-star">★</span>` : ''}</span></td>
+        <td><span class="row" style="gap:10px">${portrait(c, 'width:32px;height:32px;font-size:12px;border-radius:8px')}<b style="color:${classColor(c)}">${c.full_name}</b>${gearScoreSlot(c.id)}${c.is_main ? html`<span class="main-star">★</span>` : ''}</span></td>
         <td><span class="cls" style="color:${classColor(c)}">${c.class_name || '—'}</span></td>
         <td><span class="row" style="gap:6px">${c.main_role ? roleIcon(c.main_role) : ''}${c.main_spec_name || '—'}</span></td>
         <td><span class="row" style="gap:6px">${c.off_role ? roleIcon(c.off_role) : ''}${c.off_spec_name || html`<span class="dim">—</span>`}</span></td>

@@ -111,4 +111,5 @@ app.listen(port, () => {
   require('./backup').start();
   require('./readiness').start();
   require('./reminders').start();
+  require('./gearscore').start(); // re-checks characters' gear on the armory every 6 hours
 });

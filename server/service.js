@@ -95,6 +95,8 @@ async function syncCharacter(id) {
     const d = await armory.lookup(c.name, c.surname, c.region);
     run(`UPDATE characters SET class_id = COALESCE(?, class_id), main_spec_id = COALESCE(main_spec_id, ?), level = ?, race = ?, faction = ?, gender = ?, guild = ?, item_level = ?, avatar_url = COALESCE(?, avatar_url), armory_spec = ?, last_synced = ?, sync_error = NULL WHERE id = ?`,
       d.class_id, d.spec_id, d.level, d.race, d.faction, d.gender, d.guild, d.item_level, d.avatar_url, d.spec_name, new Date().toISOString(), id);
+    // their gear too, so their best gear and gear score stay current (a failure here doesn't fail the check)
+    await require('./gearscore').fetchEquipment(c).catch((e) => console.warn(`[gear] ${c.name}: ${e.message}`));
   } catch (e) {
     run('UPDATE characters SET sync_error = ? WHERE id = ?', e.message, id);
     throw new HttpError(e.status || 502, e.message);

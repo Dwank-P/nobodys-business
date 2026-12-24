@@ -147,15 +147,20 @@ async function runSim(reqObj) {
 // ---------- players ----------
 const RACES = { human: 'RaceHuman', dwarf: 'RaceDwarf', 'night elf': 'RaceNightElf', nightelf: 'RaceNightElf', gnome: 'RaceGnome', orc: 'RaceOrc', undead: 'RaceUndead', tauren: 'RaceTauren', troll: 'RaceTroll' };
 const playerCache = new Map(); // character id -> { at, data }
-async function playerSetup(c) {
-  const hit = playerCache.get(c.id);
+// specId: the spec being simmed; the sim uses their best gear seen for it (see gearscore.js), not just what they wear now
+async function playerSetup(c, specId = c.main_spec_id) {
+  const key = `${c.id}:${specId || 0}`;
+  const hit = playerCache.get(key);
   if (hit && Date.now() - hit.at < 15 * 60e3) return hit.data;
-  const equip = gearFromArmory(await armory.equipment(c.name, c.surname, c.region));
+  const gs = require('./gearscore');
+  const wearing = await gs.fetchEquipment(c);
+  const best = specId ? gs.bestEquipped(c.id, specId) : [];
+  const equip = gearFromArmory(best.length ? best : wearing);
   if (!equip.some((i) => i.id)) { const e = new Error('No gear on the armory (log out in game so it updates).'); e.status = 404; throw e; }
   let talents = '';
   try { talents = talentsString(await talentTrees(c.class_name), await armory.talents(c.name, c.surname, c.region)).string; } catch { /* sim with the build's talents */ }
   const data = { equip, talents, race: RACES[String(c.race || '').toLowerCase()] || null };
-  playerCache.set(c.id, { at: Date.now(), data });
+  playerCache.set(key, { at: Date.now(), data });
   return data;
 }
 
@@ -208,7 +213,7 @@ function start(raidId, itemId) {
       const base = baseFor(s.class_name, s.spec_name);
       if (!base) { r.state = 'skipped'; r.note = `WoWSims has no simulator for ${s.spec_name} ${s.class_name} yet (it's a gear planner only).`; return; }
       const c = get('SELECT ch.*, cl.name AS class_name FROM characters ch LEFT JOIN classes cl ON cl.id = ch.class_id WHERE ch.id = ?', s.character_id);
-      const setup = await playerSetup(c);
+      const setup = await playerSetup(c, s.spec_id);
       if (setup.equip.some((x) => x.id === item.id)) { r.state = 'done'; r.note = 'Already wearing it.'; r.already = true; return; }
       const slots = slotsFor(item, setup.equip);
       if (!slots.length) { r.state = 'skipped'; r.note = 'This item has no gear slot the sim can use.'; return; }

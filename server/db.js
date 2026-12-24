@@ -250,6 +250,36 @@ CREATE TABLE IF NOT EXISTS bis_ranks (
   PRIMARY KEY (spec_id, item_id, source)
 );
 CREATE INDEX IF NOT EXISTS idx_bis_ranks_item ON bis_ranks(item_id, source);
+-- wowtbc.gg's lists per slot: every listed item with its % behind the best (0 = equal best), and the enchant for each slot
+CREATE TABLE IF NOT EXISTS bis_slots (
+  spec_id INTEGER NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  kind TEXT NOT NULL, -- gear | enchant
+  slot TEXT NOT NULL, -- wowtbc's slot name: head, finger 1, weapon, off hand, ...
+  item_id INTEGER NOT NULL, -- an item, or for enchants wowtbc's enchant id (an item or spell id)
+  delta REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (spec_id, source, kind, slot, item_id)
+);
+-- enchants from the sim data: the armory reports enchantment (effect) ids, BiS lists name the enchant's item or spell
+CREATE TABLE IF NOT EXISTS wow_enchants (
+  effect_id INTEGER PRIMARY KEY,
+  item_id INTEGER,
+  spell_id INTEGER,
+  apply_spells TEXT,
+  name TEXT
+);
+-- every item seen on a character at an armory check (per armory slot), so their best gear isn't lost when they swap
+-- to another set; payload is the armory's item record, which the sims read
+CREATE TABLE IF NOT EXISTS gear_seen (
+  character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  slot TEXT NOT NULL,
+  item_id INTEGER NOT NULL,
+  enchant_id INTEGER,
+  payload TEXT,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  PRIMARY KEY (character_id, slot, item_id)
+);
 CREATE TABLE IF NOT EXISTS bis_status (
   spec_id INTEGER NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
   source TEXT NOT NULL,
@@ -320,6 +350,7 @@ addColumn('bosses', 'npc_id', 'INTEGER'); // WoWSims/Blizzard NPC id, links the 
 addColumn('bosses', 'extra_npcs', 'TEXT'); // JSON ids of other NPCs in the same encounter (e.g. Ravus and Darlissa): their loot is the boss's too
 addColumn('wow_items', 'classes', 'TEXT'); // class ids that can use it, comma separated (tier pieces have one)
 addColumn('wow_items', 'set_name', 'TEXT');
+addColumn('characters', 'gear_checked_at', 'TEXT'); // last armory check that read their gear (what they wear now = gear_seen at this time)
 addColumn('instances', 'zone_id', 'INTEGER'); // WoWSims/Blizzard zone id
 addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer
 addColumn('users', 'role_locked', 'INTEGER NOT NULL DEFAULT 0'); // 1 = role set by hand, not synced from Discord
