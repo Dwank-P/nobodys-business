@@ -6,13 +6,16 @@
 // set they happen to be wearing doesn't hide what they own. Different specs get different best sets from the same
 // history (a druid's healing set and feral set). The sims use the best set.
 //
-// The score (0-100, for raid leaders) compares that best set with the list: per slot, an item equal to the best (0%,
-// ties included) scores 100 and each 1% behind costs 10 points, so 10% or more behind (or not on the list) scores 0.
-// Enchants score 100 when they're the list's enchant for the slot. Overall: 80% gear, 20% enchants.
+// The score (0-100, for raid leaders) compares that best set with the list: per slot, an item equal to the slot's best
+// (ties included; some alternatives are rated above wowtbc's own top pick, and then they're the best) scores 100, and each
+// 1% behind the best costs points (25 by default, adjustable in Admin → Game data), so -1% scores 75 and -4% or worse,
+// or an item not on the list, scores 0. Enchants score 100 when they're the list's enchant for the slot. Overall: 80% gear,
+// 20% enchants.
 const { all, get, run, tx } = require('./db');
 
 const SOURCE = 'wowtbc';
-const PENALTY_PER_PCT = 10; // score lost per 1% behind the best
+const PENALTY_DEFAULT = 25; // score lost per 1% behind the slot's best
+const penalty = () => { const raw = require('./db').getSettings().gear_score_penalty; const v = Number(raw); return raw && Number.isFinite(v) && v > 0 ? v : PENALTY_DEFAULT; };
 const GEAR_WEIGHT = 0.8;
 // armory slot types -> wowtbc.gg slot names (rings and trinkets are pairs, weapons are handled together)
 const SLOT = {
@@ -30,7 +33,8 @@ const ENCHANT_SLOT = { HEAD: 'head', NECK: 'neck', SHOULDER: 'shoulder', BACK: '
 const TWO_HAND = 4; // the sim data's hand type for two-handers
 const PERMANENT = 0; // armory enchantment slot id of the permanent enchant
 
-const slotScore = (delta) => (delta == null ? 0 : Math.max(0, Math.min(100, Math.round(100 + delta * PENALTY_PER_PCT))));
+// behind: % behind the slot's best (0 = equal best); null = not on the list
+const slotScore = (behind) => (behind == null ? 0 : Math.max(0, Math.min(100, Math.round(100 - behind * penalty()))));
 const permanentEnchant = (it) => (it.enchantments || []).find((e) => (e.enchantment_slot?.id ?? PERMANENT) === PERMANENT)?.enchantment_id || null;
 
 // ---------- recording ----------
@@ -73,10 +77,15 @@ function lists(specId) {
   return out;
 }
 const clearLists = () => listCache.clear();
-// an item's place on one or more of the slot's lists: its best delta, or null when it isn't listed
+// how far an item is behind the best on one or more of the slot's lists, in % (0 = equal best), or null when it isn't
+// listed. Measured against each list's best entry, which isn't always wowtbc's top pick (some alternatives are rated +1%).
 function deltaIn(id, ...slotLists) {
   let best = null;
-  for (const l of slotLists) for (const x of l || []) if (x.id === id && (best === null || x.delta > best)) best = x.delta;
+  for (const l of slotLists) {
+    if (!l || !l.length) continue;
+    const top = Math.max(...l.map((x) => x.delta));
+    for (const x of l) if (x.id === id) { const behind = Math.round((top - x.delta) * 100) / 100; if (best === null || behind < best) best = behind; }
+  }
   return best;
 }
 // wowtbc enchant ids are an item or spell id; the armory gives effect ids
@@ -111,11 +120,11 @@ function evaluate(characterId, specId) {
     return [...m.values()];
   };
   const pick = (cands, slotLists) => cands.map((s) => ({ s, delta: deltaIn(s.item_id, ...slotLists) }))
-    .sort((a, b) => (b.delta ?? -1e9) - (a.delta ?? -1e9) || (b.s.last_seen > a.s.last_seen ? 1 : -1));
+    .sort((a, b) => (a.delta ?? 1e9) - (b.delta ?? 1e9) || (b.s.last_seen > a.s.last_seen ? 1 : -1));
   const slots = [];
   const add = (armorySlot, choice, slotLists) => {
     const delta = choice ? choice.delta : null;
-    const bestIds = [...new Set(slotLists.flat().filter((x) => x.delta === 0).map((x) => x.id))];
+    const bestIds = [...new Set(slotLists.filter(Boolean).flatMap((l) => { const top = Math.max(...l.map((x) => x.delta)); return l.filter((x) => x.delta === top).map((x) => x.id); }))];
     slots.push({
       slot: armorySlot, label: LABEL[armorySlot],
       item: choice ? { id: choice.s.item_id, ...itemName(choice.s.item_id), wearing: current.has(`${choice.s.slot}:${choice.s.item_id}`) } : null,
@@ -144,10 +153,14 @@ function evaluate(characterId, specId) {
   if (wl) {
     const ol = L.gear.get('off hand');
     const hand = (s) => get('SELECT hand_type FROM wow_items WHERE id = ?', s.s.item_id)?.hand_type;
-    const mains = pick(pool('MAIN_HAND'), [wl]);
-    const twoH = mains.find((m) => hand(m) === TWO_HAND) || null;
-    const oneH = mains.find((m) => hand(m) !== TWO_HAND) || null;
     const offs = ol ? pick(pool('OFF_HAND'), [ol]) : [];
+    // when the item data doesn't say how a weapon is held (often brand-new items), assume what fits them: a two-hander if
+    // they've never been seen with an off hand, otherwise a one-hander
+    const neverOff = !pool('OFF_HAND').length;
+    const isTwo = (m) => { const h = hand(m); return h === TWO_HAND || (!h && neverOff); };
+    const mains = pick(pool('MAIN_HAND'), [wl]);
+    const twoH = mains.find(isTwo) || null;
+    const oneH = mains.find((m) => !isTwo(m)) || null;
     const twoScore = twoH ? slotScore(twoH.delta) * 2 : -1;
     const oneScore = ol ? (oneH ? slotScore(oneH.delta) : 0) + (offs[0] ? slotScore(offs[0].delta) : 0) : -1;
     if (twoH && (twoScore >= oneScore || !ol)) {
@@ -178,7 +191,7 @@ function evaluate(characterId, specId) {
   return {
     score, gear_score: Math.round(gearScore), enchant_score: enchScore === null ? null : Math.round(enchScore),
     slots: slots.map(({ entry, ...s }) => s), checked_at: c.gear_checked_at, seen: seen.length,
-    rules: { penalty_per_pct: PENALTY_PER_PCT, gear_weight: GEAR_WEIGHT },
+    rules: { penalty_per_pct: penalty(), gear_weight: GEAR_WEIGHT },
   };
 }
 

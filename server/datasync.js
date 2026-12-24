@@ -362,11 +362,13 @@ function parseWowtbc(text) {
   const lists = { ...phase.gear, ...(Array.isArray(phase.offHandOptions) && phase.offHandOptions.length ? { 'off hand': phase.offHandOptions } : {}) };
   for (const [slot, list] of Object.entries(lists)) {
     const rows = (Array.isArray(list) ? list : []).filter((it) => it?.id).map((it) => ({ id: Number(it.id), delta: typeof it.delta === 'number' && it.alternative ? it.delta : 0 }));
-    const steps = [...new Set(rows.map((r) => r.delta))].sort((a, b) => b - a); // 0 first, then -0.5, -1, ...
+    // the best is the highest-rated entry (sometimes an alternative rated above wowtbc's top pick); ties share a rank
+    const steps = [...new Set(rows.map((r) => r.delta))].sort((a, b) => b - a);
+    const top = steps[0] ?? 0;
     for (const r of rows) {
       slots.push({ kind: 'gear', slot, item_id: r.id, delta: r.delta });
       const rank = steps.indexOf(r.delta) + 1;
-      const label = rank === 1 ? 'BiS' : `Rank ${rank} (${r.delta > 0 ? '+' : ''}${r.delta}%)`;
+      const label = rank === 1 ? 'BiS' : `Rank ${rank} (-${Math.round((top - r.delta) * 100) / 100}%)`;
       const prev = out.get(r.id);
       if (!prev || rank < prev.tier) out.set(r.id, { item_id: r.id, tier: rank, label });
     }
@@ -485,23 +487,31 @@ function setSpecUrl(specId, source, url) {
     specId, source, u || null, u ? 1 : 0);
 }
 
+// how often each refresh runs, in hours (Admin → Game data; 0 = off). Items and loot also cover wowtbc.gg's and
+// foreverjournal.pro's loot; WoWSims answers "no change" cheaply. BiS reads 56 pages one at a time, so a bit less often.
+const REFRESH_DEFAULT = { game: 1, bis: 3 };
+function refreshHours(k) {
+  const raw = getSettings()[`${k}_refresh_hours`];
+  const v = Number(raw);
+  return raw === undefined || raw === null || raw === '' || !Number.isFinite(v) || v < 0 ? REFRESH_DEFAULT[k] : v;
+}
 function start() {
-  const due = (k, hours) => !state[k]?.checked_at || Date.now() - new Date(state[k].checked_at).getTime() > hours * 3600e3;
+  const due = (k) => { const h = refreshHours(k); return h > 0 && (!state[k]?.checked_at || Date.now() - new Date(state[k].checked_at).getTime() > h * 3600e3); };
   setTimeout(async () => {
     if (process.env.DATA_SYNC === 'off') return;
-    if (due('game', 12) || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
+    if (due('game') || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
     // also when the per-slot lists (gear scores) haven't been saved yet, e.g. right after the update that added them
-    if (due('bis', 24) || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
+    if (due('bis') || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
     else if (!get("SELECT 1 FROM bis_slots WHERE source = 'wowtbc' LIMIT 1") && get("SELECT 1 FROM bis_ranks WHERE source = 'wowtbc' LIMIT 1")) await syncBis({ onlySource: 'wowtbc' });
   }, 20e3).unref();
   try { linkBosses(); } catch (e) { console.warn('[data] bosses:', e.message); }
   try { backfillItemInfo(); require('./tiertokens').ensureItems(); } catch (e) { console.warn('[data] items:', e.message); }
-  // check hourly rather than wait a fixed 12 hours from start, so redeploys don't keep putting the next sync off
+  // check every 5 minutes whether a refresh is due, so a changed schedule applies soon and redeploys don't put it off
   setInterval(() => {
     if (process.env.DATA_SYNC === 'off') return;
-    if (due('game', 12)) syncGameData();
-    if (due('bis', 24)) syncBis();
-  }, 3600e3).unref();
+    if (due('game') && state.game?.state !== 'running') syncGameData().catch(() => {});
+    if (due('bis') && state.bis?.state !== 'running') syncBis().catch(() => {});
+  }, 5 * 60e3).unref();
 }
 
 const status = () => {
@@ -521,4 +531,4 @@ const status = () => {
   };
 };
 
-module.exports = { parseJournalRaid, syncForeverJournal, syncWowtbcLoot,  start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };
+module.exports = { refreshHours, REFRESH_DEFAULT, parseJournalRaid, syncForeverJournal, syncWowtbcLoot,  start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };

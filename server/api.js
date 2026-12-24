@@ -342,7 +342,27 @@ router.post('/admin/discord/sync', requireRole('admin'), async (req, res) => {
   res.json(r);
 });
 // Game data (WoWSims database + BiS lists)
-router.get('/admin/gamedata', requireRole('admin'), (req, res) => res.json({ ...require('./datasync').status(), gear_recheck: require('./gearscore').recheckStatus() }));
+const schedule = () => {
+  const ds = require('./datasync');
+  return { game_hours: ds.refreshHours('game'), bis_hours: ds.refreshHours('bis'), gear_score_penalty: Number(getSettings().gear_score_penalty) || 25 };
+};
+router.get('/admin/gamedata', requireRole('admin'), (req, res) => res.json({ ...require('./datasync').status(), gear_recheck: require('./gearscore').recheckStatus(), schedule: schedule() }));
+// how often the item/loot data and BiS lists refresh (hours, 0 = off), and how many score points 1% behind the best costs
+router.put('/admin/gamedata/schedule', requireRole('admin'), (req, res) => {
+  const b = req.body || {};
+  for (const [k, key, max] of [['game_hours', 'game_refresh_hours', 48], ['bis_hours', 'bis_refresh_hours', 168]]) {
+    if (b[k] === undefined) continue;
+    const h = Number(b[k]);
+    if (!Number.isFinite(h) || h < 0 || h > max) throw new HttpError(400, `Choose between 0 (off) and ${max} hours.`);
+    setSetting(key, String(h));
+  }
+  if (b.gear_score_penalty !== undefined) {
+    const p = Number(b.gear_score_penalty);
+    if (!Number.isFinite(p) || p < 1 || p > 100) throw new HttpError(400, 'Points per 1% must be between 1 and 100.');
+    setSetting('gear_score_penalty', String(p));
+  }
+  res.json(schedule());
+});
 // how often characters' gear is re-checked on the armory (hours; 0 = off)
 router.put('/admin/gamedata/gear-recheck', requireRole('admin'), (req, res) => {
   const h = Number(req.body.hours);

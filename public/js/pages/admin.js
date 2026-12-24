@@ -541,6 +541,7 @@ function bindAccess(view, d, after) {
 }
 
 // ---------------- Game data ----------------
+const REFRESH_OPTS = [[0, 'Off'], [0.5, 'Every 30 minutes'], [1, 'Every hour'], [2, 'Every 2 hours'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Once a day']];
 async function dataSection(view, head) {
   let d = await api('/admin/gamedata');
   let poll;
@@ -559,20 +560,25 @@ async function dataSection(view, head) {
       <div class="grid g-2" style="margin-bottom:18px">
         <div class="card"><div class="card-h"><h3 class="grow">Items, bosses & loot</h3><span class="badge ${gb}"><span class="dot"></span>${gl}</span></div>
           <div class="card-b stack" style="gap:8px">
-            <div class="small muted">From the <a href="https://github.com/wowsims/forever" target="_blank" rel="noopener">WoWSims Forever</a> database on GitHub, checked every 12 hours. New bosses are added automatically; bosses you delete stay deleted.</div>
+            <div class="small muted">From the <a href="https://github.com/wowsims/forever" target="_blank" rel="noopener">WoWSims Forever</a> database on GitHub, on the schedule below. New bosses are added automatically; bosses you delete stay deleted.</div>
             <div class="small">${d.game?.items ? `${d.game.items.toLocaleString()} items, ${d.game.drops?.toLocaleString() || 0} drops. ` : ''}Last changed: <b>${when(d.game?.updated_at)}</b> · last checked ${when(d.game?.checked_at)}</div>
             ${d.game?.note ? html`<div class="small gold-text">${d.game.note}</div>` : ''}
             ${d.game?.error ? html`<div class="small" style="color:var(--red)">${d.game.error}</div>` : ''}
+            <label class="row" style="gap:8px;align-items:center"><span class="small nowrap">Refresh</span>
+              <select data-sched="game_hours">${REFRESH_OPTS.map(([h, l]) => html`<option value="${h}" ${Number(d.schedule?.game_hours) === h ? 'selected' : ''}>${l}</option>`)}</select></label>
+            <div class="small dim">Covers WoWSims items and drops, plus new loot from wowtbc.gg and foreverjournal.pro.</div>
             <div><button class="btn sm" data-refresh="game">${icon('refresh')}Check now</button></div>
           </div></div>
         <div class="card"><div class="card-h"><h3 class="grow">Best-in-slot lists</h3><span class="badge ${bb}"><span class="dot"></span>${bl}</span></div>
           <div class="card-b stack" style="gap:8px">
-            <div class="small muted">Both lists are read once a day, one spec at a time, and kept side by side. Items are matched by their game item ID, so both lists line up with the same loot. Players pick which list to rank by on each boss page; this sets what they see first.</div>
+            <div class="small muted">Both lists are read on the schedule below, one spec at a time, and kept side by side. Items are matched by their game item ID, so both lists line up with the same loot. Players pick which list to rank by on each boss page; this sets what they see first.</div>
             <div class="small"><b>wowtbc.gg</b>: every slot's options in order (1 = BiS, 2 = next best…), DPS and tank lists sim-ranked, newest raid tier. <b>Wowhead</b>: guide tiers as numbers (1 BiS · 2 alternative · 3 Great · 4 Good · 5 Option).</div>
             <label class="row" style="gap:8px;align-items:center"><span class="small nowrap">Default list</span>
               <select id="bis-default">${[['wowtbc', 'wowtbc.gg'], ['wowhead', 'Wowhead']].map(([k, l]) => html`<option value="${k}" ${d.default_source === k ? 'selected' : ''}>${l}</option>`)}</select></label>
             <div class="small">wowtbc.gg: ${okT} of ${d.sources.length} specs · Wowhead: ${okW} of ${d.sources.length}. Last run: ${when(d.bis?.checked_at)}</div>
             ${d.bis?.error ? html`<div class="small" style="color:var(--red)">${d.bis.error}</div>` : ''}
+            <label class="row" style="gap:8px;align-items:center"><span class="small nowrap">Refresh</span>
+              <select data-sched="bis_hours">${REFRESH_OPTS.filter(([h]) => h === 0 || h >= 1).map(([h, l]) => html`<option value="${h}" ${Number(d.schedule?.bis_hours) === h ? 'selected' : ''}>${l}</option>`)}</select></label>
             <div><button class="btn sm" data-refresh="bis">${icon('refresh')}Refresh all BiS lists</button></div>
           </div></div>
       </div>
@@ -588,6 +594,8 @@ async function dataSection(view, head) {
               <select id="gear-every">${opts.map(([h, l]) => html`<option value="${h}" ${Number(g.hours) === h ? 'selected' : ''}>${l}</option>`)}</select></label>
             <div class="small">${g.finished_at ? html`Last run ${relTime(g.finished_at)}: ${g.checked} checked${g.failed ? `, ${g.failed} couldn't be` : ''}.` : 'Not run since the server started.'}${g.next_at && !g.running ? html` Next run ${relTime(g.next_at)}.` : ''}</div>
             <div><button class="btn sm" data-refresh="gear" ${g.running ? 'disabled' : ''}>${icon('refresh')}Check everyone now</button></div>
+            <label class="row" style="gap:8px;align-items:center;margin-top:6px"><span class="small nowrap">Gear score: points lost per 1% behind the best item</span>
+              <select data-sched="gear_score_penalty">${[10, 15, 20, 25, 30, 40, 50].map((p) => html`<option value="${p}" ${Number(d.schedule?.gear_score_penalty) === p ? 'selected' : ''}>${p} (−1% = ${100 - p}, 0 at −${Math.round(1000 / p) / 10}%)</option>`)}</select></label>
           </div></div>`;
       })()}
       <div class="card"><div class="card-h"><h3 class="grow">BiS lists per spec</h3><span class="small dim">Paste an address to pin it if a page moves; clear it to go back to automatic</span></div>
@@ -597,6 +605,10 @@ async function dataSection(view, head) {
             <td class="nowrap"><span class="cls" style="color:${r.color}">${r.spec_name} ${r.class_name}</span></td>
             ${cell(r, 'wowtbc')}${cell(r, 'wowhead')}
           </tr>`)}</tbody></table></div></div>`);
+    view.querySelectorAll('[data-sched]').forEach((sel) => sel.onchange = async () => {
+      try { d.schedule = await api('/admin/gamedata/schedule', { method: 'PUT', body: { [sel.dataset.sched]: Number(sel.value) } }); toast('Saved'); }
+      catch (err) { toast(err.message, 'err'); }
+    });
     view.querySelector('#gear-every').onchange = async (e) => {
       try { d.gear_recheck = await api('/admin/gamedata/gear-recheck', { method: 'PUT', body: { hours: Number(e.target.value) } }); toast(Number(e.target.value) ? 'Saved' : 'Gear checks turned off'); draw(); }
       catch (err) { toast(err.message, 'err'); }

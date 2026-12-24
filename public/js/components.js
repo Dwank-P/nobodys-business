@@ -513,9 +513,9 @@ export async function gearScoreModal(characterId, specId) {
   try { d = await api(`/characters/${characterId}/gear-score${specId ? `?spec=${specId}` : ''}`); } catch (e) { toast(e.message, 'err'); return; }
   if (d.score !== null && d.score !== undefined && d.spec_id === d.main_spec_id) gsCache.set(characterId, { score: d.score, at: Date.now() });
   const color = gearScoreColor(d.score ?? 0);
-  const pct = (x) => `${x > 0 ? '+' : ''}${Number(x).toFixed(Number.isInteger(x) ? 0 : 1)}%`;
+  const pct = (x) => `-${Number(x).toFixed(Number.isInteger(x) ? 0 : 1)}%`; // % behind the slot's best
   const status = (s) => (s.status === 'bis' ? html`<span class="gs-tag bis">BiS</span>`
-    : s.status === 'alt' ? html`<span class="gs-tag alt">${pct(s.delta)}</span>`
+    : s.status === 'alt' ? html`<span class="gs-tag alt" title="${s.delta}% behind the best for this slot">${pct(s.delta)}</span>`
       : s.status === 'off-list' ? html`<span class="gs-tag off">Not on list</span>` : html`<span class="gs-tag off">Nothing seen</span>`);
   const { el, close } = modal({
     title: `Gear score: ${d.character.full_name}`, wide: true,
@@ -524,7 +524,7 @@ export async function gearScoreModal(characterId, specId) {
         ${d.score === null || d.score === undefined ? html`<div class="gs-big none">–</div>` : html`<div class="gs-big" style="--gs:${color}">${d.score}</div>`}
         <div class="grow stack" style="gap:4px">
           ${d.score === null || d.score === undefined ? html`<div>${d.reason}</div>` : html`<div><b>${d.gear_score}</b> for gear${d.enchant_score === null ? '' : html` · <b>${d.enchant_score}</b> for enchants`} <span class="dim small">(${d.enchant_score === null ? 'gear only' : `gear counts ${Math.round(d.rules.gear_weight * 100)}%, enchants ${Math.round((1 - d.rules.gear_weight) * 100)}%`})</span></div>`}
-          <div class="small dim">Their best gear seen on the armory for this spec, against wowtbc.gg's list: an item equal to the best (ties included) scores 100 and each 1% behind costs ${d.rules?.penalty_per_pct ?? 10}; items not on the list score 0. ${d.checked_at ? `Gear last read ${relTime(d.checked_at)}.` : ''}</div>
+          <div class="small dim">Their best gear seen on the armory for this spec, against wowtbc.gg's list: an item equal to the slot's best (ties included) scores 100 and each 1% behind it costs ${d.rules?.penalty_per_pct ?? 25} points; items not on the list score 0. ${d.checked_at ? `Gear last read ${relTime(d.checked_at)}.` : ''}</div>
         </div>
         <label class="field" style="margin:0">Spec<select id="gs-spec">${d.specs.map((s) => html`<option value="${s.id}" ${s.id === d.spec_id ? 'selected' : ''}>${s.name}${s.id === d.main_spec_id ? ' (main)' : ''}</option>`)}</select></label>
       </div>
