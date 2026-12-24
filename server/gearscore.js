@@ -97,7 +97,11 @@ function evaluate(characterId, specId) {
   const c = get('SELECT id, gear_checked_at FROM characters WHERE id = ?', characterId);
   if (!c) return null;
   const seen = all('SELECT slot, item_id, enchant_id, payload, last_seen FROM gear_seen WHERE character_id = ? ORDER BY last_seen DESC', characterId);
-  if (!L) return { score: null, reason: 'No wowtbc.gg BiS list for this spec yet.', seen: seen.length };
+  if (!L) {
+    const any = get("SELECT 1 FROM bis_slots WHERE source = ? LIMIT 1", SOURCE);
+    return { score: null, seen: seen.length, reason: any ? 'No wowtbc.gg BiS list for this spec yet.'
+      : "The BiS lists haven't been read with their % values yet. An admin can run Admin → Game data → Refresh BiS (it also happens by itself within a day)." };
+  }
   if (!seen.length) return { score: null, reason: "Their gear hasn't been read from the armory yet. Check them on the armory (refresh on the Characters page).", seen: 0 };
   const current = new Set(seen.filter((s) => s.last_seen === c.gear_checked_at).map((s) => `${s.slot}:${s.item_id}`));
   const pool = (...slots) => {

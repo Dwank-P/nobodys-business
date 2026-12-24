@@ -490,7 +490,9 @@ function start() {
   setTimeout(async () => {
     if (process.env.DATA_SYNC === 'off') return;
     if (due('game', 12) || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
+    // also when the per-slot lists (gear scores) haven't been saved yet, e.g. right after the update that added them
     if (due('bis', 24) || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
+    else if (!get("SELECT 1 FROM bis_slots WHERE source = 'wowtbc' LIMIT 1") && get("SELECT 1 FROM bis_ranks WHERE source = 'wowtbc' LIMIT 1")) await syncBis({ onlySource: 'wowtbc' });
   }, 20e3).unref();
   try { linkBosses(); } catch (e) { console.warn('[data] bosses:', e.message); }
   try { backfillItemInfo(); require('./tiertokens').ensureItems(); } catch (e) { console.warn('[data] items:', e.message); }
