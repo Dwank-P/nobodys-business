@@ -576,6 +576,20 @@ async function dataSection(view, head) {
             <div><button class="btn sm" data-refresh="bis">${icon('refresh')}Refresh all BiS lists</button></div>
           </div></div>
       </div>
+      ${(() => {
+        // characters' gear re-checks (best gear and gear scores)
+        const g = d.gear_recheck || {};
+        const opts = [[0, 'Off'], [0.5, 'Every 30 minutes'], [1, 'Every hour'], [2, 'Every 2 hours'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Once a day']];
+        return html`<div class="card" style="margin-bottom:18px"><div class="card-h"><h3 class="grow">Character gear checks</h3>
+          ${g.running ? html`<span class="badge amber"><span class="dot"></span>Checking ${g.checked + g.failed}/${g.total}</span>` : ''}</div>
+          <div class="card-b stack" style="gap:8px">
+            <div class="small muted">Every character is re-checked on the armory (profile and gear), one at a time, so the best gear seen on them, gear scores and upgrade sims stay current. Characters refreshed recently are skipped.</div>
+            <label class="row" style="gap:8px;align-items:center"><span class="small nowrap">How often</span>
+              <select id="gear-every">${opts.map(([h, l]) => html`<option value="${h}" ${Number(g.hours) === h ? 'selected' : ''}>${l}</option>`)}</select></label>
+            <div class="small">${g.finished_at ? html`Last run ${relTime(g.finished_at)}: ${g.checked} checked${g.failed ? `, ${g.failed} couldn't be` : ''}.` : 'Not run since the server started.'}${g.next_at && !g.running ? html` Next run ${relTime(g.next_at)}.` : ''}</div>
+            <div><button class="btn sm" data-refresh="gear" ${g.running ? 'disabled' : ''}>${icon('refresh')}Check everyone now</button></div>
+          </div></div>`;
+      })()}
       <div class="card"><div class="card-h"><h3 class="grow">BiS lists per spec</h3><span class="small dim">Paste an address to pin it if a page moves; clear it to go back to automatic</span></div>
         <div class="table-wrap"><table class="table">
           <thead><tr><th>Spec</th><th>wowtbc.gg</th><th>Wowhead</th></tr></thead>
@@ -583,12 +597,16 @@ async function dataSection(view, head) {
             <td class="nowrap"><span class="cls" style="color:${r.color}">${r.spec_name} ${r.class_name}</span></td>
             ${cell(r, 'wowtbc')}${cell(r, 'wowhead')}
           </tr>`)}</tbody></table></div></div>`);
+    view.querySelector('#gear-every').onchange = async (e) => {
+      try { d.gear_recheck = await api('/admin/gamedata/gear-recheck', { method: 'PUT', body: { hours: Number(e.target.value) } }); toast(Number(e.target.value) ? 'Saved' : 'Gear checks turned off'); draw(); }
+      catch (err) { toast(err.message, 'err'); }
+    };
     view.querySelector('#bis-default').onchange = async (e) => {
       await api('/admin/gamedata/default-source', { method: 'PUT', body: { source: e.target.value } }); toast('Default BiS list saved');
     };
     view.querySelectorAll('[data-refresh]').forEach((b) => b.onclick = async () => {
       await api('/admin/gamedata/refresh', { method: 'POST', body: { what: b.dataset.refresh } });
-      toast(b.dataset.refresh === 'bis' ? 'Refreshing BiS lists (takes a few minutes)' : 'Checking WoWSims data'); setTimeout(reload, 1500);
+      toast(b.dataset.refresh === 'bis' ? 'Refreshing BiS lists (takes a few minutes)' : b.dataset.refresh === 'gear' ? 'Checking everyone on the armory (a few seconds each)' : 'Checking WoWSims data'); setTimeout(reload, 1500);
     });
     view.querySelectorAll('[data-one]').forEach((b) => b.onclick = async () => {
       await api('/admin/gamedata/refresh', { method: 'POST', body: { what: 'bis', spec_id: Number(b.dataset.one), source: b.dataset.src } });

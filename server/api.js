@@ -342,12 +342,20 @@ router.post('/admin/discord/sync', requireRole('admin'), async (req, res) => {
   res.json(r);
 });
 // Game data (WoWSims database + BiS lists)
-router.get('/admin/gamedata', requireRole('admin'), (req, res) => res.json(require('./datasync').status()));
+router.get('/admin/gamedata', requireRole('admin'), (req, res) => res.json({ ...require('./datasync').status(), gear_recheck: require('./gearscore').recheckStatus() }));
+// how often characters' gear is re-checked on the armory (hours; 0 = off)
+router.put('/admin/gamedata/gear-recheck', requireRole('admin'), (req, res) => {
+  const h = Number(req.body.hours);
+  if (!Number.isFinite(h) || h < 0 || h > 48) throw new HttpError(400, 'Choose between 0 (off) and 48 hours.');
+  setSetting('gear_recheck_hours', String(h));
+  res.json(require('./gearscore').recheckStatus());
+});
 router.post('/admin/gamedata/refresh', requireRole('admin'), (req, res) => {
   const ds = require('./datasync');
   const what = req.body.what || 'all';
   (async () => {
     if (what === 'all' || what === 'game') await ds.syncGameData({ force: true });
+    if (what === 'gear') { await require('./gearscore').recheckAll({ force: true }); return; }
     if (what === 'all' || what === 'bis') await ds.syncBis({ onlySpecId: int(req.body.spec_id) || null, onlySource: ds.SOURCES.includes(req.body.source) ? req.body.source : null });
   })().catch((e) => console.warn('[data]', e.message));
   res.json({ ok: true, started: true });

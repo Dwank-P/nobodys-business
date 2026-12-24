@@ -217,27 +217,40 @@ function scores(characterIds) {
 module.exports = { record, fetchEquipment, evaluate, bestEquipped, scores, clearLists, slotScore, ORDER };
 
 // ---------- keeping it current ----------
-// Every 6 hours, re-check every character on the armory (profile and gear), one at a time and spaced out, so best gear
-// and scores keep up without anyone pressing refresh. Characters checked in the last 3 hours are skipped.
-let timer = null; let running = false;
-async function recheckAll() {
-  if (running || !require('./armory').enabled()) return;
-  running = true;
+// Re-check every character on the armory (profile and gear) on a schedule an admin sets (Admin → Game data; default
+// hourly, 0 = off), one at a time and spaced out, so best gear and scores keep up without anyone pressing refresh.
+// Characters checked within the last 3/4 of the interval (e.g. by a refresh) are skipped.
+const DEFAULT_HOURS = 1;
+const hours = () => { const v = Number(require('./db').getSettings().gear_recheck_hours); return Number.isFinite(v) && v >= 0 ? v : DEFAULT_HOURS; };
+const status = { running: false, started_at: null, finished_at: null, checked: 0, failed: 0, total: 0 };
+let timer = null;
+async function recheckAll({ force = false } = {}) {
+  if (status.running || !require('./armory').enabled()) return status;
+  const h = hours() || 1;
+  const cutoff = new Date(Date.now() - (force ? 0 : h * 0.75 * 3600e3)).toISOString();
+  const due = all("SELECT id FROM characters WHERE level IS NOT NULL AND (gear_checked_at IS NULL OR gear_checked_at < ?) ORDER BY COALESCE(gear_checked_at, '') LIMIT 400", cutoff);
+  Object.assign(status, { running: true, started_at: new Date().toISOString(), checked: 0, failed: 0, total: due.length });
   try {
-    const cutoff = new Date(Date.now() - 3 * 3600e3).toISOString();
-    const due = all("SELECT id FROM characters WHERE level IS NOT NULL AND (gear_checked_at IS NULL OR gear_checked_at < ?) ORDER BY COALESCE(gear_checked_at, '') LIMIT 400", cutoff);
-    let ok = 0;
     for (const c of due) {
-      try { await require('./service').syncCharacter(c.id); ok++; } catch { /* not found on the armory, or the API is down: try next time */ }
-      await new Promise((r) => setTimeout(r, 3000));
+      try { await require('./service').syncCharacter(c.id); status.checked++; } catch { status.failed++; } // not on the armory, or the API is down: next time
+      await new Promise((r) => setTimeout(r, 2500));
     }
-    if (due.length) console.log(`[gear] re-checked ${ok}/${due.length} characters on the armory`);
-  } finally { running = false; }
+    if (due.length) console.log(`[gear] re-checked ${status.checked}/${due.length} characters on the armory`);
+  } finally { Object.assign(status, { running: false, finished_at: new Date().toISOString() }); }
+  return status;
+}
+// due when the interval has passed since the last run finished (checked every 5 minutes, so a new setting applies soon)
+function tick() {
+  const h = hours();
+  if (!h || status.running) return;
+  const last = status.finished_at ? Date.parse(status.finished_at) : 0;
+  if (Date.now() - last >= h * 3600e3) recheckAll().catch(() => {});
 }
 function start() {
   if (timer) return;
-  setTimeout(() => recheckAll().catch(() => {}), 3 * 60e3);
-  timer = setInterval(() => recheckAll().catch(() => {}), 6 * 3600e3);
+  setTimeout(tick, 3 * 60e3);
+  timer = setInterval(tick, 5 * 60e3);
 }
 module.exports.start = start;
 module.exports.recheckAll = recheckAll;
+module.exports.recheckStatus = () => ({ ...status, hours: hours(), next_at: hours() && status.finished_at ? new Date(Date.parse(status.finished_at) + hours() * 3600e3).toISOString() : null });
