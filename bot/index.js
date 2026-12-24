@@ -780,7 +780,27 @@ async function setNick(member, nick) {
   catch (e) { return { ok: false, reason: e.message }; }
 }
 
-// DM the newcomer; if their DMs are closed, greet them in the fallback channel instead
+// When someone's DMs are closed: a private thread with just them (and the bot) in the channel chosen on the Discord
+// admin page, so nothing meant for them shows in a public channel. Reuses their thread while it's still open.
+async function privateThread(client, userId, payload, channelId) {
+  if (!channelId) channelId = (await welcome().catch(() => ({}))).channel_id;
+  if (!channelId) return false;
+  const ch = await client.channels.fetch(channelId).catch(() => null);
+  if (!ch || ch.type !== ChannelType.GuildText) return false;
+  const member = await ch.guild.members.fetch(String(userId)).catch(() => null);
+  if (!member) return false;
+  const name = `Messages for ${member.displayName}`.slice(0, 95);
+  const active = await ch.threads.fetchActive().catch(() => null);
+  let thread = active?.threads.find((t) => t.type === ChannelType.PrivateThread && t.ownerId === client.user.id && t.name === name);
+  if (!thread) {
+    thread = await ch.threads.create({ name, type: ChannelType.PrivateThread, invitable: false, autoArchiveDuration: 1440, reason: 'Their DMs are closed' }).catch(() => null);
+    if (!thread) return false;
+    if (!(await thread.members.add(member.id).then(() => true).catch(() => false))) { await thread.delete().catch(() => {}); return false; }
+  }
+  return thread.send({ ...payload, content: `<@${member.id}> ${payload.content || ''}`.slice(0, 1990), allowedMentions: { users: [member.id] } }).then(() => true).catch(() => false);
+}
+
+// DM the newcomer; if their DMs are closed, a private thread with just them instead
 async function greet(member, { test = false } = {}) {
   // someone already on the site with a main: give them their character's name straight away
   if (!test) {
@@ -799,10 +819,7 @@ async function greet(member, { test = false } = {}) {
   const msg = welcomeMessage(cfg, member, member.guild);
   try { await member.send(msg); return { sent: true, via: 'dm' }; }
   catch {
-    if (cfg.channel_id && !test) {
-      const ch = await member.client.channels.fetch(cfg.channel_id).catch(() => null);
-      if (ch?.isTextBased?.()) { await ch.send({ ...msg, content: `<@${member.id}> ${msg.content}`.slice(0, 1990), allowedMentions: { users: [member.id] } }).catch(() => {}); return { sent: true, via: 'channel' }; }
-    }
+    if (cfg.channel_id && !test && await privateThread(member.client, member.id, msg, cfg.channel_id)) return { sent: true, via: 'thread' };
     return { sent: false, reason: 'dms closed' };
   }
 }
@@ -1138,7 +1155,8 @@ function createBot(cfg = {}) {
       }
       return last;
     },
-    // a DM to one member: { content, links: [{ label, url }], buttons: [{ id, label, style }] }. Returns false if their DMs are closed.
+    // a DM to one member: { content, links: [{ label, url }], buttons: [{ id, label, style }] }. If their DMs are closed it goes
+    // to a private thread with just them (when a channel for that is set); returns false if neither worked.
     async dm(userId, msg) {
       if (!client.isReady()) throw Object.assign(new Error('The bot isn\'t online yet.'), { status: 400 });
       const u = await client.users.fetch(String(userId)).catch(() => null);
@@ -1146,7 +1164,9 @@ function createBot(cfg = {}) {
       const row = [];
       for (const l of (msg.links || []).slice(0, 5)) if (/^https:\/\//.test(l.url)) row.push(new ButtonBuilder().setLabel(l.label.slice(0, 80)).setStyle(ButtonStyle.Link).setURL(l.url));
       for (const b of (msg.buttons || []).slice(0, 5 - row.length)) row.push(new ButtonBuilder().setCustomId(b.id.slice(0, 100)).setLabel(b.label.slice(0, 80)).setStyle(b.style === 'danger' ? ButtonStyle.Danger : b.style === 'primary' ? ButtonStyle.Primary : ButtonStyle.Secondary));
-      return u.send({ content: String(msg.content || '').slice(0, 1900), embeds: msg.embeds || [], components: row.length ? [new ActionRowBuilder().addComponents(...row)] : [] }).then(() => true).catch(() => false);
+      const payload = { content: String(msg.content || '').slice(0, 1900), embeds: msg.embeds || [], components: row.length ? [new ActionRowBuilder().addComponents(...row)] : [] };
+      if (await u.send(payload).then(() => true).catch(() => false)) return true;
+      return privateThread(client, u.id, payload);
     },
     // sends the welcome DM to one member (the admin testing it)
     async welcomeTest(userId) {

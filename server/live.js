@@ -477,7 +477,10 @@ router.get('/bosses/:id/detail', (req, res) => {
     tt.ensureItems();
     const pieces = tt.piecesIn(loot);
     for (const it of loot) { const t = pieces.get(it.id); if (t) Object.assign(it, { token_id: t.id, token_name: t.name }); }
-    const tokens = tt.tokensFor(pieces).map((t) => ({ ...get('SELECT * FROM wow_items WHERE id = ?', t.id), token: true, classes: t.classes, slot_type: t.type,
+    // a token a source listed as a drop: shown once, with the tokens worked out from the pieces
+    const listedTokens = loot.filter((i) => tt.isToken(i.id)).map((i) => ({ ...tt.token(i.id), pieces: [] }));
+    loot = loot.filter((i) => !tt.isToken(i.id));
+    const tokens = [...tt.tokensFor(pieces), ...listedTokens.filter((t) => !tt.tokensFor(pieces).some((x) => x.id === t.id))].map((t) => ({ ...get('SELECT * FROM wow_items WHERE id = ?', t.id), token: true, classes: t.classes, slot_type: t.type,
       pieces: t.pieces.map((p) => ({ id: p, name: loot.find((i) => i.id === p)?.name })),
       // on a BiS list for a spec when any of its pieces is
       bis: loot.filter((i) => i.token_id === t.id).flatMap((i) => i.bis) }));

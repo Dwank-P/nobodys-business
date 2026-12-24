@@ -105,7 +105,7 @@ function raidLoot(raid) {
     const items = rows.filter((r) => r.npc_id === npc);
     const pieces = tt.forNpc(npc);
     for (const r of items) {
-      if (seen.has(r.id)) continue;
+      if (seen.has(r.id) || tt.isToken(r.id)) continue; // a token listed as a drop is added below, as a token
       seen.add(r.id);
       const t = pieces.get(r.id);
       const { npc_id, classes, ...it } = r;
@@ -113,7 +113,9 @@ function raidLoot(raid) {
       const bis_classes = bisOf.get(r.id) || [];
       out.push(t ? { ...it, bis_classes, token_id: t.id, token_name: t.name, piece_classes: String(classes || '').split(',').map(Number).map(tt.siteClass).filter(Boolean) } : { ...it, bis_classes });
     }
-    for (const t of tt.tokensFor(pieces)) {
+    // tokens a source lists as drops of this boss, even without its class pieces in our data
+    const listed = items.filter((r) => tt.isToken(r.id)).map((r) => tt.token(r.id)).filter((t) => !tt.tokensFor(pieces).some((x) => x.id === t.id));
+    for (const t of [...tt.tokensFor(pieces), ...listed.map((t) => ({ ...t, pieces: [] }))]) {
       if (seen.has(t.id)) continue;
       seen.add(t.id);
       // a token is BiS for a class when the piece it turns into for that class is

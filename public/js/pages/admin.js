@@ -346,8 +346,9 @@ async function discordSection(view, head) {
               <button class="btn sm" id="w-renameall" ${S.welcome_rename === '1' ? '' : 'disabled'} title="Everyone on the site with Discord linked and a main">Rename everyone now</button></div>
             <div class="small dim" style="margin-top:-6px">Happens when someone sets or changes their main (site, /character add or the welcome DM) and when someone already on the site joins. Needs Manage Nicknames and the bot's role above theirs; Discord never lets bots rename the server owner.</div>
             <label class="row" style="gap:8px"><input type="checkbox" id="w-new" ${S.welcome_only_new !== '0' ? 'checked' : ''} />Skip people already on the site</label>
-            <label class="field">If their DMs are closed, greet them in
-              <select id="w-chan"><option value="">Nowhere</option>${d.channels.map((c) => html`<option value="${c.id}" ${S.welcome_channel_id === c.id ? 'selected' : ''} ${c.can_post ? '' : 'disabled'}># ${c.name}</option>`)}</select></label>
+            <label class="field">If someone's DMs are closed, message them in a private thread in
+              <select id="w-chan"><option value="">Nowhere (they don't get it)</option>${d.channels.map((c) => html`<option value="${c.id}" ${S.welcome_channel_id === c.id ? 'selected' : ''} ${c.can_thread ? '' : 'disabled'}># ${c.name}</option>`)}</select>
+              <span class="hint">Only that person and the bot can see the thread. Used for the welcome, raid reminders, soft reserve nudges and other messages from the bot. They need to be able to see the channel.</span></label>
             <div class="row" style="gap:8px"><button class="btn primary" id="w-save">Save</button><button class="btn" id="w-test" title="The bot sends you the welcome as a new member would get it">Send me a test</button></div>
             <hr style="border:0;border-top:1px solid var(--line);margin:4px 0" />
             <label class="row" style="gap:8px"><input type="checkbox" id="n-on" ${S.raid_notify_enabled === '1' ? 'checked' : ''} /><b>Raid notifications</b></label>

@@ -33,6 +33,7 @@ async function syncGameData({ force = false } = {}) {
       linkBosses();
       require('./tiertokens').ensureItems();
       await syncWowtbcLoot();
+      await syncForeverJournal().catch((e) => console.warn('[data] foreverjournal.pro:', e.message));
       saveState();
       return state.game;
     }
@@ -70,6 +71,8 @@ async function syncGameData({ force = false } = {}) {
     const added = linkBosses();
     const extra = await syncWowtbcLoot();
     added.push(...extra.added);
+    const journal = await syncForeverJournal().catch((e) => { console.warn('[data] foreverjournal.pro:', e.message); return { added: [] }; });
+    added.push(...journal.added);
     state.game = {
       ...state.game, state: 'ok', error: null, updated_at: new Date().toISOString(), checked_at: new Date().toISOString(),
       items: get('SELECT COUNT(*) c FROM wow_items').c, drops: get('SELECT COUNT(*) c FROM item_drops').c,
@@ -216,6 +219,94 @@ async function syncWowtbcLoot() {
     }
   }
   state.game = { ...state.game, extra_drops: out.drops, extra_error: out.error };
+  return out;
+}
+
+// ---------------- foreverjournal.pro (the Dungeon Journal addon's site) ----------------
+// Its loot comes from players' loot windows (the addon's companion app) and is checked before it's listed, so new raid
+// drops show there well before the datamined sources. Each raid page lists bosses in order: a section per boss with a
+// portrait named after the boss's npc id (/journal/portraits/<npc>.webp), then its items as links to /item/<id>-<slug>.
+const JOURNAL_RAID = (slug) => `https://foreverjournal.pro/raid/${slug}`;
+const stripTags = (s) => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+const RARITY = { poor: 0, common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5 };
+// html -> [{ name, npc, items: [{ id, name, quality }] }]. Tolerant of layout: walks the page in order, starting a boss at
+// each boss section (id="boss-N") or portrait, and giving it the item links that follow.
+function parseJournalRaid(html) {
+  const body = String(html).replace(/<(script|style|nav|header|footer)\b[\s\S]*?<\/\1>/gi, ' ');
+  // (portraits may sit in an <img> with its alt text before or after, and image paths may be URL-encoded)
+  const re = /id=["']boss-(\d+)["']|<img\b([^>]*?journal(?:\/|%2F)portraits(?:\/|%2F)(\d+)\.webp[^>]*)>|<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>|<a\b([^>]*?)href=["'](?:https?:\/\/foreverjournal\.pro)?\/item\/(\d+)(?:-[^"']*)?["']([^>]*)>([\s\S]*?)<\/a>/gi;
+  const bosses = [];
+  let cur = null;
+  const useSections = /id=["']boss-\d+["']/i.test(body);
+  const start = () => { cur = { name: null, npc: null, items: [], seen: new Set() }; bosses.push(cur); };
+  for (let m; (m = re.exec(body));) {
+    if (m[1] !== undefined) { start(); continue; }
+    if (m[3] !== undefined) {
+      if (!useSections && (!cur || cur.npc || cur.items.length)) start();
+      if (cur && !cur.npc) cur.npc = Number(m[3]);
+      const alt = (m[2].match(/\balt=(["'])(.*?)\1/i) || [])[2];
+      if (cur && !cur.name && alt) cur.name = stripTags(alt);
+      continue;
+    }
+    if (m[4] !== undefined) { const t = stripTags(m[4]); if (cur && !cur.name && t && !cur.items.length) cur.name = t; continue; }
+    if (!cur) continue;
+    const id = Number(m[6]);
+    const name = stripTags(m[8]);
+    const cls = `${m[5]} ${m[7]}`;
+    const q = (cls.match(/\bq([0-5])\b/) || [])[1] ?? Object.entries(RARITY).find(([k]) => new RegExp(`\\b(?:text-|quality-|rarity-)?${k}\\b`, 'i').test(cls))?.[1];
+    const prev = cur.items.find((x) => x.id === id);
+    if (prev) { if (!prev.name && name) prev.name = name; if (prev.quality === null && q !== undefined) prev.quality = Number(q); continue; }
+    cur.items.push({ id, name: name || null, quality: q === undefined ? null : Number(q) });
+  }
+  return bosses.filter((b) => b.items.length && (b.name || b.npc)).map(({ seen, ...b }) => b);
+}
+async function syncForeverJournal() {
+  const out = { added: [], merged: [], drops: 0, items: 0, bosses: 0, error: null };
+  const ignoredNames = new Set(JSON.parse(getSettings().boss_ignored_names || '[]'));
+  const ignoredNpcs = new Set(JSON.parse(getSettings().boss_ignored_npcs || '[]').map(Number));
+  for (const inst of all('SELECT * FROM instances WHERE zone_id IS NOT NULL')) {
+    const slug = inst.name.toLowerCase().replace(/'/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    let page;
+    try { page = parseJournalRaid(await fetchText(JOURNAL_RAID(slug))); } catch (e) { if (!/404/.test(e.message)) out.error = `${inst.name}: ${e.message}`; continue; }
+    if (!page.length || page.length > 40) { if (page.length) out.error = `${inst.name}: couldn't read the page (${page.length} bosses)`; continue; }
+    for (const b of page) {
+      if (b.name && /^(trash|all bosses|shared|world drops?)$/i.test(b.name)) continue;
+      const ours = () => all('SELECT * FROM bosses WHERE instance_id = ?', inst.id);
+      const npcOf = (x) => [x.npc_id, ...JSON.parse(x.extra_npcs || '[]')].map(Number);
+      // the same boss by npc id, then by name; "Ravus and Darlissa" joins the two if our list has them apart
+      let targets = b.npc ? ours().filter((x) => npcOf(x).includes(b.npc)) : [];
+      if (!targets.length && b.name) targets = ours().filter((x) => norm(x.name) === norm(b.name));
+      if (!targets.length && b.name) {
+        const parts = b.name.split(/\s+(?:and|&)\s+|\s*,\s*/i);
+        if (parts.length > 1) targets = ours().filter((x) => parts.some((p) => norm(p) === norm(x.name)));
+        if (targets.length > 1) { targets = [mergeEncounter(b.name, targets)]; out.merged.push(b.name); }
+      }
+      if (!targets.length) {
+        if (!b.name || ignoredNames.has(`${inst.id}:${b.name.toLowerCase()}`) || (b.npc && ignoredNpcs.has(b.npc))) continue;
+        if (b.npc && get('SELECT 1 FROM bosses WHERE npc_id = ?', b.npc)) continue; // that npc is already a boss somewhere else
+        const sort = (get('SELECT MAX(sort) m FROM bosses WHERE instance_id = ?', inst.id)?.m ?? -1) + 1;
+        const id = Number(run('INSERT INTO bosses (instance_id, name, npc_id, sort) VALUES (?,?,?,?)', inst.id, b.name, b.npc || null, sort).lastInsertRowid);
+        audit(null, 'boss.added', `${b.name} (${inst.name}, from foreverjournal.pro)`);
+        out.added.push(b.name);
+        targets = [get('SELECT * FROM bosses WHERE id = ?', id)];
+      }
+      out.bosses++;
+      for (const it of b.items) {
+        // items nobody else has listed yet: keep their name (and rarity when the page shows it) so they show everywhere
+        if (!get('SELECT 1 FROM wow_items WHERE id = ?', it.id)) {
+          if (!it.name) continue;
+          out.items += run('INSERT OR IGNORE INTO wow_items (id, name, quality) VALUES (?,?,?)', it.id, it.name, it.quality).changes;
+        }
+      }
+      for (const t of targets) {
+        let npc = t.npc_id;
+        if (!npc) { npc = -t.id; run('UPDATE bosses SET npc_id = ? WHERE id = ?', npc, t.id); }
+        for (const it of b.items) if (get('SELECT 1 FROM wow_items WHERE id = ?', it.id)) out.drops += run('INSERT OR IGNORE INTO item_drops (item_id, npc_id, zone_id) VALUES (?,?,?)', it.id, npc, inst.zone_id).changes;
+      }
+    }
+  }
+  state.game = { ...state.game, journal_bosses: out.bosses, journal_drops: out.drops, journal_items: out.items, journal_error: out.error };
+  console.log(`[data] foreverjournal.pro: ${out.bosses} bosses read, ${out.drops} new drops, ${out.items} new items${out.added.length ? `, new bosses ${out.added.join(', ')}` : ''}${out.error ? ` (${out.error})` : ''}`);
   return out;
 }
 
@@ -401,4 +492,4 @@ const status = () => {
   };
 };
 
-module.exports = { syncWowtbcLoot,  start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };
+module.exports = { parseJournalRaid, syncForeverJournal, syncWowtbcLoot,  start, syncGameData, syncBis, linkBosses, setSpecUrl, status, defaultSource, parseWowhead, parseWowtbc, tierOf, SOURCES };
