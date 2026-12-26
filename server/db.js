@@ -350,6 +350,7 @@ addColumn('bosses', 'npc_id', 'INTEGER'); // WoWSims/Blizzard NPC id, links the 
 addColumn('bosses', 'extra_npcs', 'TEXT'); // JSON ids of other NPCs in the same encounter (e.g. Ravus and Darlissa): their loot is the boss's too
 addColumn('wow_items', 'classes', 'TEXT'); // class ids that can use it, comma separated (tier pieces have one)
 addColumn('wow_items', 'set_name', 'TEXT');
+addColumn('bis_slots', 'position', 'INTEGER'); // place on the list (1 = first); lists that aren't simmed (healers) rank by this
 addColumn('characters', 'gear_checked_at', 'TEXT'); // last armory check that read their gear (what they wear now = gear_seen at this time)
 addColumn('instances', 'zone_id', 'INTEGER'); // WoWSims/Blizzard zone id
 addColumn('strategies', 'boss_id', 'INTEGER REFERENCES bosses(id) ON DELETE SET NULL'); // display-only guild title, e.g. Guild Master, Officer

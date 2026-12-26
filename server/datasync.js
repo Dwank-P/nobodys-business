@@ -361,14 +361,18 @@ function parseWowtbc(text) {
   const slots = [];
   const lists = { ...phase.gear, ...(Array.isArray(phase.offHandOptions) && phase.offHandOptions.length ? { 'off hand': phase.offHandOptions } : {}) };
   for (const [slot, list] of Object.entries(lists)) {
-    const rows = (Array.isArray(list) ? list : []).filter((it) => it?.id).map((it) => ({ id: Number(it.id), delta: typeof it.delta === 'number' && it.alternative ? it.delta : 0 }));
+    // simmed lists give alternatives a % (delta); others (healers) give none, so their order is the ranking: each place
+    // down counts as 0.5% behind
+    const raw = (Array.isArray(list) ? list : []).filter((it) => it?.id);
+    const simmed = raw.some((it) => it.alternative && typeof it.delta === 'number');
+    const rows = raw.map((it, i) => ({ id: Number(it.id), pos: i + 1, delta: simmed ? (typeof it.delta === 'number' && it.alternative ? it.delta : 0) : -0.5 * i }));
     // the best is the highest-rated entry (sometimes an alternative rated above wowtbc's top pick); ties share a rank
     const steps = [...new Set(rows.map((r) => r.delta))].sort((a, b) => b - a);
     const top = steps[0] ?? 0;
     for (const r of rows) {
-      slots.push({ kind: 'gear', slot, item_id: r.id, delta: r.delta });
+      slots.push({ kind: 'gear', slot, item_id: r.id, delta: r.delta, position: simmed ? null : r.pos });
       const rank = steps.indexOf(r.delta) + 1;
-      const label = rank === 1 ? 'BiS' : `Rank ${rank} (-${Math.round((top - r.delta) * 100) / 100}%)`;
+      const label = rank === 1 ? 'BiS' : simmed ? `Rank ${rank} (-${Math.round((top - r.delta) * 100) / 100}%)` : `Rank ${rank}`;
       const prev = out.get(r.id);
       if (!prev || rank < prev.tier) out.set(r.id, { item_id: r.id, tier: rank, label });
     }
@@ -457,7 +461,7 @@ async function syncBis({ onlySpecId = null, onlySource = null } = {}) {
           for (const e of entries) run('INSERT OR REPLACE INTO bis_ranks (spec_id, item_id, source, tier, label) VALUES (?,?,?,?,?)', sp.id, e.item_id, source, e.tier, e.label);
           if (entries.slots) {
             run('DELETE FROM bis_slots WHERE spec_id = ? AND source = ?', sp.id, source);
-            for (const x of entries.slots) run('INSERT OR REPLACE INTO bis_slots (spec_id, source, kind, slot, item_id, delta) VALUES (?,?,?,?,?,?)', sp.id, source, x.kind, x.slot, x.item_id, x.delta);
+            for (const x of entries.slots) run('INSERT OR REPLACE INTO bis_slots (spec_id, source, kind, slot, item_id, delta, position) VALUES (?,?,?,?,?,?,?)', sp.id, source, x.kind, x.slot, x.item_id, x.delta, x.position ?? null);
           }
         }
         run(`INSERT INTO bis_status (spec_id, source, url, url_locked, item_count, fetched_at, error) VALUES (?,?,?,?,?,?,?)
@@ -490,6 +494,7 @@ function setSpecUrl(specId, source, url) {
 // how often each refresh runs, in hours (Admin → Game data; 0 = off). Items and loot also cover wowtbc.gg's and
 // foreverjournal.pro's loot; WoWSims answers "no change" cheaply. BiS reads 56 pages one at a time, so a bit less often.
 const REFRESH_DEFAULT = { game: 1, bis: 3 };
+const BIS_SLOTS_VERSION = '2';
 function refreshHours(k) {
   const raw = getSettings()[`${k}_refresh_hours`];
   const v = Number(raw);
@@ -502,7 +507,11 @@ function start() {
     if (due('game') || !get('SELECT 1 FROM wow_items LIMIT 1')) await syncGameData();
     // also when the per-slot lists (gear scores) haven't been saved yet, e.g. right after the update that added them
     if (due('bis') || !get('SELECT 1 FROM bis_ranks LIMIT 1')) await syncBis();
-    else if (!get("SELECT 1 FROM bis_slots WHERE source = 'wowtbc' LIMIT 1") && get("SELECT 1 FROM bis_ranks WHERE source = 'wowtbc' LIMIT 1")) await syncBis({ onlySource: 'wowtbc' });
+    // or when they were saved by an older version (BIS_SLOTS_VERSION: 2 = lists without sim %s ranked by place)
+    else if (get("SELECT 1 FROM bis_ranks WHERE source = 'wowtbc' LIMIT 1") && (!get("SELECT 1 FROM bis_slots WHERE source = 'wowtbc' LIMIT 1") || getSettings().bis_slots_version !== BIS_SLOTS_VERSION)) {
+      await syncBis({ onlySource: 'wowtbc' });
+    }
+    if (get("SELECT 1 FROM bis_slots WHERE source = 'wowtbc' LIMIT 1")) setSetting('bis_slots_version', BIS_SLOTS_VERSION);
   }, 20e3).unref();
   try { linkBosses(); } catch (e) { console.warn('[data] bosses:', e.message); }
   try { backfillItemInfo(); require('./tiertokens').ensureItems(); } catch (e) { console.warn('[data] items:', e.message); }

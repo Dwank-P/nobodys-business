@@ -65,12 +65,12 @@ async function fetchEquipment(c) {
 const listCache = new Map(); // spec id -> lists
 function lists(specId) {
   if (listCache.has(specId)) return listCache.get(specId);
-  const rows = all('SELECT kind, slot, item_id, delta FROM bis_slots WHERE spec_id = ? AND source = ?', specId, SOURCE);
+  const rows = all('SELECT kind, slot, item_id, delta, position FROM bis_slots WHERE spec_id = ? AND source = ?', specId, SOURCE);
   const gear = new Map(); const enchants = new Map();
   for (const r of rows) {
     const m = r.kind === 'enchant' ? enchants : gear;
     if (!m.has(r.slot)) m.set(r.slot, []);
-    m.get(r.slot).push({ id: r.item_id, delta: r.delta });
+    m.get(r.slot).push({ id: r.item_id, delta: r.delta, position: r.position });
   }
   const out = rows.length ? { gear, enchants } : null;
   listCache.set(specId, out);
@@ -124,11 +124,13 @@ function evaluate(characterId, specId) {
   const slots = [];
   const add = (armorySlot, choice, slotLists) => {
     const delta = choice ? choice.delta : null;
+    // lists without sim %s (healers) rank by place: say which place rather than a made-up %
+    const position = choice ? slotLists.filter(Boolean).flat().filter((x) => x.id === choice.s.item_id && x.position).map((x) => x.position).sort((a, b) => a - b)[0] || null : null;
     const bestIds = [...new Set(slotLists.filter(Boolean).flatMap((l) => { const top = Math.max(...l.map((x) => x.delta)); return l.filter((x) => x.delta === top).map((x) => x.id); }))];
     slots.push({
       slot: armorySlot, label: LABEL[armorySlot],
       item: choice ? { id: choice.s.item_id, ...itemName(choice.s.item_id), wearing: current.has(`${choice.s.slot}:${choice.s.item_id}`) } : null,
-      entry: choice?.s || null, delta, score: choice ? slotScore(delta) : 0,
+      entry: choice?.s || null, delta, position, score: choice ? slotScore(delta) : 0,
       status: !choice ? 'empty' : delta === null ? 'off-list' : delta === 0 ? 'bis' : 'alt',
       bis: bestIds.slice(0, 6).map((id) => ({ id, ...itemName(id) })),
       weight: 1,
