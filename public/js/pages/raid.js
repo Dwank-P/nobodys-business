@@ -524,7 +524,7 @@ export async function raidPage(view, id) {
   const chip = (s, { draggable = false, tools = false } = {}) => html`
     <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.is_pug ? `pug${s.guild ? ` <${s.guild}>` : ''}` : s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
       ${roleIcon(s.role)}
-      <div class="info"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${armoryName(s)}${srShirt(s)}${gearScoreSlot(s.character_id)}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
+      <div class="info"><span class="nm-row"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${armoryName(s)}</span>${srShirt(s)}${gearScoreSlot(s.character_id)}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
       <span class="st st-${s.status}" title="${STATUS_META[s.status].label}"></span>
       ${tools ? html`<div class="tools">
         ${s.roster_state !== 'bench' ? html`<button data-act="bench" title="Move to bench">${icon('bench')}</button>` : ''}

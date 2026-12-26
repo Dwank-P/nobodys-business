@@ -57,7 +57,7 @@ export async function charactersPage(view) {
     const cc = classColor(c);
     return html`<div class="card char-card" style="--cc:${cc}">
       <div class="head">${portrait(c)}
-        <div style="flex:1;min-width:0"><div class="nm ellipsis">${c.full_name} ${c.is_main ? html`<span class="main-star" title="Main">★</span>` : ''}${gearScoreSlot(c.id)}</div>
+        <div style="flex:1;min-width:0"><div class="nm-row"><span class="nm ellipsis">${c.full_name} ${c.is_main ? html`<span class="main-star" title="Main">★</span>` : ''}</span>${gearScoreSlot(c.id)}</div>
           <div class="small muted">${c.level ? `Level ${c.level} ` : ''}${c.race || ''} ${c.class_name || 'No class set'}</div></div></div>
       <div class="kv">
         <span>Main spec</span><span class="row" style="gap:6px">${c.main_role ? roleIcon(c.main_role) : ''}${c.main_spec_name || html`<span class="dim">Not set</span>`}</span>

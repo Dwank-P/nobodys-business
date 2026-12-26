@@ -920,8 +920,12 @@ router.get('/characters/:id/gear-score', requireRole('raid_leader'), (req, res) 
   const c = get('SELECT ch.*, cl.name AS class_name FROM characters ch LEFT JOIN classes cl ON cl.id = ch.class_id WHERE ch.id = ?', int(req.params.id));
   if (!c) throw new HttpError(404, 'Character not found.');
   const specs = all('SELECT id, name FROM specs WHERE class_id = ? ORDER BY name', c.class_id);
-  const specId = int(req.query.spec) && specs.some((s) => s.id === int(req.query.spec)) ? int(req.query.spec) : c.main_spec_id;
-  const r = require('./gearscore').evaluate(c.id, specId) || { score: null, reason: 'No data.' };
+  const gs = require('./gearscore');
+  const auto = gs.scoreSpec(c);
+  const picked = int(req.query.spec) && specs.some((s) => s.id === int(req.query.spec)) ? int(req.query.spec) : null;
+  const specId = picked || auto.spec_id;
+  const r = (specId && gs.evaluate(c.id, specId)) || { score: null, reason: c.main_spec_id ? 'No data.' : "They haven't set a main spec, and their gear doesn't match any of their class's lists yet." };
+  if (!picked && auto.guessed && specId) r.spec_note = `No main spec set, so this uses ${auto.why}.`;
   res.json({ ...r, character: { id: c.id, full_name: `${c.name}${c.surname ? ` ${c.surname}` : ''}`, class_id: c.class_id, class_name: c.class_name },
     spec_id: specId, specs, main_spec_id: c.main_spec_id });
 });

@@ -511,7 +511,7 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') 
 export async function gearScoreModal(characterId, specId) {
   let d;
   try { d = await api(`/characters/${characterId}/gear-score${specId ? `?spec=${specId}` : ''}`); } catch (e) { toast(e.message, 'err'); return; }
-  if (d.score !== null && d.score !== undefined && d.spec_id === d.main_spec_id) gsCache.set(characterId, { score: d.score, at: Date.now() });
+  if (d.score !== null && d.score !== undefined && (d.spec_id === d.main_spec_id || d.spec_note)) gsCache.set(characterId, { score: d.score, at: Date.now() });
   const color = gearScoreColor(d.score ?? 0);
   const pct = (x) => `-${Number(x).toFixed(Number.isInteger(x) ? 0 : 1)}%`; // % behind the slot's best
   const status = (s) => (s.status === 'bis' ? html`<span class="gs-tag bis">BiS</span>`
@@ -524,6 +524,7 @@ export async function gearScoreModal(characterId, specId) {
         ${d.score === null || d.score === undefined ? html`<div class="gs-big none">–</div>` : html`<div class="gs-big" style="--gs:${color}">${d.score}</div>`}
         <div class="grow stack" style="gap:4px">
           ${d.score === null || d.score === undefined ? html`<div>${d.reason}</div>` : html`<div><b>${d.gear_score}</b> for gear${d.enchant_score === null ? '' : html` · <b>${d.enchant_score}</b> for enchants`} <span class="dim small">(${d.enchant_score === null ? 'gear only' : `gear counts ${Math.round(d.rules.gear_weight * 100)}%, enchants ${Math.round((1 - d.rules.gear_weight) * 100)}%`})</span></div>`}
+          ${d.spec_note ? html`<div class="small gold-text">${d.spec_note}</div>` : ''}
           <div class="small dim">Their best gear seen on the armory for this spec, against wowtbc.gg's list: an item equal to the slot's best (ties included) scores 100 and each 1% behind it costs ${d.rules?.penalty_per_pct ?? 25} points; items not on the list score 0. ${d.checked_at ? `Gear last read ${relTime(d.checked_at)}.` : ''}</div>
         </div>
         <label class="field" style="margin:0">Spec<select id="gs-spec">${d.specs.map((s) => html`<option value="${s.id}" ${s.id === d.spec_id ? 'selected' : ''}>${s.name}${s.id === d.main_spec_id ? ' (main)' : ''}</option>`)}</select></label>

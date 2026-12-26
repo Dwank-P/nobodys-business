@@ -215,19 +215,35 @@ function bestEquipped(characterId, specId) {
   return [...out.values()];
 }
 
-// scores for several characters at once (their main spec, or a given spec): { id: { score, spec_id } }
+// the spec to score a character as: their main spec; without one, the spec the armory reports; failing that, whichever
+// of their class's specs their gear scores best for. guessed = true when it isn't their main spec.
+function scoreSpec(c) {
+  if (c.main_spec_id) return { spec_id: c.main_spec_id, guessed: false };
+  if (c.armory_spec) {
+    const s = get('SELECT id FROM specs WHERE class_id = ? AND lower(name) = lower(?)', c.class_id, String(c.armory_spec).trim());
+    if (s) return { spec_id: s.id, guessed: true, why: 'the spec the armory shows' };
+  }
+  let best = null;
+  for (const s of all('SELECT id FROM specs WHERE class_id = ?', c.class_id)) {
+    const r = evaluate(c.id, s.id);
+    if (r && r.score !== null && (!best || r.score > best.score)) best = { spec_id: s.id, score: r.score };
+  }
+  return best ? { spec_id: best.spec_id, guessed: true, why: 'the spec their gear suits best' } : { spec_id: null, guessed: true };
+}
+// scores for several characters at once: { id: { score, spec_id, guessed } }
 function scores(characterIds) {
   const out = {};
   for (const id of characterIds) {
-    const c = get('SELECT main_spec_id FROM characters WHERE id = ?', id);
+    const c = get('SELECT id, class_id, main_spec_id, armory_spec FROM characters WHERE id = ?', id);
     if (!c) continue;
-    const r = evaluate(id, c.main_spec_id);
-    out[id] = { score: r ? r.score : null, spec_id: c.main_spec_id };
+    const sp = scoreSpec(c);
+    const r = sp.spec_id ? evaluate(id, sp.spec_id) : null;
+    out[id] = { score: r ? r.score : null, spec_id: sp.spec_id, guessed: sp.guessed };
   }
   return out;
 }
 
-module.exports = { record, fetchEquipment, evaluate, bestEquipped, scores, clearLists, slotScore, ORDER };
+module.exports = { record, fetchEquipment, evaluate, bestEquipped, scores, scoreSpec, clearLists, slotScore, ORDER };
 
 // ---------- keeping it current ----------
 // Re-check every character on the armory (profile and gear) on a schedule an admin sets (Admin → Game data; default
