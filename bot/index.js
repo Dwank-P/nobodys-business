@@ -492,12 +492,15 @@ function recipeCard(card) {
   return { embeds: [e], components };
 }
 async function onSearch(i) {
-  const q = i.options.getString('recipe');
+  // Discord sometimes sends a suggestion's label ("Name · Profession · 2 crafters") instead of its value: keep just the name
+  const q = i.options.getString('recipe').trim().replace(/\s+·\s+[^·]*·\s+\d+\s+crafters?$/i, '').trim();
   await i.deferReply({ flags: MessageFlags.Ephemeral });
   try {
     if (/^\d+$/.test(q)) return i.editReply(recipeCard(await api('GET', `/recipes/${q}?discord_id=${i.user.id}`)));
     const found = await api('GET', `/recipes?q=${encodeURIComponent(q)}`);
     if (!found.length) return i.editReply(`Nobody in the guild knows a recipe matching **${q}**. Try a shorter name.`);
+    const exact = found.filter((r) => r.name.toLowerCase() === q.toLowerCase());
+    if (exact.length === 1) found.splice(0, found.length, exact[0]);
     if (found.length === 1) return i.editReply(recipeCard(await api('GET', `/recipes/${found[0].recipe_id}?discord_id=${i.user.id}`)));
     return i.editReply({ content: `${found.length > 25 ? 'Lots of' : found.length} recipes match **${q}**. Pick one:`, components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('rs:pick').setPlaceholder('Pick a recipe')
       .addOptions(found.slice(0, 25).map((r) => ({ label: r.name.slice(0, 100), value: String(r.recipe_id), description: `${r.profession || ''} · ${r.crafters} crafter${r.crafters === 1 ? '' : 's'}`.slice(0, 100) }))))] });
