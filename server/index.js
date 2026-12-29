@@ -38,6 +38,9 @@ app.get('/cal/:token.ics', (req, res) => {
   res.setHeader('Cache-Control', 'private, max-age=900');
   res.type('text/calendar; charset=utf-8').send(text);
 });
+// No OAuth here (the connector link itself is the key). Answer discovery with a real 404, not the web page,
+// so AI apps (ChatGPT, Claude) fall back to "no authentication" instead of failing to read the HTML.
+app.use('/.well-known', (req, res) => res.status(404).json({ error: 'Not found.' }));
 // Optional AI access (MCP connector), off unless the owner turns it on in Admin → Settings
 app.use(require('./mcp').router());
 app.use('/api/bot', require('./bot-api'));
