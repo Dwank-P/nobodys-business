@@ -218,7 +218,11 @@ function router() {
   const limiter = new Map(); // simple rate limit: 120 requests a minute
   r.all('/mcp/:token', express.json({ limit: '1mb' }), async (req, res) => {
     const ctx = require('./agents').resolve(req.params.token);
-    if (!ctx) return res.status(404).json({ error: 'Not found.' });
+    if (!ctx) {
+      console.warn(`[mcp] refused ${req.method}: unknown or turned-off connector link (${String(req.headers['user-agent'] || 'no user agent').slice(0, 80)})`);
+      return res.status(404).json({ error: 'Not found.' });
+    }
+    console.log(`[mcp] ${req.method} ${req.body?.method || ''} from ${String(req.headers['user-agent'] || 'no user agent').slice(0, 80)}`);
     const minute = Math.floor(Date.now() / 60e3);
     const n = (limiter.get(minute) || 0) + 1; limiter.clear(); limiter.set(minute, n);
     if (n > 120) return res.status(429).json({ error: 'Too many requests.' });
