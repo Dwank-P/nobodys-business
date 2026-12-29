@@ -220,7 +220,7 @@ router.get('/meta', (req, res) => {
     me: publicUser(req.user),
     classes,
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
-    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
+    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, timezone: require('./tz').zone(), registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
       raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(), remind_default_min: require('./reminders').defaultMinutes(), sr_remind_default_min: require('./reminders').srDefaultMinutes(), loot_default: require('./loot').defaults().mode, sr_default: require('./loot').defaults().sr_count,
       ...(hasRole(req.user, 'admin') ? { sims_view_role: s.sims_view_role || 'raid_leader', sims_approved: JSON.parse(s.sims_approved || '[]'), loot_council: JSON.parse(s.loot_council || '[]') } : {}) },
@@ -1107,7 +1107,7 @@ router.post('/raids', requireRole('raid_leader'), (req, res) => {
     const series = require('./series');
     const count = req.body.repeat_end === 'count' ? int(req.body.repeat_count) || 1 : null;
     const out = series.create({ ...f, discord_post: post }, new Date(f.starts_at).toISOString(), int(req.body.repeat_every_days) || 7, count, req.user.id);
-    audit(req.user.id, 'raid.create', `${f.title} (repeats every ${int(req.body.repeat_every_days) || 7} days${count ? `, ${count} raids` : ''})`, out.ids[0]);
+    audit(req.user.id, 'raid.create', `${f.title}: first ${require('./tz').local(f.starts_at)}, repeats every ${int(req.body.repeat_every_days) || 7} days${count ? `, ${count} raids` : ''}`, out.ids[0]);
     return res.status(201).json({ ids: out.ids, series_id: out.series_id, raid: svc.getRaid(out.ids[0]) });
   }
   const repeat = 1;
@@ -1120,7 +1120,7 @@ router.post('/raids', requireRole('raid_leader'), (req, res) => {
         f.description, f.signups_close_min, f.discord_channel_id, post, req.user.id, f.post_before_hours);
       require('./series').setExtras(Number(r.lastInsertRowid), f);
       out.push(Number(r.lastInsertRowid));
-      audit(req.user.id, 'raid.create', f.title, out[out.length - 1]);
+      audit(req.user.id, 'raid.create', `${f.title}: ${require('./tz').local(start)}`, out[out.length - 1]);
     }
     return out;
   });
@@ -1139,6 +1139,20 @@ router.get('/raids/:id', (req, res) => {
   res.json(raid);
 });
 
+// what changed in a raid, for the activity log: ": time Wed 23 Dec, 8:00 pm AEDT → Wed 23 Dec, 7:30 pm AEDT; size 10 → 20"
+function raidChanges(before, after, nowHandEdited = false) {
+  const { local } = require('./tz');
+  const out = [];
+  if (after.starts_at && after.starts_at !== before.starts_at) out.push(`time ${local(before.starts_at)} → ${local(after.starts_at)}`);
+  for (const [k, label] of [['title', 'title'], ['size', 'size'], ['duration_min', 'length'], ['target_tanks', 'tanks'], ['target_healers', 'healers'], ['target_dps', 'DPS'], ['status', 'status']]) {
+    if (after[k] !== undefined && String(after[k] ?? '') !== String(before[k] ?? '')) out.push(`${label} ${before[k] ?? '–'} → ${after[k] ?? '–'}`);
+  }
+  if (after.instance_id !== undefined && (after.instance_id || null) !== (before.instance_id || null)) out.push('instance changed');
+  if (after.description !== undefined && (after.description || null) !== (before.description || null)) out.push('notes changed');
+  if (nowHandEdited) out.push('this date now keeps its own time when the series is edited');
+  return out.length ? `: ${out.join('; ')}` : '';
+}
+
 router.patch('/raids/:id', (req, res) => {
   const raid = loadRaid(req);
   mustManage(req, raid);
@@ -1154,7 +1168,7 @@ router.patch('/raids/:id', (req, res) => {
   if (f.starts_at !== raid.starts_at || f.sr_remind_min !== raid.sr_remind_min || f.loot_mode !== raid.loot_mode) run('UPDATE raids SET sr_remind_sent = 0 WHERE id = ?', raid.id);
   bumpRaid(raid.id);
   if (raid.series_id && req.body.apply_to_series) require('./series').updateTemplate(raid.series_id, f);
-  audit(req.user.id, status !== raid.status ? `raid.${status}` : 'raid.update', f.title, raid.id);
+  audit(req.user.id, status !== raid.status ? `raid.${status}` : 'raid.update', `${f.title}${raidChanges(raid, { ...f, status }, custom && !raid.series_custom)}`, raid.id);
   res.json(svc.getRaid(raid.id));
 });
 
@@ -1177,10 +1191,12 @@ router.patch('/raid-series/:id', requireRole('raid_leader'), (req, res) => {
   const f = raidFields({ ...req.body, starts_at: req.body.starts_at || new Date().toISOString() }, cur.template);
   // time-of-day change: compare the new start with the first upcoming plain date
   let shiftMs = 0;
-  const firstPlain = cur.raids.find((r) => !r.series_custom && r.starts_at > new Date().toISOString());
+  // the form shows the first date that follows the series; with reset_hand_edited and every date hand-edited, the first date
+  const up = cur.raids.filter((r) => r.starts_at > new Date().toISOString());
+  const firstPlain = up.find((r) => !r.series_custom) || (req.body.reset_hand_edited ? up[0] : null);
   if (req.body.starts_at && firstPlain) shiftMs = new Date(req.body.starts_at).getTime() - new Date(firstPlain.starts_at).getTime();
   delete f.starts_at;
-  res.json(series.update(cur.id, f, { shiftMs, everyDays: int(req.body.every_days) || null }, req.user.id));
+  res.json(series.update(cur.id, f, { shiftMs, everyDays: int(req.body.every_days) || null, resetCustom: !!req.body.reset_hand_edited }, req.user.id));
 });
 
 function deleteRaidRow(raid) {
@@ -1209,7 +1225,7 @@ router.delete('/raids/:id', (req, res) => {
   const raid = loadRaid(req);
   if (!(hasRole(req.user, 'raid_leader') || raid.created_by === req.user.id)) throw new HttpError(403, 'Only raid leaders can delete raids.');
   deleteRaidRow(raid);
-  audit(req.user.id, 'raid.delete', raid.title);
+  audit(req.user.id, 'raid.delete', `${raid.title}: ${require('./tz').local(raid.starts_at)}`);
   res.json({ ok: true, discord_message_id: raid.discord_message_id });
 });
 
@@ -1218,6 +1234,7 @@ router.post('/raids/:id/duplicate', requireRole('raid_leader'), (req, res) => {
   const start = new Date(new Date(raid.starts_at).getTime() + 7 * 864e5).toISOString();
   const r = run(`INSERT INTO raids (title, instance_id, starts_at, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, created_by)
     SELECT title, instance_id, ?, duration_min, size, target_tanks, target_healers, target_dps, description, signups_close_min, discord_channel_id, ? FROM raids WHERE id = ?`, start, req.user.id, raid.id);
+  audit(req.user.id, 'raid.duplicate', `${raid.title}: copied to ${require('./tz').local(start)} (a separate raid, not part of any series)`, Number(r.lastInsertRowid));
   res.status(201).json(svc.getRaid(Number(r.lastInsertRowid)));
 });
 
@@ -1490,7 +1507,7 @@ router.put('/settings', requireRole('admin'), (req, res) => {
     'welcome_enabled', 'welcome_message', 'welcome_ask_main', 'welcome_rename', 'welcome_channel_id', 'welcome_only_new', 'raid_notify_enabled',
     'backup_enabled', 'backup_hour', 'backup_keep',
     'attendance_late_min', 'attendance_left_min', 'attendance_weeks', 'sims_view_role',
-    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers', 'remind_default_min', 'sr_remind_default_min', 'loot_default', 'sr_default'];
+    'ready_empty', 'ready_enchants', 'ready_enchants_extra', 'ready_level', 'ready_dm', 'ready_dm_hours', 'ready_officers', 'remind_default_min', 'sr_remind_default_min', 'loot_default', 'sr_default', 'timezone'];
   if (req.body.loot_default !== undefined && !['dkp', 'roll', 'softres', 'council'].includes(req.body.loot_default)) throw new HttpError(400, 'Pick a loot rule.');
   // member lists (JSON arrays of user ids): approved to see everyone's upgrades, and the loot council
   for (const k of ['sims_approved', 'loot_council']) if (req.body[k] !== undefined) {
@@ -1505,6 +1522,7 @@ router.put('/settings', requireRole('admin'), (req, res) => {
   for (const k of allowed) if (req.body[k] !== undefined) {
     let v = str(req.body[k], k === 'welcome_message' ? 1500 : 100);
     if (k === 'region' && !['us', 'eu'].includes(v)) throw new HttpError(400, 'Region must be us or eu.');
+    if (k === 'timezone' && !require('./tz').valid(v)) throw new HttpError(400, `"${v}" isn't a time zone. Use a name like Australia/Sydney.`);
     if (k === 'registration' && !['open', 'approval', 'closed'].includes(v)) throw new HttpError(400, 'Invalid registration mode.');
     if (k === 'post_before_hours') v = v === '' || v == null ? '' : String(Math.min(Math.max(int(v) || 0, 0), 1440));
     setSetting(k, v);

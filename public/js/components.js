@@ -321,6 +321,9 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
               <a href="/raids/${x.id}" data-link>${new Date(x.starts_at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</a>
               <span class="dim">${x.signup_count}/${x.size}</span>
               <button type="button" class="x" data-deldate="${x.id}" title="Delete just this date">${icon('x')}</button></span>`)}</div>
+          ${(() => { const kept = series.raids.filter((x) => x.starts_at > nowIso && x.series_custom);
+            return kept.length ? html`<label class="check small" style="margin:0"><input type="checkbox" name="reset_hand_edited" />
+              Also bring back the ${kept.length === 1 ? 'date' : `${kept.length} dates`} changed by hand (${kept.map((x) => new Date(x.starts_at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })).join(', ')}): they get the series' time and notes</label>` : ''; })()}
           <div class="row" style="gap:8px;flex-wrap:wrap">
             ${series.active ? html`<button type="button" class="btn sm" id="stopseries">Stop repeating</button>` : ''}
             <button type="button" class="btn sm danger" id="delseries">${icon('trash')}Delete the series</button></div>
@@ -390,15 +393,33 @@ export async function raidModal({ raid = null, onSaved, series = null, start = n
     if (!f.reportValidity()) return;
     const d = formData(f);
     d.starts_at = new Date(d.starts_at).toISOString();
+    const btn = e.currentTarget;
+    const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    // a series edit that moves the dates to another day: say so, since it moves every upcoming date
+    if (series && firstUp) {
+      const days = (new Date(d.starts_at) - new Date(firstUp.starts_at)) / 864e5;
+      if (Math.abs(days) >= 0.5) {
+        const n = Math.round(Math.abs(days));
+        const ok = await confirmDialog('Move every date?', `This moves every upcoming date ${n} day${n === 1 ? '' : 's'} ${days > 0 ? 'later' : 'earlier'}: ${when(firstUp.starts_at)} becomes ${when(d.starts_at)}. To change only the time, keep the same date.`, { ok: 'Move them all' });
+        if (!ok) return;
+      }
+    }
+    // one date of a series moved by hand: it then keeps its own time when the series is edited, so offer the series instead
+    if (!series && editing && raid.series_id && d.starts_at !== new Date(raid.starts_at).toISOString()) {
+      const pick = await choiceDialog('Change just this date?', `This raid repeats. Changing only ${when(raid.starts_at)} means it keeps its own time from now on, even when the series is edited. To change the time for every week, edit the whole series instead.`, [
+        { label: 'Edit the whole series', value: 'series' }, { label: 'Just this date', value: 'one', primary: true }]);
+      if (!pick) return;
+      if (pick === 'series') { close(); await seriesModal(raid.series_id, { onSaved }); return; }
+    }
     d.instance_id = d.instance_id || null;
     if (state.meta.bot_enabled) d.post_before_hours = readPostWhen(el);
-    busy(e.currentTarget);
+    busy(btn);
     try {
       const res = await api(series ? `/raid-series/${series.id}` : editing ? `/raids/${raid.id}` : '/raids', { method: editing ? 'PATCH' : 'POST', body: d });
       toast(series ? 'All upcoming dates updated' : editing ? 'Raid saved' : res.ids.length > 1 ? `${res.ids.length} raids scheduled` : 'Raid scheduled');
       close();
       onSaved?.(editing ? res : res.raid);
-    } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    } catch (err) { toast(err.message, 'err'); busy(btn, false); }
   });
 }
 

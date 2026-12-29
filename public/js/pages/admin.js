@@ -40,6 +40,9 @@ function settingsSection(view, head, channels) {
               <label class="btn sm">${icon('upload')}Upload logo<input type="file" id="logofile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden /></label>
               ${s.logo_url && s.logo_url !== '/img/logo.svg' ? html`<button type="button" class="btn sm ghost" id="logoreset">Use the default</button>` : ''}
               <span class="hint">Any size PNG, JPG, WebP or SVG. It's shrunk automatically: up to 256px for the logo and 64px for the browser tab icon. A square image looks best.</span></div></div>
+          <label class="field">Guild time zone<input name="timezone" list="tzlist" value="${s.timezone || 'UTC'}" placeholder="e.g. Australia/Sydney" />
+            <datalist id="tzlist">${(Intl.supportedValuesOf?.('timeZone') || []).map((z) => html`<option value="${z}"></option>`)}</datalist>
+            <span class="hint">Used when the site, the bot and AI agents speak in local time. Your browser is on ${Intl.DateTimeFormat().resolvedOptions().timeZone}.</span></label>
           <label class="field">Armory region<select name="region"><option value="us" ${s.region === 'us' ? 'selected' : ''}>US (Americas & Oceania)</option><option value="eu" ${s.region === 'eu' ? 'selected' : ''}>EU</option></select></label>
           <label class="field">New accounts<select name="registration">
             <option value="open" ${s.registration === 'open' ? 'selected' : ''}>Open: anyone can join as member</option>

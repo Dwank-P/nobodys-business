@@ -1,5 +1,5 @@
 import { state, api, loadMeta } from '../store.js';
-import { shrinkSquare, userAvatar, html, render, icon, toast, busy, formData, copyText, USER_ROLES, relTime } from '../ui.js';
+import { shrinkSquare, userAvatar, html, render, icon, toast, busy, formData, copyText, USER_ROLES, relTime, raw } from '../ui.js';
 import { rerenderShell } from '../app.js';
 import { startTour } from '../tour.js';
 
@@ -153,6 +153,31 @@ async function notifyCard(card) {
   card.querySelector('#nask').onchange = async (e) => { await api('/me/raid-notify', { method: 'POST', body: { prompt_off: !e.target.checked } }); toast('Saved'); };
 }
 
+// How to connect an agent's link in the common AI apps (menu names change now and then, so the steps say what to look for)
+function connectGuides() {
+  const step = (title, items, note) => html`<details class="acc"><summary class="small"><span class="acc-chev">${icon('chevron')}</span><b>${title}</b></summary>
+    <ol class="small" style="margin:8px 0 0;padding-left:22px;display:grid;gap:4px">${items.map((x) => html`<li>${raw(x)}</li>`)}</ol>
+    ${note ? html`<div class="small dim" style="margin-top:6px">${note}</div>` : ''}</details>`;
+  return html`<div class="stack" style="gap:8px">
+    ${step('Add it to Claude', [
+      'Click <b>Add agent</b> above and copy the connector link.',
+      'In Claude (web or desktop), open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>.',
+      'Give it a name (for example the guild name), paste the link as the URL and click <b>Add</b>. Leave the OAuth settings empty.',
+      'In a chat, open the tools menu (the <b>+</b> or sliders button) and make sure the connector is switched on.',
+      'Try it: ask <i>"What raids am I signed up for?"</i>',
+    ], 'On a Team or Enterprise plan, an organisation owner may need to add the connector first. Once added on the web, it also works in the Claude mobile app.')}
+    ${step('Add it to ChatGPT', [
+      'Click <b>Add agent</b> above and copy the connector link.',
+      'In ChatGPT on the web, open <b>Settings → Apps</b> (or <b>Apps & Connectors</b>) → <b>Advanced settings</b> and turn on <b>Developer mode</b>.',
+      'Go back and choose <b>Create</b> (a new app or connector). Give it a name and paste the link as the <b>MCP server URL</b>.',
+      'Set <b>Authentication</b> to <b>No authentication</b>, so OAuth is off. With OAuth on, ChatGPT says it "couldn\'t discover OAuth settings".',
+      'Tick <b>I understand and want to continue</b>, then create it.',
+      'In a chat, open the <b>+</b> menu and pick the app, then try <i>"What raids am I signed up for?"</i>',
+    ], 'Developer mode is only offered on some ChatGPT plans, and on business plans an admin may have to allow it.')}
+    <div class="small dim">The link is the key: anyone with it gets this agent's access. If it leaks, remove the agent and add a new one.</div>
+  </div>`;
+}
+
 async function agentsCard(card, shown = null) {
   if (!card) return;
   let d;
@@ -163,7 +188,7 @@ async function agentsCard(card, shown = null) {
       <div class="small muted">Connect an AI assistant such as Claude to this site as you. It never gets more access than you have. <b>Read only</b>: it can look at raids, members, crafting and the armory. <b>Read and act</b>: it can also do what you can, like signing you up${state.me.role !== 'member' ? ', scheduling raids, filling rosters and posting to Discord' : ''}. Everything it does shows in the activity log, marked with the agent.</div>
       ${shown ? html`<div class="stack" style="gap:6px"><div class="small"><b>Connector link for “${shown.name}”</b> (shown only now; anyone with it gets this agent's access):</div>
           <div class="row" style="gap:8px"><input readonly value="${shown.url}" id="agurl" style="flex:1;font-family:var(--mono, monospace);font-size:12px" /><button class="btn sm" id="agcopy">${icon('copy')}Copy</button></div>
-          <div class="small dim">In Claude: Settings → Connectors → Add custom connector, give it a name and paste the link.</div></div>` : ''}
+          <div class="small dim">Copy it now, then follow the steps below for your AI app.</div></div>` : ''}
       ${d.agents.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th>Agent</th><th>Access</th><th>Last used</th><th></th></tr></thead><tbody>
         ${d.agents.map((a) => html`<tr><td>${a.name}</td>
           <td><select data-level="${a.id}"><option value="read" ${a.level === 'read' ? 'selected' : ''}>Read only</option><option value="act" ${a.level === 'act' ? 'selected' : ''}>Read and act</option></select></td>
@@ -174,6 +199,7 @@ async function agentsCard(card, shown = null) {
           <label class="field" style="margin:0">Access<select id="aglevel"><option value="read">Read only</option><option value="act">Read and act</option></select></label>
           <button class="btn primary" id="agadd">${icon('plus')}Add agent</button></div>`
         : html`<div class="small dim">The site owner has turned AI agents off for your role, so these agents are paused.</div>`}
+      ${d.allowed ? connectGuides() : ''}
     </div>`.s;
   const q = (s) => card.querySelector(s);
   q('#agadd')?.addEventListener('click', async (e) => {

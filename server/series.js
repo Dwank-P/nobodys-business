@@ -103,14 +103,29 @@ function detail(id) {
 // Editing the parent: settings go to every upcoming raid in the series (and future ones).
 // Dates whose time or notes were changed by hand keep their own time and notes.
 // shift_ms moves the time of day; every_days re-spaces the upcoming dates from the first one.
-function update(id, fields, { shiftMs = 0, everyDays = null } = {}, userId = null) {
+function update(id, fields, { shiftMs = 0, everyDays = null, resetCustom = false } = {}, userId = null) {
   const s = get('SELECT * FROM raid_series WHERE id = ?', id);
   if (!s) return null;
   const t = { ...JSON.parse(s.template) };
   for (const k of FIELDS) if (k in fields) t[k] = fields[k];
   const every = everyDays ? Math.min(Math.max(Math.round(everyDays), 1), 90) : s.every_days;
   const now = new Date().toISOString();
+  const { local } = require('./tz');
+  const before = all('SELECT id, starts_at FROM raids WHERE series_id = ? AND starts_at > ? ORDER BY starts_at', id, now);
+  let reset = 0;
   tx(() => {
+    // hand-edited dates back in line: same time of day as the first date, on the nearest date in the series' rhythm
+    if (resetCustom) {
+      const up = all('SELECT * FROM raids WHERE series_id = ? AND starts_at > ? ORDER BY starts_at', id, now);
+      const anchor = up.find((r) => !r.series_custom) || up[0];
+      for (const r of up) {
+        if (!r.series_custom) continue;
+        const a = new Date(anchor.starts_at).getTime();
+        const k = Math.round((new Date(r.starts_at).getTime() - a) / (s.every_days * 864e5));
+        run('UPDATE raids SET series_custom = 0, starts_at = ?, description = ? WHERE id = ?', new Date(a + k * s.every_days * 864e5).toISOString(), t.description ?? null, r.id);
+        reset++;
+      }
+    }
     const upcoming = all('SELECT * FROM raids WHERE series_id = ? AND starts_at > ? ORDER BY starts_at', id, now);
     let base = null; let last = null; let n = 0;
     upcoming.forEach((r) => {
@@ -134,7 +149,16 @@ function update(id, fields, { shiftMs = 0, everyDays = null } = {}, userId = nul
     if (every !== s.every_days || last != null) next = last != null ? last + every * 864e5 : next;
     run('UPDATE raid_series SET template = ?, every_days = ?, next_start = ? WHERE id = ?', JSON.stringify(t), every, new Date(next).toISOString(), id);
   });
-  audit(userId, 'raid.series_update', t.title);
+  // the activity log says what moved: "first date Wed 23 Dec, 8:00 pm AEDT → Wed 23 Dec, 7:30 pm AEDT"
+  const after = all('SELECT id, starts_at, series_custom FROM raids WHERE series_id = ? AND starts_at > ? ORDER BY starts_at', id, now);
+  const notes = [];
+  const b0 = before[0]; const a0 = b0 && after.find((r) => r.id === b0.id);
+  if (b0 && a0 && a0.starts_at !== b0.starts_at) notes.push(`first date ${local(b0.starts_at)} → ${local(a0.starts_at)}`);
+  if (every !== s.every_days) notes.push(`every ${s.every_days} → ${every} days`);
+  if (reset) notes.push(`${reset} hand-edited date${reset === 1 ? '' : 's'} brought back in line`);
+  const kept = after.filter((r) => r.series_custom).map((r) => local(r.starts_at));
+  if (kept.length) notes.push(`kept their own time: ${kept.join(', ')}`);
+  audit(userId, 'raid.series_update', `${t.title}${notes.length ? `: ${notes.join('; ')}` : ''}`);
   return detail(id);
 }
 

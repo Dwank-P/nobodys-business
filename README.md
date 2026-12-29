@@ -117,14 +117,20 @@ The owner lands on **Setup guide** until everything is done (or they hide it). I
 - The bell in the top bar shows every request waiting on you (to craft, or to confirm you received it), with the same buttons. **Crafting → Requests** lists all of them. A press on the site or in Discord updates both. **Crafting → Stats** shows completed crafts per crafter, people helped, average time, most-requested recipes and requesters, for 7, 30 or 90 days or all time, with a CSV export (useful for DKP).
 
 ## AI agents (optional, off by default)
-Members can connect an AI assistant such as Claude to the site (an MCP connector) from **Profile → AI agents**.
+Members can connect an AI assistant such as Claude or ChatGPT to the site (an MCP connector) from **Profile → AI agents**,
+which has step-by-step instructions for both. The connector has no OAuth: the link itself is the key, so in ChatGPT set
+Authentication to *No authentication*.
 The owner chooses which roles may do this in **Admin → Settings → AI agents** (off by default) and can stop any agent.
-An agent never has more access than its member. *Read only* agents can look at raids, members, crafting and the
-armory (admins' agents also see site status and logs). *Read and act* agents can also do what their member could:
-sign up and withdraw, and for raid leaders schedule and change raids, auto-fill rosters and post to Discord, all
-through the site's normal permission checks. Agent changes appear in the activity log as the member, marked
-"via AI agent <name>". Each agent gets its own private `https://<site>/mcp/<secret>` link, shown once; removing the
-agent stops the link. Installs that leave agents off answer "not found" at `/mcp/...`.
+An agent never has more access than its member. *Read only* agents can look at raids, members, soft reserves, loot,
+DKP, attendance, boss notes, crafting and the armory (raid leaders' agents also see gear scores and readiness; admins'
+see site status and logs). *Read and act* agents can also do what their member could: sign up and withdraw, set soft
+reserves, and for raid leaders schedule and change raids and repeating raids, lock soft reserves, auto-fill rosters and
+post to Discord, all through the site's normal permission checks. Agent changes appear in the activity log as the
+member, marked "via AI agent <name>". Each agent gets its own private `https://<site>/mcp/<secret>` link, shown once;
+removing the agent stops the link. Installs that leave agents off answer "not found" at `/mcp/...`.
+
+Agents get a guide to the site when they connect ([`server/agent-guide.md`](server/agent-guide.md), also the
+`site_guide` tool), and every time comes with the guild's local time (set the **Guild time zone** in Admin → Settings).
 
 ### Raid night and gear sims
 Each raid has a **Raid night** tab: its bosses in order, each with the officer notes, your own notes, the strategy board
