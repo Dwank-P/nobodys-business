@@ -1161,6 +1161,10 @@ function raidChanges(before, after, nowHandEdited = false) {
   }
   if (after.instance_id !== undefined && (after.instance_id || null) !== (before.instance_id || null)) out.push('instance changed');
   if (after.description !== undefined && (after.description || null) !== (before.description || null)) out.push('notes changed');
+  if (after.discord_channel_id !== undefined && (after.discord_channel_id || null) !== (before.discord_channel_id || null)) {
+    const nm = (id) => (id ? `#${get('SELECT name FROM discord_channels WHERE id = ?', id)?.name || id}` : 'default');
+    out.push(`Discord channel ${nm(before.discord_channel_id)} → ${nm(after.discord_channel_id)}`);
+  }
   if (nowHandEdited) out.push('this date now keeps its own time when the series is edited');
   return out.length ? `: ${out.join('; ')}` : '';
 }

@@ -63,4 +63,6 @@ Each boss has a page with leader notes (some private to raid leaders), each memb
 
 ## Discord
 
+Each raid's signup post goes in a Discord channel: the raid's own, else its instance's default, else the guild default. Raid leaders' agents can pick it by name with `discord_channel` on `create_raid`, `update_raid` or `update_series` (`discord_signup_channels` lists the channels the bot can post in; "default" goes back to the default). `post_signups` posts it again now.
+
 The bot posts raid signups, rosters and reminders (raid start, soft reserves, readiness), welcomes new members and can rename them to their main. If a DM fails, it opens a private thread instead.

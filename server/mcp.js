@@ -300,23 +300,42 @@ function buildServer(ctx) {
         duration_min: z.number().int().optional(), size: z.number().int().optional(),
         target_tanks: z.number().int().optional(), target_healers: z.number().int().optional(), target_dps: z.number().int().optional(),
         description: z.string().max(2000).optional(),
+        discord_channel: z.string().max(100).optional().describe('Discord channel for the signup post, by name (see discord_signup_channels); "default" for the instance or guild default'),
         loot_mode: z.enum(['roll', 'softres', 'dkp', 'council']).optional().describe('Loot rule; leave out for the guild default'),
         sr_count: z.number().int().min(1).max(10).optional().describe('Soft reserves each, when loot_mode is softres'),
       };
+      // a Discord channel by name (or id) → its id; '' for the default. Only channels the bot can post in.
+      const chanId = async (name) => {
+        if (name === undefined) return undefined;
+        const n = String(name).trim().replace(/^#/, '').toLowerCase();
+        if (!n || n === 'default') return '';
+        const list = await api('GET', '/discord/channels');
+        const c = list.find((x) => x.id === n) || list.find((x) => x.name.toLowerCase() === n) || list.find((x) => x.name.toLowerCase().includes(n));
+        if (!c) throw new Error(`No Discord channel like "${name}". discord_signup_channels lists them.`);
+        if (!c.can_post) throw new Error(`The bot can't post in #${c.name}. Pick another channel or fix the bot's permissions there.`);
+        return c.id;
+      };
+      tool('discord_signup_channels', { title: 'Discord channels for raids', description: 'Discord channels a raid\'s signup post can go in (name, category, whether the bot can post there), and the guild default.', inputSchema: {}, annotations: RO }, async () => {
+        const list = await api('GET', '/discord/channels');
+        const def = getSettings().discord_channel_id;
+        return text({ guild_default: list.find((c) => c.id === def)?.name || null, channels: list.map((c) => ({ name: c.name, category: c.category || null, bot_can_post: c.can_post })) });
+      });
       const instId = (name) => { if (!name) return undefined; const i = instances().find((x) => x.name.toLowerCase().includes(String(name).toLowerCase())); if (!i) throw new Error(`No raid instance like "${name}".`); return i.id; };
       tool('create_raid', { title: 'Schedule a raid', description: 'Schedules a raid (optionally repeating) and can post its signups to Discord.',
         inputSchema: { ...raidShape, post_to_discord: z.boolean().default(true), post_before_hours: z.number().int().min(0).max(1440).optional().describe('Post the signups this many hours before the start (leave out for straight away)'),
           repeat_every_days: z.number().int().min(1).max(90).optional().describe('Make it repeat every N days'), repeat_count: z.number().int().min(2).max(52).optional().describe('Stop after this many raids (leave out to keep going)') } },
       async (a) => {
         const body = { ...a, instance_id: instId(a.instance), starts_at: new Date(a.starts_at).toISOString() };
+        const ch = await chanId(a.discord_channel); delete body.discord_channel; if (ch !== undefined) body.discord_channel_id = ch;
         if (a.repeat_every_days) Object.assign(body, { repeat: true, repeat_end: a.repeat_count ? 'count' : 'ongoing' });
         const r = await api('POST', '/raids', body);
         return text({ ok: true, raid_ids: r.ids, first: { id: r.raid.id, title: r.raid.title, starts_at: r.raid.starts_at } });
       });
       tool('update_raid', { title: 'Change a raid', description: 'Changes ONE raid\'s details or status (open, locked, completed, cancelled). Only fields given change. Warning: for a date in a repeating raid, changing its time or notes marks it hand-edited, so later series edits leave its time alone. To change every week, use update_series instead.',
         inputSchema: { raid_id: z.number().int(), ...Object.fromEntries(Object.entries(raidShape).map(([k, v]) => [k, v.optional()])), status: z.enum(['open', 'locked', 'completed', 'cancelled']).optional() } },
-      async ({ raid_id, instance, starts_at, ...rest }) => {
-        const body = { ...rest, ...(instance ? { instance_id: instId(instance) } : {}), ...(starts_at ? { starts_at: new Date(starts_at).toISOString() } : {}) };
+      async ({ raid_id, instance, starts_at, discord_channel, ...rest }) => {
+        const ch = await chanId(discord_channel);
+        const body = { ...rest, ...(instance ? { instance_id: instId(instance) } : {}), ...(starts_at ? { starts_at: new Date(starts_at).toISOString() } : {}), ...(ch !== undefined ? { discord_channel_id: ch } : {}) };
         const r = await api('PATCH', `/raids/${raid_id}`, body);
         return text({ ok: true, id: r.id, title: r.title, ...at(r.starts_at), status: r.status, ...(r.series_id && r.series_custom ? { note: 'This date is now hand-edited: series edits will leave its time and notes alone.' } : {}) });
       });
@@ -325,7 +344,9 @@ function buildServer(ctx) {
           weekday: z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']).optional().describe('Move every date to this weekday (local). Moves to the nearest one, at most 3 days'),
           every_days: z.number().int().min(1).max(90).optional(), reset_hand_edited: z.boolean().default(false),
           ...Object.fromEntries(Object.entries(raidShape).filter(([k]) => k !== 'starts_at').map(([k, v]) => [k, v.optional()])) } },
-      async ({ raid_id, time, weekday, every_days, reset_hand_edited, instance, ...rest }) => {
+      async ({ raid_id, time, weekday, every_days, reset_hand_edited, instance, discord_channel, ...rest }) => {
+        const ch = await chanId(discord_channel);
+        if (ch !== undefined) rest.discord_channel_id = ch;
         const r = await api('GET', `/raids/${raid_id}`);
         if (!r.series_id) return fail('That raid does not repeat. Use update_raid.');
         const d = await api('GET', `/raid-series/${r.series_id}`);
