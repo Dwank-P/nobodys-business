@@ -245,11 +245,30 @@ router.post('/signup', (req, res) => {
   if (u.role === 'pug' && !require('./pugs').inRaid(u.id, int(req.body.raid_id))) throw new HttpError(403, 'Pugs are added to raids by a raid leader. Ask one to add you.');
   const raid = svc.signUp({
     raidId: int(req.body.raid_id), user: u, characterId: int(req.body.character_id), specId: int(req.body.spec_id),
+    flexSpecId: req.body.flex_spec_id === undefined ? undefined : int(req.body.flex_spec_id) || null,
     status: req.body.status || 'signed', note: req.body.note || null, source: 'discord',
   });
   const mine = raid.signups.find((s) => s.user_id === u.id);
   const offer = mine && mine.status !== 'absent' ? require('./notify').offerFor(u, raid) : null;
-  res.json({ ok: true, character: mine ? mine.full_name : null, spec: mine?.spec_name, status: mine?.status, raid_title: raid.title, notify_offer: offer });
+  res.json({ ok: true, character: mine ? mine.full_name : null, character_id: mine?.character_id, spec: mine?.main_spec_name, status: mine?.status, raid_title: raid.title, notify_offer: offer,
+    flex_spec: mine?.flex_spec_name || null, flex_options: mine && mine.status !== 'absent' ? flexOptions(mine) : [] });
+});
+// a signup's other specs that play a different role, for "can you also play…?"
+function flexOptions(s) {
+  const c = get('SELECT class_id FROM characters WHERE id = ?', s.character_id);
+  if (!c?.class_id) return [];
+  const dps = (r) => (r === 'melee' || r === 'ranged' ? 'dps' : r);
+  return all('SELECT id, name, role FROM specs WHERE class_id = ? ORDER BY name', c.class_id).filter((x) => x.id !== s.spec_id && dps(x.role) !== dps(s.main_role));
+}
+// set (or clear) the flex spec on my signup
+router.post('/signup/flex', (req, res) => {
+  const u = svc.userForDiscord(String(req.body.discord_id), req.body.discord_name);
+  if (!u) throw new HttpError(400, 'Sign up first.');
+  const s = get("SELECT * FROM signups WHERE raid_id = ? AND user_id = ? AND status != 'absent'", int(req.body.raid_id), u.id);
+  if (!s) throw new HttpError(404, "You're not signed up for that raid.");
+  const raid = svc.signUp({ raidId: s.raid_id, user: u, characterId: s.character_id, specId: s.spec_id, flexSpecId: int(req.body.flex_spec_id) || null, status: s.status, source: 'discord' });
+  const mine = raid.signups.find((x) => x.id === s.id);
+  res.json({ ok: true, character: mine?.full_name, spec: mine?.main_spec_name, flex_spec: mine?.flex_spec_name || null, raid_title: raid.title });
 });
 
 // soft reserves from Discord: what's on offer and what I've reserved; then saving my picks

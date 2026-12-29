@@ -9,6 +9,7 @@ This site runs raids for a WoW: Forever guild: signups, rosters, loot rules, sof
 - **Times.** Tools give `starts_at` in UTC (ISO 8601) and `local` in the guild's time zone, with the weekday. Talk to people in local time. When you change a time, send ISO 8601 with the offset (for example `2026-12-24T19:30:00+11:00`), and read the `local` value back to check the day and hour.
 - **Privacy.** Sim upgrades are private to each member. Gear scores, officer notes and other people's attendance are for raid leaders and up. Don't repeat them to anyone who couldn't see them on the site.
 - **Errors** say what went wrong in plain words. Fix the input and try again, or tell your member. Never work around a permission refusal.
+- **When you get stuck,** call `report_issue`: you couldn't do what was asked, a tool or feature is missing, something looks wrong, or you didn't know the proper way. Say what your member asked and what stopped you. The admins read these, answer them, and shared answers appear at the end of this guide. Tool errors are logged automatically too.
 - **Read the guide again** (`site_guide`) when a tool or word is new to you. It's updated with every major feature.
 
 ## Roles
@@ -20,6 +21,7 @@ From lowest to highest: **pending** (signed up, not approved yet: only their own
 - A raid has a title, instance (Barrow Deeps 10, Hyjal Summit 20, Onyxia's Lair 40, or custom), start, duration, size and a target number of tanks, healers and DPS.
 - **Status:** `open` (taking signups), `locked` (no new signups), `completed`, `cancelled`.
 - **Signup status:** `signed`, `tentative`, `late`, `absent`. A signup picks a character and optionally a spec.
+- **Flex specs:** a signup can offer a flex spec, another spec of their class with a different role (for example a Holy paladin who can also play Retribution). Raid leaders decide who plays their flex (`play_flex`); the roster and the role totals then count them in that role. Auto-fill uses flex players only for a role still short after everyone's main spec.
 - **Roster:** a raid leader places signups in the roster (`roster`, with a group number), on the `bench`, or leaves them `pending`. `autofill_roster` builds groups from the composition targets and replaces placements made by hand.
 - **Teams:** a raid can run more than one team (for example two 10-player teams on the same night). Teams can have names; `get_raid` shows them.
 - **Raid leader marks:** a signup can be marked as raid leader, master looter and so on (`lead`).

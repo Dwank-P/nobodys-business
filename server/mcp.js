@@ -42,13 +42,20 @@ function buildServer(ctx) {
     instructions: `WoW: Forever guild raid site "${getSettings().guild_name}". You are the AI agent "${agent.name}" of ${user.display_name} (site role: ${user.role}), `
       + (acts ? 'allowed to read and to make the changes they could make. Confirm with them before changing anything.' : 'with read-only access.')
       + ` The guild's time zone is ${tz.zone()}; it is now ${tz.local(new Date().toISOString())}. Tools give times as starts_at (UTC) and local; talk in local time.`
-      + ' Start with whoami. The full guide follows (also available from the site_guide tool).\n\n' + GUIDE,
+      + ' Start with whoami. If you can\'t do what your member asks, or don\'t know the proper way, call report_issue so the admins can answer or fix it.'
+      + ' The full guide follows (also available from the site_guide tool).\n\n' + GUIDE + require('./agentfeedback').qa(),
   });
   const api = (method, path, body) => agents.callApi(ctx, method, path, body);
   const tool = (name, def, fn) => server.registerTool(name, def, async (args) => {
     // look-ups are logged here; changes are logged by the site itself, marked with the agent
     if (def.annotations?.readOnlyHint) audit(user.id, `ai.${name}`, `${JSON.stringify(args || {}).slice(0, 200)} · via AI agent “${agent.name}”`);
-    try { return await fn(args || {}); } catch (e) { return fail(e.message); }
+    // failures are logged for the admins (Guild admin → AI feedback), except the expected ones (see agentfeedback.js)
+    const fb = require('./agentfeedback');
+    try {
+      const out = await fn(args || {});
+      if (out?.isError) fb.toolError(ctx, name, args, out.content?.[0]?.text || 'error');
+      return out;
+    } catch (e) { fb.toolError(ctx, name, args, e.message); return fail(e.message); }
   });
   const RO = { readOnlyHint: true };
 
@@ -60,7 +67,15 @@ function buildServer(ctx) {
   });
   const at = (iso) => (iso ? { starts_at: iso, local: tz.local(iso) } : { starts_at: null, local: null });
   tool('site_guide', { title: 'Site guide', description: 'How the site works for agents: roles, raids, repeating raids, loot rules, soft reserves, DKP, attendance, gear scores, crafting. Read it when anything is unclear.', inputSchema: {}, annotations: RO }, async () =>
-    text(`Guild time zone: ${tz.zone()} (now ${tz.local(new Date().toISOString())}).\n\n${GUIDE}`));
+    text(`Guild time zone: ${tz.zone()} (now ${tz.local(new Date().toISOString())}).\n\n${GUIDE}${require('./agentfeedback').qa()}`));
+  tool('report_issue', { title: 'Report a problem', description: 'Tell the site admins when you could not do what your member asked: a missing tool or feature, a refusal you think is wrong, something that looks like a bug, or when you did not know the proper way. Check site_guide first (it has the admins\' answers to earlier questions). Admins see it in Guild admin → AI feedback, and their answers are added to the guide for every agent. This changes nothing else, so no need to ask first.',
+    inputSchema: { kind: z.enum(['couldnt', 'question', 'missing', 'bug']).describe("couldnt = couldn't do it, question = didn't know how, missing = a feature or tool that doesn't exist, bug = looks wrong"),
+      request: z.string().max(600).describe('What your member asked for, in a sentence (no private details)'), problem: z.string().max(1000).describe('What stopped you, or what you need to know'),
+      tried: z.string().max(600).optional().describe('Tools you tried and what they said'), tool: z.string().max(60).optional() } },
+  async ({ kind, request, problem, tried, tool: tl }) => {
+    const id = require('./agentfeedback').report({ agentId: agent.id, userId: user.id, kind, request, problem, tried, tool: tl });
+    return text({ ok: true, id, note: 'Logged for the admins. Tell your member it has been reported, and what they can do in the meantime if you know.' });
+  });
   tool('list_raids', { title: 'List raids', description: 'Raids with time (UTC and local), instance, size, status, whether it repeats (and whether this date was hand-edited), signup and roster counts, and your own signup.', inputSchema: { when: z.enum(['upcoming', 'past', 'all']).default('upcoming') }, annotations: RO }, async ({ when }) => {
     const raids = await api('GET', `/raids?when=${when}`);
     return text(raids.map((r) => ({ id: r.id, title: r.title, ...at(r.starts_at), instance: r.instance_name, size: r.size, teams: r.team_count || 1, status: r.status,
@@ -74,7 +89,8 @@ function buildServer(ctx) {
       series: r.series ? { id: r.series.id, every_days: r.series.every_days, still_repeating: r.series.active, hand_edited: !!r.series_custom } : null,
       loot: { rule: L.label || null, soft_reserves_each: L.sr_count ?? null, soft_reserves_open: L.sr_open ?? null, soft_reserves_locked: L.sr_locked ?? null },
       targets: { tanks: r.target_tanks, healers: r.target_healers, dps: r.target_dps }, description: r.description, can_manage: r.can_manage,
-      signups: r.signups.map((x) => ({ character: x.full_name, class: x.class_name, spec: x.spec_name, role: x.role, status: x.status, roster: x.roster_state, group: x.group_no, lead: x.lead_role || null, player: x.player_name, note: x.note || null })) });
+      signups: r.signups.map((x) => ({ character: x.full_name, class: x.class_name, spec: x.spec_name, role: x.role,
+        ...(x.flex_spec_name ? { main_spec: x.main_spec_name, flex_spec: x.flex_spec_name, flex_role: x.flex_role, playing_flex: x.playing_flex } : {}), status: x.status, roster: x.roster_state, group: x.group_no, lead: x.lead_role || null, player: x.player_name, note: x.note || null })) });
   });
   tool('list_members', { title: 'Members', description: 'Site members with their role, title and characters.', inputSchema: {}, annotations: RO }, async () => {
     const users = await api('GET', '/users');
@@ -222,6 +238,8 @@ function buildServer(ctx) {
       const list = q ? logLines.filter((l) => l.toLowerCase().includes(q)) : logLines;
       return text(list.slice(-lines).join('\n') || '(nothing logged yet)');
     });
+    tool('agent_feedback', { title: 'AI agent feedback', description: "What AI agents couldn't do or didn't know how to do (reported by agents, plus tool errors), with the admins' answers and status. For working out what to fix or build next.", inputSchema: { status: z.enum(['open', 'answered', 'planned', 'done', 'wont']).optional(), limit: z.number().int().min(1).max(200).default(60) }, annotations: RO }, async ({ status, limit }) =>
+      text(require('./agentfeedback').list({ status, limit }).map((f) => ({ id: f.id, kind: f.kind_label, status: f.status, times: f.count, first: f.created_at, last: f.last_at, member: f.member, agent: f.agent_name, tool: f.tool, request: f.request, problem: f.problem, tried: f.tried, answer: f.answer, shared_with_agents: f.share }))));
     tool('activity_log', { title: 'Activity log', description: 'Recent actions on the site, newest first.', inputSchema: { limit: z.number().int().min(1).max(300).default(60) }, annotations: RO }, async ({ limit }) =>
       text(all('SELECT a.created_at, u.display_name AS who, a.action, a.details FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT ?', limit)));
   }
@@ -243,11 +261,14 @@ function buildServer(ctx) {
       return sp.id;
     };
     tool('sign_up', { title: 'Sign up to a raid', description: `Signs one of ${user.display_name}'s characters up to a raid (or changes their signup).`,
-      inputSchema: { raid_id: z.number().int(), character: z.string().optional().describe('Character name; can be left out if they only have one'), status: z.enum(['signed', 'tentative', 'late', 'absent']).default('signed'), spec: z.string().optional(), note: z.string().max(200).optional() } },
-    async ({ raid_id, character, status, spec, note }) => {
+      inputSchema: { raid_id: z.number().int(), character: z.string().optional().describe('Character name; can be left out if they only have one'), status: z.enum(['signed', 'tentative', 'late', 'absent']).default('signed'), spec: z.string().optional(),
+        flex_spec: z.string().optional().describe('Another spec of their class they could also play if a role is short; "none" to clear'), note: z.string().max(200).optional() } },
+    async ({ raid_id, character, status, spec, flex_spec, note }) => {
       const c = await findChar(character);
-      const r = await api('POST', `/raids/${raid_id}/signup`, { character_id: c.id, spec_id: specId(c, spec), status, note });
-      return text({ ok: true, raid: r.title || raid_id, character: c.full_name, status });
+      const flex = flex_spec === undefined ? undefined : /^none$/i.test(flex_spec) ? null : specId(c, flex_spec);
+      const r = await api('POST', `/raids/${raid_id}/signup`, { character_id: c.id, spec_id: specId(c, spec), status, note, ...(flex !== undefined ? { flex_spec_id: flex } : {}) });
+      const mine = (r.signups || []).find((x) => x.character_id === c.id);
+      return text({ ok: true, raid: r.title || raid_id, character: c.full_name, status, spec: mine?.main_spec_name || null, flex_spec: mine?.flex_spec_name || null });
     });
     tool('request_craft', { title: 'Request a craft', description: 'Asks a crafter for a recipe: the Discord bot opens a private thread with them. Use crafting_search for the recipe id and crafter name.', inputSchema: { recipe_id: z.number().int(), crafter: z.string().describe('Crafter character, "First Surname"'), note: z.string().max(300).optional() } },
     async ({ recipe_id, crafter, note }) => text(await api('POST', '/tradeskills/request', { recipe_id, crafter, note })));
@@ -325,7 +346,18 @@ function buildServer(ctx) {
         const out = await api('PATCH', `/raid-series/${r.series_id}`, body);
         return text({ ok: true, every_days: out.every_days, upcoming: out.raids.filter((x) => x.starts_at > now).map((x) => ({ id: x.id, ...at(x.starts_at), hand_edited: !!x.series_custom })) });
       });
-      tool('autofill_roster', { title: 'Auto-fill the roster', description: 'Builds the raid\'s groups from the signups using its composition targets (replaces manual placements).', inputSchema: { raid_id: z.number().int() } }, async ({ raid_id }) => {
+      tool('play_flex', { title: 'Main or flex spec', description: 'For a raid you manage: whether a signed-up player plays their main spec or the flex spec they offered. It changes their role in the roster and the role totals.',
+        inputSchema: { raid_id: z.number().int(), character: z.string(), flex: z.boolean().describe('true = their flex spec, false = their main spec') } },
+      async ({ raid_id, character, flex }) => {
+        const r = await api('GET', `/raids/${raid_id}`);
+        const n = character.toLowerCase();
+        const sgn = r.signups.find((x) => x.full_name.toLowerCase() === n) || r.signups.find((x) => x.name.toLowerCase() === n);
+        if (!sgn) return fail(`"${character}" isn't signed up for that raid.`);
+        const out = await api('PATCH', `/signups/${sgn.id}`, { play_flex: flex });
+        const x = out.signups.find((y) => y.id === sgn.id);
+        return text({ ok: true, character: x.full_name, plays: x.spec_name, role: x.role, playing_flex: x.playing_flex });
+      });
+      tool('autofill_roster', { title: 'Auto-fill the roster', description: 'Builds the raid\'s groups from the signups using its composition targets (replaces manual placements). Players\' flex specs are used only for a role still short after main specs.', inputSchema: { raid_id: z.number().int() } }, async ({ raid_id }) => {
         const r = await api('POST', `/raids/${raid_id}/autofill`, {});
         return text({ ok: true, rostered: r.signups.filter((x) => x.roster_state === 'roster').length, bench: r.signups.filter((x) => x.roster_state === 'bench').length });
       });

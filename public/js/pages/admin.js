@@ -10,7 +10,7 @@ export async function adminPage(view, section = 'settings') {
     render(view, html`<div class="card empty">${icon('lock')}<h3>Admins only</h3><p>Ask the site owner or an admin for access.</p></div>`);
     return;
   }
-  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['data', 'Game data'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log'], ...(state.me.role === 'owner' ? [['backups', 'Backups']] : [])].map(([k, l]) =>
+  const tabs = html`<div class="tabs">${[['settings', 'Settings'], ['discord', 'Discord'], ['data', 'Game data'], ['specs', 'Classes & specs'], ['instances', 'Raid instances'], ['activity', 'Activity log'], ['aifeedback', `AI feedback${state.meta.settings.agent_feedback_open ? ` (${state.meta.settings.agent_feedback_open})` : ''}`], ...(state.me.role === 'owner' ? [['backups', 'Backups']] : [])].map(([k, l]) =>
     html`<a href="/admin${k === 'settings' ? '' : `/${k}`}" data-link class="${section === k ? 'on' : ''}">${l}</a>`)}</div>`;
   const head = html`<div class="page-head"><div><h1>Guild admin</h1><div class="sub">Configure the site, classes, specs and Discord.</div></div>${state.me.role === 'owner' ? html`<div class="actions"><a class="btn sm" href="/setup" data-link>${icon('bolt')}Setup guide</a></div>` : ''}</div>${tabs}`;
   if (section === 'discord') return discordSection(view, head);
@@ -18,6 +18,7 @@ export async function adminPage(view, section = 'settings') {
   if (section === 'specs') return specsSection(view, head);
   if (section === 'instances') return instancesSection(view, head, await loadChannels(true));
   if (section === 'backups') return backupsSection(view, head);
+  if (section === 'aifeedback') return feedbackSection(view, head);
   if (section === 'activity') {
     const a = await api('/activity?limit=150');
     render(view, html`${head}<div class="card card-b stack" style="gap:12px">${a.map(activityRow)}</div>`);
@@ -806,4 +807,46 @@ async function backupsSection(view, head) {
     if (!r.ok) { toast(j.error || 'Restore failed', 'err'); e.target.value = ''; return; }
     waitForRestart();
   };
+}
+
+// ---------- AI agent feedback: what agents couldn't do; answers go into every agent's guide ----------
+async function feedbackSection(view, head, filter = 'open') {
+  let d;
+  try { d = await api(`/admin/agent-feedback${filter ? `?status=${filter}` : ''}`); } catch (e) { render(view, html`${head}<div class="card card-b">${e.message}</div>`); return; }
+  const LABEL = { open: 'Open', answered: 'Answered', planned: 'Planned', done: 'Done', wont: "Won't do" };
+  render(view, html`${head}
+    <div class="card card-b stack" style="gap:6px">
+      <div class="small muted">When an AI agent can't do what its member asked, or doesn't know the proper way, it reports it here (tool errors are logged too).
+        Answer it and leave <b>Share with agents</b> ticked: the answer is added to the guide every agent reads, so the next one knows. Mark it <b>Planned</b> or <b>Done</b> as features come.</div>
+      <div class="row wrap" style="gap:6px">${[['open', 'Open'], ['answered', 'Answered'], ['planned', 'Planned'], ['done', 'Done'], ['wont', "Won't do"], ['', 'All']].map(([k, l]) => html`<button class="btn sm ${filter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`)}</div>
+    </div>
+    <div class="stack" style="gap:10px;margin-top:12px">
+      ${d.items.length ? d.items.map((f) => html`<div class="card card-b stack" style="gap:8px" data-fb="${f.id}">
+        <div class="row wrap" style="gap:8px"><span class="badge ${f.kind === 'error' ? 'red' : f.kind === 'question' ? 'blue' : 'amber'}">${f.kind_label}</span>
+          ${f.tool ? html`<code class="small">${f.tool}</code>` : ''}<span class="small dim">${f.member || 'someone'}${f.agent_name ? ` · ${f.agent_name}` : ''} · ${relTime(f.last_at)}${f.count > 1 ? ` · ${f.count} times` : ''}</span>
+          <span class="badge right">${LABEL[f.status] || f.status}</span></div>
+        ${f.request ? html`<div><span class="small muted">Asked:</span> ${f.request}</div>` : ''}
+        <div><span class="small muted">Problem:</span> ${f.problem}</div>
+        ${f.tried ? html`<div class="small dim">Tried: ${f.tried}</div>` : ''}
+        <textarea rows="2" data-answer placeholder="Answer for agents: the proper way to do it, or what to tell the member">${f.answer || ''}</textarea>
+        <div class="row wrap" style="gap:8px"><label class="check small" style="margin:0"><input type="checkbox" data-share ${f.share ? 'checked' : ''} /> Share with agents</label>
+          <select data-status>${d.statuses.map((s) => html`<option value="${s}" ${s === f.status ? 'selected' : ''}>${LABEL[s] || s}</option>`)}</select>
+          <span style="flex:1"></span><button class="btn sm ghost danger" data-del>${icon('trash')}</button><button class="btn sm primary" data-save>Save</button></div>
+      </div>`) : html`<div class="card card-b muted">Nothing ${filter ? (LABEL[filter] || '').toLowerCase() : ''} here.</div>`}
+    </div>`);
+  view.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => feedbackSection(view, head, b.dataset.filter));
+  view.querySelectorAll('[data-fb]').forEach((card) => {
+    const id = card.dataset.fb;
+    card.querySelector('[data-save]').onclick = async (e) => {
+      busy(e.currentTarget);
+      try {
+        await api(`/admin/agent-feedback/${id}`, { method: 'PATCH', body: { answer: card.querySelector('[data-answer]').value, share: card.querySelector('[data-share]').checked, status: card.querySelector('[data-status]').value } });
+        toast('Saved'); await loadMeta(); rerenderShell?.(); feedbackSection(view, head, filter);
+      } catch (err) { toast(err.message, 'err'); busy(e.currentTarget, false); }
+    };
+    card.querySelector('[data-del]').onclick = async () => {
+      if (!(await confirmDialog('Delete this report?', 'It disappears from the list, and its answer from the agents\' guide.', { ok: 'Delete' }))) return;
+      try { await api(`/admin/agent-feedback/${id}`, { method: 'DELETE' }); await loadMeta(); feedbackSection(view, head, filter); } catch (err) { toast(err.message, 'err'); }
+    };
+  });
 }

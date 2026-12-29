@@ -220,7 +220,7 @@ router.get('/meta', (req, res) => {
     me: publicUser(req.user),
     classes,
     instances: all('SELECT * FROM instances ORDER BY sort, name'),
-    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, timezone: require('./tz').zone(), registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
+    settings: { craft_channel_id: s.craft_channel_id || null, recipe_channel_id: s.recipe_channel_id || null, setup_open: req.user?.role === 'owner' && s.setup_dismissed !== '1' && !setupSteps(req).complete, post_before_hours: s.post_before_hours === '' || s.post_before_hours == null ? null : Number(s.post_before_hours), guild_name: s.guild_name, site_tagline: s.site_tagline ?? 'WoW Forever raids', ...require('./live').logoUrls(), region: s.region, timezone: require('./tz').zone(), agent_feedback_open: hasRole(req.user, 'admin') ? require('./agentfeedback').openCount() : undefined, registration: s.registration, discord_channel_id: hasRole(req.user, 'admin') ? s.discord_channel_id : undefined,
       ...(hasRole(req.user, 'admin') ? { welcome_enabled: s.welcome_enabled, welcome_message: s.welcome_message, welcome_ask_main: s.welcome_ask_main, welcome_rename: s.welcome_rename, welcome_channel_id: s.welcome_channel_id, welcome_only_new: s.welcome_only_new } : {}),
       raid_notify_enabled: s.raid_notify_enabled, attendance_late_min: s.attendance_late_min, attendance_left_min: s.attendance_left_min, attendance_weeks: s.attendance_weeks, readiness: require('./readiness').config(), remind_default_min: require('./reminders').defaultMinutes(), sr_remind_default_min: require('./reminders').srDefaultMinutes(), loot_default: require('./loot').defaults().mode, sr_default: require('./loot').defaults().sr_count,
       ...(hasRole(req.user, 'admin') ? { sims_view_role: s.sims_view_role || 'raid_leader', sims_approved: JSON.parse(s.sims_approved || '[]'), loot_council: JSON.parse(s.loot_council || '[]') } : {}) },
@@ -286,6 +286,18 @@ router.get('/dashboard', (req, res) => {
   const classMix = all(`SELECT cl.name, cl.color, COUNT(c.id) n FROM classes cl LEFT JOIN characters c ON c.class_id = cl.id GROUP BY cl.id ORDER BY cl.sort`);
   res.json({ upcoming, stats, class_mix: classMix, my_characters: svc.listCharacters({ userId: req.user.id }) });
 });
+
+// ---- AI agent feedback (admins): what agents couldn't do, with answers that go into the agents' guide ----
+router.get('/admin/agent-feedback', requireRole('admin'), (req, res) => {
+  const fb = require('./agentfeedback');
+  res.json({ items: fb.list({ status: req.query.status ? String(req.query.status) : null }), kinds: fb.KINDS, statuses: fb.STATUSES });
+});
+router.patch('/admin/agent-feedback/:id', requireRole('admin'), (req, res) => {
+  const f = require('./agentfeedback').update(int(req.params.id), { status: req.body.status, answer: req.body.answer, share: req.body.share }, req.user.id);
+  audit(req.user.id, 'ai.feedback_update', `#${f.id}: ${f.status}${req.body.answer !== undefined ? ' (answered)' : ''}`);
+  res.json(f);
+});
+router.delete('/admin/agent-feedback/:id', requireRole('admin'), (req, res) => { require('./agentfeedback').remove(int(req.params.id)); res.json({ ok: true }); });
 
 router.get('/activity', (req, res) => {
   const rows = all(`SELECT a.*, u.display_name, r.title AS raid_title FROM audit_log a
@@ -1260,6 +1272,7 @@ router.post('/raids/:id/signup', requireRole('pug'), (req, res) => {
   const raid = loadRaid(req);
   const out = svc.signUp({
     raidId: raid.id, user: req.user, characterId: int(req.body.character_id), specId: int(req.body.spec_id),
+    flexSpecId: req.body.flex_spec_id === undefined ? undefined : int(req.body.flex_spec_id) || null,
     status: req.body.status || 'signed', note: str(req.body.note, 200), source: 'web',
   });
   const status = req.body.status || 'signed';
@@ -1347,7 +1360,18 @@ router.patch('/signups/:id', (req, res) => {
     upd.spec_id = svc.validSpec(int(b.spec_id), char.class_id);
   }
   if (b.note !== undefined) upd.note = str(b.note, 200);
+  if (b.flex_spec_id !== undefined) {
+    const char = get('SELECT * FROM characters WHERE id = ?', s.character_id);
+    const fx = int(b.flex_spec_id) ? svc.validSpec(int(b.flex_spec_id), char.class_id) : null;
+    upd.flex_spec_id = fx && fx !== (upd.spec_id ?? s.spec_id) ? fx : null;
+    if (!upd.flex_spec_id) upd.play_flex = 0;
+  }
   if (manager) {
+    // which spec they play in the roster: their main or their flex
+    if (b.play_flex !== undefined) {
+      if (b.play_flex && !(upd.flex_spec_id ?? s.flex_spec_id)) throw new HttpError(400, "They haven't given a flex spec.");
+      upd.play_flex = b.play_flex ? 1 : 0;
+    }
     if (b.roster_state !== undefined) {
       if (!['pending', 'roster', 'bench'].includes(b.roster_state)) throw new HttpError(400, 'Invalid roster state.');
       upd.roster_state = b.roster_state;

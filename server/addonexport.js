@@ -82,8 +82,8 @@ function prepare(raidId) {
     if (seenItem.has(it.item_id)) continue; seenItem.add(it.item_id);
     const seenChar = new Set();
     for (const s of people) {
-      if (!s.spec_id || seenChar.has(s.character_id)) continue;
-      const rank = ranks.get(`${it.item_id}:${s.spec_id}`);
+      if (!(s.play_spec_id ?? s.spec_id) || seenChar.has(s.character_id)) continue;
+      const rank = ranks.get(`${it.item_id}:${(s.play_spec_id ?? s.spec_id)}`);
       if (rank == null) continue;
       seenChar.add(s.character_id);
       pairs.push({ item: itemDb.items.get(it.item_id), item_id: it.item_id, s, rank });
@@ -104,7 +104,7 @@ function prepare(raidId) {
         const base = gearsim.baseFor(s.class_name, s.spec_name);
         if (!base) return { skip: `No simulator for ${s.spec_name} ${s.class_name} (BiS rank only).` };
         const c = get('SELECT ch.*, cl.name AS class_name FROM characters ch LEFT JOIN classes cl ON cl.id = ch.class_id WHERE ch.id = ?', s.character_id);
-        const setup = await gearsim.playerSetup(c, s.spec_id);
+        const setup = await gearsim.playerSetup(c, (s.play_spec_id ?? s.spec_id));
         const before = await gearsim.runSim(gearsim.buildRequest(base, setup, seed));
         return { base, setup, before };
       })());

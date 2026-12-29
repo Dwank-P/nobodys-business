@@ -109,7 +109,7 @@ function raidMessage(r) {
     const n = sr.sr_done?.[s.character_id] || 0;
     return n >= sr.sr_count ? ` ${ic('sr_full', '🟢')}` : n ? ` ${ic('sr_part', '🟡')}` : ` ${ic('sr_none', '🔴')}`;
   };
-  const line = (s) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${srIc(s)}`;
+  const line = (s) => `${statusIc(s.status)} ${specIcon(s)} **${s.full_name}**${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')}` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')}` : ''}${hasSpecIcon(s) ? '' : ` · ${s.spec_name || '?'}`}${s.flex_spec_name ? ` ↔ ${roleIc(s.playing_flex ? s.main_role : s.flex_role)}` : ''}${srIc(s)}`;
   // one inline field per role; custom emojis don't show in field titles, so the role heading sits at the top of the field
   // titled: the role name is the field's title (plain text, as Discord can't show custom emojis there), so the
   // columns sit right under a team header instead of below an empty title line
@@ -257,7 +257,7 @@ function rosterMessage(r) {
   const rostered = r.signups.filter((s) => s.roster_state === 'roster');
   const bench = r.signups.filter((s) => s.roster_state === 'bench');
   const G = Math.ceil(r.size / 5); const T = r.team_count || 1;
-  const line = (s) => `${roleIc(s.role)} ${specIcon(s)} **${s.full_name}**${hasSpecIcon(s) || !s.spec_name ? '' : ` · ${s.spec_name}`}${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')} Raid leader` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')} Assist` : ''}`;
+  const line = (s) => `${roleIc(s.role)} ${specIcon(s)} **${s.full_name}**${hasSpecIcon(s) || !s.spec_name ? '' : ` · ${s.spec_name}`}${s.playing_flex ? ' (flex)' : ''}${s.lead_role === 'leader' ? ` ${ic('lead_leader', '👑')} Raid leader` : s.lead_role === 'assist' ? ` ${ic('lead_assist', '⭐')} Assist` : ''}`;
   // one embed per team (a single team keeps the plain "Final team" title)
   const embeds = [];
   for (let t = 1; t <= T; t++) {
@@ -728,6 +728,7 @@ async function doSignup(i, raidId, status, characterId, specId) {
     const msg = `${statusIc(r.status)} **${r.character}**${r.spec ? ` (${r.spec})` : ''} is **${r.status}** for ${r.raid_title}.`;
     if (i.isStringSelectMenu()) await i.update({ content: msg, components: [] });
     else await i.reply(eph(msg));
+    if (r.flex_options?.length) await i.followUp(flexPrompt(raidId, r)).catch(() => {});
     if (r.notify_offer) await i.followUp(notifyOffer(r.notify_offer)).catch(() => {});
     sync(i.client); // refresh embed promptly
   } catch (e) {
@@ -735,6 +736,23 @@ async function doSignup(i, raidId, status, characterId, specId) {
     if (i.isStringSelectMenu()) await i.update({ content, components: [] });
     else await i.reply(eph(content));
   }
+}
+
+// "Can you also play…?": an optional flex spec (another role) the raid leader can roster them as
+function flexPrompt(raidId, r) {
+  const opts = [{ label: 'No flex: only my main spec', value: '0', default: !r.flex_spec }, ...r.flex_options.slice(0, 24).map((s) => ({
+    label: `Can also play ${s.name}`.slice(0, 100), value: String(s.id), default: r.flex_spec === s.name,
+    emoji: uiEmoji.get(`role_${s.role}`) ? { id: uiEmoji.get(`role_${s.role}`).id, name: uiEmoji.get(`role_${s.role}`).name } : ROLE_EMOJI[s.role] }))];
+  return eph(`Flexible? If you can also play another role, pick it. Raid leaders may put you in as it when a role is short.${r.flex_spec ? ` Now: **${r.flex_spec}**.` : ''}`,
+    { components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`flex:${raidId}`).setPlaceholder('Flex spec (optional)').addOptions(opts))] });
+}
+async function onFlexPick(i) {
+  const raidId = Number(i.customId.split(':')[1]);
+  try {
+    const r = await api('POST', '/signup/flex', { ...who(i), raid_id: raidId, flex_spec_id: Number(i.values[0]) || null });
+    await i.update({ content: r.flex_spec ? `👍 **${r.character}** can also play **${r.flex_spec}** for ${r.raid_title}.` : `👍 **${r.character}** plays only ${r.spec || 'their main spec'} for ${r.raid_title}.`, components: [] });
+    sync(i.client);
+  } catch (e) { await i.update({ content: `⚠️ ${e.message}`, components: [] }); }
 }
 
 // ---------- /help ----------
@@ -1107,6 +1125,7 @@ function createBot(cfg = {}) {
         if (status === 'absent') return doSignup(i, raidId, 'absent');
         return characterPicker(i, raidId, status);
       }
+      if (i.isStringSelectMenu() && i.customId.startsWith('flex:')) return onFlexPick(i);
       if (i.isStringSelectMenu() && i.customId.startsWith('pick:')) {
         const [, raidId, status] = i.customId.split(':');
         const [charId, specId] = i.values[0].split(':');

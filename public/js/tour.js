@@ -12,7 +12,7 @@ import { html, raw, icon, toast, busy } from './ui.js';
 import { navigate, rerenderShell } from './app.js';
 import { classOptions, specOptions, portrait, classColor } from './components.js';
 
-export const TOUR_VERSION = 22;
+export const TOUR_VERSION = 23;
 
 const nav = (href) => `.sidebar .nav a[href="${href}"]`;
 
@@ -69,6 +69,10 @@ const STEPS = [
     body: "Tier drops as a Corrupted token shared by three classes. When soft reserving, pick either the token or your class's piece, not both; either way you're in the roll when the token drops. Update the addon to 0.4.0 or later to import raids: it shows tokens' reservers and upgrades." },
   { v: 21, role: 'admin', target: nav('/members'), title: 'Pug accounts',
     body: "Give people from outside the guild the <b>Pug</b> role (on the Members page, <b>As pug</b> when approving, or from a Discord role in Admin → Discord). Pugs only see the raids their character is in, where they can set their status and soft reserve, plus boss pages and strategy boards. They claim the character a raid leader added for them from My characters." },
+  { v: 23, role: 'admin', target: nav('/admin'), title: 'AI feedback',
+    body: "Guild admin → AI feedback lists what members' AI agents couldn't do or didn't know how to do, plus tool errors. Answer one and tick Share with agents: the answer goes into the guide every agent reads." },
+  { v: 23, target: nav('/raids'), title: 'Flex specs',
+    body: "When you sign up for a raid (here or with the Discord buttons) you can pick a flex spec: another role you can also play, like Holy or Retribution. Raid leaders see it on the roster (↔) and can switch you to it with one click when a role is short, and Auto-fill uses flex players to fill missing tanks or healers." },
   { v: 22, role: 'raid_leader', target: nav('/characters'), title: 'Gear scores',
     body: "Characters now show a gear score from 0 (red) to 100 (gold) next to their name, for raid leaders and above. It rates the best gear seen on them on the armory against their spec's wowtbc.gg BiS list (equal-best items all count as BiS, each 1% behind the best costs 25 points) plus their enchants, so a PvP set they're wearing doesn't hide their raid gear. Click a score for the slot-by-slot breakdown, and pick another spec there. Upgrade sims use this best gear too. Characters are re-checked on the armory every hour (admins can change that in Admin → Game data)." },
   { v: 1, target: nav('/sims'), when: () => state.meta.sims_mode !== 'off', title: 'Sims',

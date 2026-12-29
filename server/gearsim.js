@@ -183,8 +183,8 @@ function candidates(raidId, itemId) {
   const pool = active.some((s) => s.roster_state === 'roster') ? active.filter((s) => s.roster_state === 'roster') : active;
   const onList = new Set(all('SELECT DISTINCT spec_id FROM bis_ranks WHERE item_id = ?', itemId).map((r) => r.spec_id));
   const seen = new Set();
-  return pool.filter((s) => s.spec_id && onList.has(s.spec_id) && !seen.has(s.character_id) && seen.add(s.character_id))
-    .map((s) => ({ signup: s, rank: get('SELECT MIN(tier) AS t FROM bis_ranks WHERE item_id = ? AND spec_id = ?', itemId, s.spec_id)?.t ?? null }));
+  return pool.filter((s) => (s.play_spec_id ?? s.spec_id) && onList.has((s.play_spec_id ?? s.spec_id)) && !seen.has(s.character_id) && seen.add(s.character_id))
+    .map((s) => ({ signup: s, rank: get('SELECT MIN(tier) AS t FROM bis_ranks WHERE item_id = ? AND spec_id = ?', itemId, (s.play_spec_id ?? s.spec_id))?.t ?? null }));
 }
 
 function start(raidId, itemId) {
@@ -213,7 +213,7 @@ function start(raidId, itemId) {
       const base = baseFor(s.class_name, s.spec_name);
       if (!base) { r.state = 'skipped'; r.note = `WoWSims has no simulator for ${s.spec_name} ${s.class_name} yet (it's a gear planner only).`; return; }
       const c = get('SELECT ch.*, cl.name AS class_name FROM characters ch LEFT JOIN classes cl ON cl.id = ch.class_id WHERE ch.id = ?', s.character_id);
-      const setup = await playerSetup(c, s.spec_id);
+      const setup = await playerSetup(c, (s.play_spec_id ?? s.spec_id));
       if (setup.equip.some((x) => x.id === item.id)) { r.state = 'done'; r.note = 'Already wearing it.'; r.already = true; return; }
       const slots = slotsFor(item, setup.equip);
       if (!slots.length) { r.state = 'skipped'; r.note = 'This item has no gear slot the sim can use.'; return; }

@@ -4,6 +4,7 @@
 //   (so the bench rotates), minus no-shows; earlier signups break ties.
 //   each team gets its composition targets, then key class buffs are covered by swapping in a benched player
 //   of the same role where one is available.
+//   flex: a player's flex spec (another role they can play) is used only when a role is short after everyone's main spec.
 //   groups: tanks and healers spread out, a shaman in each melee group where possible, melee at the front, ranged at the back.
 const { all, get } = require('./db');
 
@@ -45,7 +46,8 @@ function plan(raid) {
   const ctx = context(raid);
   const pool = raid.signups.filter((s) => ['signed', 'late', 'tentative'].includes(s.status)).map((s) => {
     const sc = score(s, ctx);
-    return { s, score: sc.n, why: sc.why, cls: String(s.class_name || '').toLowerCase(), note: null };
+    const main = s.main_role || s.role;
+    return { s, score: sc.n, why: sc.why, cls: String(s.class_name || '').toLowerCase(), note: null, role: main, flexRole: s.flex_role && s.flex_role !== main ? s.flex_role : null, flex: false };
   });
   pool.sort((a, b) => b.score - a.score || a.s.created_at.localeCompare(b.s.created_at));
   // one person, one spot: alts of someone already chosen wait on the bench
@@ -56,15 +58,28 @@ function plan(raid) {
   const deal = (match, target) => {
     for (let round = 0; round < target; round++) {
       for (let t = 0; t < T; t++) {
-        const p = pool.find((x) => free(x) && match(x.s));
+        const p = pool.find((x) => free(x) && match(x));
         if (!p) return;
         take(t, p);
       }
     }
   };
-  deal((s) => s.role === 'tank', raid.target_tanks);
-  deal((s) => s.role === 'healer', raid.target_healers);
-  deal((s) => s.role === 'melee' || s.role === 'ranged', raid.target_dps);
+  const isDps = (r) => r === 'melee' || r === 'ranged';
+  // main specs first; then flex players fill what a role is still short of (per team)
+  const fill = (match, target) => {
+    deal((p) => match(p.role), target);
+    for (let t = 0; t < T; t++) {
+      while (teams[t].filter((p) => match(p.role)).length < target && teams[t].length < raid.size) {
+        const p = pool.find((x) => free(x) && x.flexRole && match(x.flexRole));
+        if (!p) break;
+        p.role = p.flexRole; p.flex = true; p.note = `flex: plays ${p.s.flex_spec_name || p.flexRole}`;
+        take(t, p);
+      }
+    }
+  };
+  fill((r) => r === 'tank', raid.target_tanks);
+  fill((r) => r === 'healer', raid.target_healers);
+  fill(isDps, raid.target_dps);
   // spare spots: whoever is left, highest priority first, to the emptiest team
   for (const p of pool) {
     if (!free(p)) continue;
@@ -82,7 +97,7 @@ function plan(raid) {
       if (has(cls) || (alt && has(alt))) continue;
       const cand = pool.find((x) => free(x) && (x.cls === cls || x.cls === alt));
       const counts = {}; team.forEach((p) => { counts[p.cls] = (counts[p.cls] || 0) + 1; });
-      const out = cand && [...team].reverse().find((p) => p.s.role === cand.s.role && counts[p.cls] >= 2 && !BUFFS.some(([c, , a2]) => (p.cls === c || p.cls === a2) && counts[p.cls] === 1));
+      const out = cand && [...team].reverse().find((p) => p.role === cand.role && counts[p.cls] >= 2 && !BUFFS.some(([c, , a2]) => (p.cls === c || p.cls === a2) && counts[p.cls] === 1));
       if (cand && out) {
         team.splice(team.indexOf(out), 1, cand);
         usedSignup.delete(out.s.id); if (out.s.user_id) usedUser.delete(out.s.user_id);
@@ -103,12 +118,12 @@ function plan(raid) {
     };
     const left = new Set(chosen);
     const takeRole = (f) => chosen.filter((p) => left.has(p) && f(p)).map((p) => { left.delete(p); return p; });
-    takeRole((p) => p.s.role === 'tank').forEach((p, i) => place(p, i % G));
-    const melee = chosen.filter((p) => p.s.role === 'melee').length;
+    takeRole((p) => p.role === 'tank').forEach((p, i) => place(p, i % G));
+    const melee = chosen.filter((p) => p.role === 'melee').length;
     const meleeGroups = Math.max(1, Math.ceil(melee / 4));
     takeRole((p) => p.cls === 'shaman').forEach((p, i) => place(p, i % meleeGroups)); // windfury and friends with the melee
-    takeRole((p) => p.s.role === 'healer').forEach((p, i) => place(p, (G - 1 - i % G + G) % G));
-    takeRole((p) => p.s.role === 'melee').forEach((p) => place(p, 0));
+    takeRole((p) => p.role === 'healer').forEach((p, i) => place(p, (G - 1 - i % G + G) % G));
+    takeRole((p) => p.role === 'melee').forEach((p) => place(p, 0));
     takeRole(() => true).forEach((p, i) => place(p, G - 1 - (i % G)));
     groups.forEach((g, gi) => g.forEach((p, pi) => placed.push({ p, group: t * G + gi + 1, pos: pi, team: t + 1 })));
   });
@@ -118,17 +133,17 @@ function plan(raid) {
     const p = pool.find((x) => x.s.id === s.id);
     let reason = p?.benchNote || null;
     if (!reason && p && s.user_id && teams.some((tm) => tm.some((x) => x.s.user_id === s.user_id))) reason = 'their other character is in';
-    if (!reason) reason = p ? (p.why.length ? p.why.join(', ') : `over the ${s.role} target`) : s.status;
-    return { id: s.id, name: s.full_name, class_name: s.class_name, class_color: s.class_color, role: s.role, reason };
+    if (!reason) reason = p ? (p.why.length ? p.why.join(', ') : `over the ${p.role} target`) : s.status;
+    return { id: s.id, name: s.full_name, class_name: s.class_name, class_color: s.class_color, role: s.main_role || s.role, reason };
   });
   return {
     teams: teams.map((_, t) => ({
       team: t + 1, missing_buffs: buffs[t].missing,
       groups: Array.from({ length: G }, (_, g) => placed.filter((x) => x.team === t + 1 && x.group === t * G + g + 1).map((x) => ({
-        id: x.p.s.id, name: x.p.s.full_name, class_name: x.p.s.class_name, class_color: x.p.s.class_color, role: x.p.s.role, note: x.p.note || (x.p.why.includes('benched last time') ? 'benched last time' : null),
+        id: x.p.s.id, name: x.p.s.full_name, class_name: x.p.s.class_name, class_color: x.p.s.class_color, role: x.p.role, flex: x.p.flex, note: x.p.note || (x.p.why.includes('benched last time') ? 'benched last time' : null),
       }))),
     })),
-    bench, placed: placed.map((x) => ({ id: x.p.s.id, group: x.group, pos: x.pos })), attendance_tracked: ctx.tracked,
+    bench, placed: placed.map((x) => ({ id: x.p.s.id, group: x.group, pos: x.pos, flex: x.p.flex })), attendance_tracked: ctx.tracked,
   };
 }
 

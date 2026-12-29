@@ -113,18 +113,25 @@ function raidSignups(raidId) {
   return all(`
     SELECT s.*, c.name, c.surname, c.region, c.level, c.item_level, c.avatar_url, c.class_id, c.user_id AS char_user_id, c.is_pug, c.guild,
            cl.name AS class_name, cl.color AS class_color,
-           sp.name AS spec_name, sp.role AS role,
+           sp.name AS spec_name, sp.role AS role, fx.name AS flex_spec_name, fx.role AS flex_role,
            u.display_name AS player_name, u.discord_name, u.discord_id
     FROM signups s
     JOIN characters c ON c.id = s.character_id
     LEFT JOIN classes cl ON cl.id = c.class_id
     LEFT JOIN specs sp ON sp.id = s.spec_id
+    LEFT JOIN specs fx ON fx.id = s.flex_spec_id
     LEFT JOIN users u ON u.id = s.user_id
     WHERE s.raid_id = ?
     ORDER BY s.created_at`, raidId).map((s) => {
     s.full_name = [s.name, s.surname].filter(Boolean).join(' ');
     s.armory_url = armory.armoryUrl(s.name, s.surname, s.region);
     s.role = s.role || 'ranged';
+    // spec_id / main_role: what they signed up as; spec_name, role, play_spec_id: what they're playing (their flex spec
+    // when a raid leader put them in as it)
+    s.main_spec_name = s.spec_name; s.main_role = s.role;
+    s.playing_flex = !!(s.play_flex && s.flex_spec_id);
+    s.play_spec_id = s.playing_flex ? s.flex_spec_id : s.spec_id;
+    if (s.playing_flex) { s.spec_name = s.flex_spec_name; s.role = s.flex_role || s.role; }
     s.is_pug = !!s.is_pug;
     return s;
   });
@@ -138,7 +145,7 @@ function summarize(raid, signups) {
     counts[s.status]++;
     if (s.roster_state === 'roster') { counts.roster++; rosterRoles[s.role]++; }
     if (s.roster_state === 'bench') counts.bench++;
-    if (s.status !== 'absent') roles[s.role]++;
+    if (s.status !== 'absent') roles[s.main_role || s.role]++;
   }
   return { counts, roles, rosterRoles };
 }
@@ -187,7 +194,8 @@ function signupsOpen(raid) {
 
 const STATUSES = ['signed', 'tentative', 'late', 'absent'];
 
-function signUp({ raidId, user, characterId, specId, status = 'signed', note, source = 'web', asManager = false, actorId = null }) {
+// flexSpecId: undefined = leave as it is, null / 0 = no flex spec
+function signUp({ raidId, user, characterId, specId, flexSpecId, status = 'signed', note, source = 'web', asManager = false, actorId = null }) {
   const raid = get('SELECT * FROM raids WHERE id = ?', raidId);
   if (!raid) throw new HttpError(404, 'Raid not found.');
   if (!STATUSES.includes(status)) throw new HttpError(400, 'Invalid status.');
@@ -208,6 +216,12 @@ function signUp({ raidId, user, characterId, specId, status = 'signed', note, so
   if (spec && char.class_id && spec.class_id !== char.class_id) throw new HttpError(400, 'Spec does not match the character class.');
   const finalSpec = spec ? spec.id : (char.main_spec_id || null);
   const ownerId = char.user_id || user?.id || null;
+  let flex;
+  if (flexSpecId !== undefined) {
+    flex = flexSpecId ? get('SELECT * FROM specs WHERE id = ?', flexSpecId) : null;
+    if (flexSpecId && (!flex || (char.class_id && flex.class_id !== char.class_id))) throw new HttpError(400, 'The flex spec has to be one of the character\'s class specs.');
+    if (flex && flex.id === finalSpec) flex = null; // the same spec isn't a flex
+  }
 
   tx(() => {
     // A player gets one signup per raid: switching character replaces the old one.
@@ -217,9 +231,11 @@ function signUp({ raidId, user, characterId, specId, status = 'signed', note, so
       const leavingRoster = status === 'absent' ? ", roster_state = 'pending', group_no = NULL, position = NULL" : '';
       run(`UPDATE signups SET spec_id = ?, status = ?, note = COALESCE(?, note), source = ?, updated_at = datetime('now')${leavingRoster} WHERE id = ?`,
         finalSpec, status, note ?? null, source, ex.id);
+      if (flexSpecId !== undefined) run(`UPDATE signups SET flex_spec_id = ?${flex ? '' : ', play_flex = 0'} WHERE id = ?`, flex?.id ?? null, ex.id);
+      run('UPDATE signups SET flex_spec_id = NULL, play_flex = 0 WHERE id = ? AND flex_spec_id = spec_id', ex.id); // now their main spec
     } else {
-      run('INSERT INTO signups (raid_id, character_id, user_id, spec_id, status, note, source) VALUES (?,?,?,?,?,?,?)',
-        raidId, char.id, ownerId, finalSpec, status, note || null, source);
+      run('INSERT INTO signups (raid_id, character_id, user_id, spec_id, flex_spec_id, status, note, source) VALUES (?,?,?,?,?,?,?,?)',
+        raidId, char.id, ownerId, finalSpec, flex?.id ?? null, status, note || null, source);
     }
     bumpRaid(raidId);
   });
@@ -242,8 +258,8 @@ function autofill(raidId) {
   if (!raid) throw new HttpError(404, 'Raid not found.');
   const plan = require('./suggest').plan(raid);
   tx(() => {
-    run("UPDATE signups SET roster_state = 'pending', group_no = NULL, position = NULL WHERE raid_id = ?", raidId);
-    for (const p of plan.placed) run("UPDATE signups SET roster_state = 'roster', group_no = ?, position = ? WHERE id = ?", p.group, p.pos, p.id);
+    run("UPDATE signups SET roster_state = 'pending', group_no = NULL, position = NULL, play_flex = 0 WHERE raid_id = ?", raidId);
+    for (const p of plan.placed) run("UPDATE signups SET roster_state = 'roster', group_no = ?, position = ?, play_flex = ? WHERE id = ?", p.group, p.pos, p.flex ? 1 : 0, p.id);
     for (const b of plan.bench) run("UPDATE signups SET roster_state = 'bench' WHERE id = ?", b.id);
     bumpRaid(raidId);
   });

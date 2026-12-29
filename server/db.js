@@ -369,6 +369,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS raid_series (
 )`);
 addColumn('raids', 'series_id', 'INTEGER REFERENCES raid_series(id) ON DELETE SET NULL');
 addColumn('signups', 'lead_role', 'TEXT'); // 'leader' (one per team) or 'assist'
+addColumn('signups', 'flex_spec_id', 'INTEGER REFERENCES specs(id) ON DELETE SET NULL'); // another spec (role) they can play
+addColumn('signups', 'play_flex', 'INTEGER NOT NULL DEFAULT 0'); // 1 = rostered as their flex spec
 addColumn('raids', 'team_count', 'INTEGER NOT NULL DEFAULT 1'); // split the signups into this many teams; groups are numbered across teams
 addColumn('raids', 'team_names', 'TEXT'); // JSON list of team names (blank = "Team n")
 addColumn('raids', 'post_forced', 'INTEGER NOT NULL DEFAULT 0'); // a leader pressed "Post now": post even if it's not the series' current date

@@ -301,6 +301,8 @@ export async function raidPage(view, id) {
   }
 
   // ---------------- My signup ----------------
+  // flex: another spec of the class they could play if a role is short (raid leaders choose who plays it)
+  const flexOpts = (specs, mainId, cur) => `<option value="">Nothing else (no flex)</option>${specs.filter((sp) => sp.id !== Number(mainId)).map((sp) => `<option value="${sp.id}" ${sp.id === cur ? 'selected' : ''}>${esc(sp.name)} · ${ROLE_META[sp.role].label}</option>`).join('')}`;
   function mySignupCard(r, mine) {
     if (state.me.role === 'pending') return html`<div class="card card-b muted">Your account is awaiting approval before you can sign up.</div>`;
     if (!myChars.length) return html`<div class="card my-signup"><div style="flex:1"><b>Want in?</b><div class="small muted">Add a character to sign up for this raid.</div></div><button class="btn primary" id="addchar">${icon('plus')}Add character</button></div>`;
@@ -319,6 +321,8 @@ export async function raidPage(view, id) {
           <select id="my-char" style="flex:1;min-width:170px" ${closed ? 'disabled' : ''}>${myChars.map((c) => html`<option value="${c.id}" ${sel?.id === c.id ? 'selected' : ''}>${c.full_name}${c.class_name ? ` · ${c.class_name}` : ''}</option>`)}</select>
           <select id="my-spec" style="flex:1;min-width:150px" ${closed ? 'disabled' : ''}>${specs.length ? specs.map((s) => html`<option value="${s.id}" ${curSpec === s.id ? 'selected' : ''}>${s.name} · ${ROLE_META[s.role].label}${s.id === sel.main_spec_id ? ' (main)' : s.id === sel.off_spec_id ? ' (off)' : ''}</option>`) : html`<option value="">Set a class first</option>`}</select>
         </div>
+        <label class="row small" style="gap:8px;align-items:center"><span class="muted" style="white-space:nowrap">Can also play</span>
+          <select id="my-flex" style="flex:1;min-width:150px" ${closed ? 'disabled' : ''}>${flexOpts(specs, curSpec, mine?.flex_spec_id)}</select></label>
         <input id="my-note" placeholder="Note for the raid leader (optional)" maxlength="200" value="${mine?.note || ''}" ${closed ? 'disabled' : ''} />
         <div class="row wrap">
           <div class="btn-group status-pick">${Object.entries(STATUS_META).map(([k, v]) => html`<button class="btn sm ${k} ${mine?.status === k ? 'on' : ''}" data-signup="${k}" ${closed ? 'disabled' : ''}>${v.label}</button>`)}</div>
@@ -333,11 +337,17 @@ export async function raidPage(view, id) {
       const c = myChars.find((x) => x.id === Number(cs.value));
       const specs = classById(c?.class_id)?.specs || [];
       view.querySelector('#my-spec').innerHTML = specs.map((s) => `<option value="${s.id}" ${s.id === c.main_spec_id ? 'selected' : ''}>${esc(s.name)} · ${ROLE_META[s.role].label}${s.id === c.main_spec_id ? ' (main)' : s.id === c.off_spec_id ? ' (off)' : ''}</option>`).join('') || '<option value="">Set a class first</option>';
+      view.querySelector('#my-flex').innerHTML = flexOpts(specs, view.querySelector('#my-spec').value, null);
+    });
+    view.querySelector('#my-spec')?.addEventListener('change', (e) => {
+      const c = myChars.find((x) => x.id === Number(cs.value));
+      const f = view.querySelector('#my-flex'); const cur = Number(f.value) || null;
+      f.innerHTML = flexOpts(classById(c?.class_id)?.specs || [], e.target.value, cur);
     });
     view.querySelectorAll('[data-signup]').forEach((b) => b.onclick = async () => {
       busy(b);
       try {
-        const res = await api(`/raids/${id}/signup`, { method: 'POST', body: { character_id: Number(cs.value), spec_id: Number(view.querySelector('#my-spec').value) || null, status: b.dataset.signup, note: view.querySelector('#my-note').value } });
+        const res = await api(`/raids/${id}/signup`, { method: 'POST', body: { character_id: Number(cs.value), spec_id: Number(view.querySelector('#my-spec').value) || null, flex_spec_id: Number(view.querySelector('#my-flex')?.value) || null, status: b.dataset.signup, note: view.querySelector('#my-note').value } });
         raid = { ...res, can_manage: raid.can_manage, signups_open: raid.signups_open };
         toast(b.dataset.signup === 'absent' ? 'Marked absent' : 'Signup saved');
         draw();
@@ -524,11 +534,12 @@ export async function raidPage(view, id) {
   const chip = (s, { draggable = false, tools = false } = {}) => html`
     <div class="pchip" style="--cc:${classColor(s)}" data-sid="${s.id}" draggable="${draggable ? 'true' : 'false'}" title="${s.full_name} · ${s.is_pug ? `pug${s.guild ? ` <${s.guild}>` : ''}` : s.player_name || ''}${s.note ? `\n“${s.note}”` : ''}">
       ${roleIcon(s.role)}
-      <div class="info"><span class="nm-row"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${armoryName(s)}</span>${srShirt(s)}${gearScoreSlot(s.character_id)}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.note ? ' · 💬' : ''}</span></div>
+      <div class="info"><span class="nm-row"><span class="nm">${s.lead_role === 'leader' ? html`<span class="lead-mark" title="Raid leader">👑</span>` : s.lead_role === 'assist' ? html`<span class="lead-mark" title="Assist">⭐</span>` : ''}${armoryName(s)}</span>${srShirt(s)}${gearScoreSlot(s.character_id)}</span><span class="sp">${s.is_pug ? html`<b class="pug-tag">PUG</b> ` : ''}${s.spec_name || 'No spec'} ${s.class_name || ''}${s.playing_flex ? html` <b class="flex-tag" title="Playing their flex spec; signed up as ${s.main_spec_name || 'their main'}">FLEX</b>` : ''}${s.flex_spec_name ? html` <span class="flex-alt" title="${s.playing_flex ? `Main spec: ${s.main_spec_name || '?'}` : `Can also play ${s.flex_spec_name}`}">↔${roleIcon(s.playing_flex ? s.main_role : s.flex_role)}</span>` : ''}${s.note ? ' · 💬' : ''}</span></div>
       <span class="st st-${s.status}" title="${STATUS_META[s.status].label}"></span>
       ${tools ? html`<div class="tools">
         ${s.roster_state !== 'bench' ? html`<button data-act="bench" title="Move to bench">${icon('bench')}</button>` : ''}
         ${s.roster_state !== 'pending' ? html`<button data-act="unassign" title="Back to signups">${icon('x')}</button>` : html`<button data-act="add" title="Add to roster">${icon('plus')}</button>`}
+        ${s.flex_spec_name ? html`<button data-act="flex" title="${s.playing_flex ? `Play their main spec (${s.main_spec_name || '?'})` : `Play their flex spec (${s.flex_spec_name})`}">${icon('refresh')}</button>` : ''}
         <button data-act="menu" title="More">${icon('edit')}</button>
       </div>` : ''}
     </div>`;
@@ -663,6 +674,13 @@ export async function raidPage(view, id) {
       const sid = Number(b.closest('.pchip').dataset.sid);
       const s = raid.signups.find((x) => x.id === sid);
       if (b.dataset.act === 'menu') return signupMenu(s);
+      if (b.dataset.act === 'flex') {
+        try {
+          raid = { ...(await api(`/signups/${s.id}`, { method: 'PATCH', body: { play_flex: !s.playing_flex } })), can_manage: true, signups_open: raid.signups_open };
+          toast(`${s.full_name} now plays ${s.playing_flex ? s.main_spec_name || 'their main spec' : s.flex_spec_name}`); draw();
+        } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
       if (b.dataset.act === 'add') {
         const target = groupsWithRoom()[0];
         if (!target) return toast('All groups are full', 'err');
@@ -768,6 +786,9 @@ export async function raidPage(view, id) {
         ${s.note ? html`<div class="card card-b small">“${s.note}”</div>` : ''}
         <div class="form-grid">
           <label class="field">Spec for this raid<select id="m-spec">${(cls?.specs || []).map((sp) => html`<option value="${sp.id}" ${sp.id === s.spec_id ? 'selected' : ''}>${sp.name} · ${ROLE_META[sp.role].label}</option>`)}</select></label>
+          <label class="field">Flex spec<select id="m-flex"><option value="">None</option>${(cls?.specs || []).map((sp) => html`<option value="${sp.id}" ${sp.id === s.flex_spec_id ? 'selected' : ''}>${sp.name} · ${ROLE_META[sp.role].label}</option>`)}</select></label>
+          <label class="field">Plays as<select id="m-play"><option value="0" ${!s.playing_flex ? 'selected' : ''}>Main spec</option><option value="1" ${s.playing_flex ? 'selected' : ''}>Flex spec</option></select>
+            <span class="hint">Which spec counts in the roster and the role totals.</span></label>
           <label class="field">Status<select id="m-status">${Object.entries(STATUS_META).map(([k, v]) => html`<option value="${k}" ${k === s.status ? 'selected' : ''}>${v.label}</option>`)}</select></label>
           <label class="field full">In the raid<select id="m-lead">
             <option value="" ${!s.lead_role ? 'selected' : ''}>Player</option>
@@ -781,7 +802,7 @@ export async function raidPage(view, id) {
     });
     el.querySelector('#m-save').onclick = async () => {
       try {
-        raid = { ...(await api(`/signups/${s.id}`, { method: 'PATCH', body: { spec_id: Number(el.querySelector('#m-spec').value) || null, status: el.querySelector('#m-status').value, lead_role: el.querySelector('#m-lead').value } })), can_manage: true, signups_open: raid.signups_open };
+        raid = { ...(await api(`/signups/${s.id}`, { method: 'PATCH', body: { spec_id: Number(el.querySelector('#m-spec').value) || null, flex_spec_id: Number(el.querySelector('#m-flex').value) || null, play_flex: el.querySelector('#m-play').value === '1' && !!Number(el.querySelector('#m-flex').value), status: el.querySelector('#m-status').value, lead_role: el.querySelector('#m-lead').value } })), can_manage: true, signups_open: raid.signups_open };
         close(); draw();
       } catch (e) { toast(e.message, 'err'); }
     };

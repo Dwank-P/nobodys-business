@@ -23,6 +23,7 @@ A self-hosted raid roster site for **World of Warcraft: Forever**, running in Do
 - **Pending accounts**: until an officer approves them, new accounts only see a welcome page and their own characters (to add or claim them); the server refuses everything else.
 - **Gear scores** (raid leaders and above): every armory check records the gear a character wears (characters are re-checked on a schedule set in Admin → Game data, hourly by default, or with Check everyone now; the item/loot data and BiS lists refresh on their own adjustable schedules, hourly and every 3 hours by default), and their best gear for each spec is the highest-ranked item seen per slot on wowtbc.gg's BiS list, so another set (PvP, or a druid's other spec) doesn't hide it. That best gear is what upgrade sims use. A 0-100 score (red, through green at 50 and blue, to gold) shows next to characters: items equal to the slot's best (ties included, measured from the highest-rated entry) score 100 per slot, each 1% behind costs 25 points (adjustable), items not on the list 0; lists wowtbc.gg doesn't sim (healers) rank by place instead, each place down counting as 0.5% behind; weapons with no known hand type count as two-handers unless the character uses an off hand; enchants matching the list's count for 20%. Click it for the slot-by-slot breakdown.
 - **Item tooltips**: item names across the site (boss loot, soft reserves, DKP) show Wowhead's WoW: Forever tooltip on hover.
+- **Flex specs**: a signup can offer a flex spec, another role the player can also play (on the site or from the Discord signup buttons). Raid leaders see it on the roster and switch someone to their flex in one click; the roster and role totals count them in the role they play, and Auto-fill uses flex players only for a role still short after main specs.
 - **Armory links on rosters**: click a character's name in a raid's roster or signups list to open their armory page.
 - **Calendars**: each member can turn on a private calendar link on their profile (raids they're signed up for, or every raid) to subscribe to in Google, Apple or Outlook. Only a hash of the link is stored, and making a new link or turning it off stops the old one. The addon's Import tab lists the next four weeks of raids with an Add button for the in-game calendar (the game needs a click for each event).
 - **Raid reminders**: the bot DMs everyone signed up a set time before the raid, with buttons to say they're running late or can't make it (which updates their signup). The default time is under Admin → Discord; each raid, and each repeating series, can set its own or turn it off.
@@ -128,6 +129,10 @@ reserves, and for raid leaders schedule and change raids and repeating raids, lo
 post to Discord, all through the site's normal permission checks. Agent changes appear in the activity log as the
 member, marked "via AI agent <name>". Each agent gets its own private `https://<site>/mcp/<secret>` link, shown once;
 removing the agent stops the link. Installs that leave agents off answer "not found" at `/mcp/...`.
+
+When an agent can't do something or doesn't know how, it reports it (`report_issue`), and tool errors are logged too.
+Admins see these in **Guild admin → AI feedback**, can answer them, and answers marked *Share with agents* are added
+to the guide every agent reads.
 
 Agents get a guide to the site when they connect ([`server/agent-guide.md`](server/agent-guide.md), also the
 `site_guide` tool), and every time comes with the guild's local time (set the **Guild time zone** in Admin → Settings).

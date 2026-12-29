@@ -658,6 +658,9 @@ input[type=color] { padding: 2px; height: 38px; }
 
 /* ---------- PUG tag ---------- */
 .pug-tag { font-size: 10px; letter-spacing: .06em; font-weight: 700; color: var(--amber); border: 1px solid rgba(240, 173, 78, .4); border-radius: 4px; padding: 0 4px; }
+.flex-tag { font-size: 10px; letter-spacing: .06em; font-weight: 700; color: var(--blue, #6aa8ff); border: 1px solid rgba(106, 168, 255, .45); border-radius: 4px; padding: 0 4px; }
+.flex-alt { display: inline-flex; align-items: center; gap: 1px; color: var(--muted); }
+.flex-alt svg, .flex-alt img { width: 12px; height: 12px; }
 
 /* ---------- Site tour ---------- */
 .tour { position: fixed; inset: 0; z-index: 150; }
